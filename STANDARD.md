@@ -1261,7 +1261,7 @@ const origin = Point{x: 0, y: 0}
 const LOW, HIGH i64 = 1, 99     // several constants on one line
 ```
 
-> ⚠️ At file scope, `const` declarations of primitive types (integer and float types, `string`, `bool`, `char`) and arrays require explicit type annotations. Struct literals and enum values can still be inferred. Inside function bodies, type inference works for all `const` declarations. A `const` initializer must be a compile-time value and may not contain a function call (E5013 at file scope, E5040 inside a function body); use `mut` to initialize from a function's return value.
+> ⚠️ At file scope, `const` declarations of primitive types (integer and float types, `string`, `bool`, `char`) and arrays require explicit type annotations. Struct literals and enum values can still be inferred. Inside function bodies, type inference works for all `const` declarations. A `const` initializer must be a compile-time value and may not contain a function call (E5013 at file scope, E5040 inside a function body). A file-scope `mut` may not contain a function call either (E5013); to initialize from a function's return value, declare a `mut` inside a function body.
 
 ### 4.3 Mutability
 
