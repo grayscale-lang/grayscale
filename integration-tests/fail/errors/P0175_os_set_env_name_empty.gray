@@ -1,0 +1,7 @@
+// expect-contains: .gray:
+/* Panic Test: P0175 - os.set_env with an empty name */
+import @os
+
+do main() {
+    os.set_env("", "1")
+}

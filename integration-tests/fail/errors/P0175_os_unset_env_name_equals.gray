@@ -1,0 +1,7 @@
+// expect-contains: .gray:
+/* Panic Test: P0175 - os.unset_env with a name containing = */
+import @os
+
+do main() {
+    os.unset_env("GRAY_A=B")
+}

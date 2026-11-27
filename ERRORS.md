@@ -3,7 +3,7 @@
 > Auto-generated from `grayc/src/util/error_codes.h`. Do not edit manually.
 > Run `make grayc generate-errors` to regenerate.
 
-**Total: 583 codes** (409 errors, 17 warnings, 157 panics)
+**Total: 584 codes** (409 errors, 17 warnings, 158 panics)
 
 ---
 
@@ -610,6 +610,7 @@ Runtime panics are fatal errors that terminate the program immediately. They are
 | `P0172` | channels | channels.send on a closed channel |
 | `P0173` | channels | channels.open capacity %lld is below 1 |
 | `P0174` | regex | regex: the pattern needs more nesting or work than the matcher allows |
+| `P0175` | os | environment variable name is empty or contains '=' |
 
 ---
 
@@ -634,4 +635,4 @@ Runtime panics are fatal errors that terminate the program immediately. They are
 
 ---
 
-*Generated on 2026-11-18 22:42:20 UTC*
+*Generated on 2026-11-27 15:48:10 UTC*

@@ -101,6 +101,14 @@ static void os_validate_env_string(GrayString string) {
         gray_panic_code("P0139", "environment variable name or value contains an embedded null byte");
 }
 
+/* A name that is empty or holds '=' cannot be set or unset; the C calls fail
+ * and would leave the environment untouched without a word. */
+static void os_validate_env_name(GrayString name) {
+    os_validate_env_string(name);
+    if (name.len == 0 || memchr(name.data, '=', (size_t)name.len) != NULL)
+        gray_panic_code("P0175", "environment variable name is empty or contains '='");
+}
+
 /* exec hands the command and each argument to the new process as C strings, so
  * an embedded NUL would silently cut one short and run something other than
  * what was asked for. */
@@ -291,7 +299,7 @@ GrayArray gray_os_environ(GrayArena *arena) {
 }
 
 void gray_os_set_env(GrayString name, GrayString value) {
-    os_validate_env_string(name);
+    os_validate_env_name(name);
     os_validate_env_string(value);
 #if GRAY_RUNTIME_WINDOWS
     /* _putenv_s updates the CRT's view; SetEnvironmentVariableA updates the
@@ -305,7 +313,7 @@ void gray_os_set_env(GrayString name, GrayString value) {
 }
 
 void gray_os_unset_env(GrayString name) {
-    os_validate_env_string(name);
+    os_validate_env_name(name);
 #if GRAY_RUNTIME_WINDOWS
     _putenv_s(name.data, "");
     SetEnvironmentVariableA(name.data, NULL);

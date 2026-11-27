@@ -4149,8 +4149,8 @@ io.read_file("/etc/hosts")            // absolute path, unaffected by cwd
 |----------|-----------|-------------|
 | `get_env` | `(name string) -> string` | Get environment variable. Returns `""` for both an unset variable and one explicitly set to `""` |
 | `lookup_env` | `(name string) -> (string, bool)` | Get environment variable and whether it is actually set, distinguishing an unset variable from one set to `""` |
-| `set_env` | `(name string, value string)` | Set environment variable |
-| `unset_env` | `(name string)` | Remove environment variable |
+| `set_env` | `(name string, value string)` | Set environment variable; panics if `name` is empty or contains `=` |
+| `unset_env` | `(name string)` | Remove environment variable; panics if `name` is empty or contains `=` |
 | `environ` | `() -> [string]` | Every environment variable of the current process, as `"KEY=VALUE"` strings |
 
 #### System Information
