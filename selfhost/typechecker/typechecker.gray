@@ -8924,6 +8924,9 @@ fn expression_contains_call(node ^ast.AstNode) -> bool {
             if callee != nil && callee^.kind == ast.NodeKind.LABEL {
                 name = callee^.label^.value
                 if name == "embed" || name == "here" || name == "new" || name == "ref" || name == "copy" || name == "addr" || name == "raw" || name == "make_size" || name == "len" || name == "type_of" || name == "size_of" {
+                    for_each argument in node^.call^.args {
+                        if expression_contains_call(argument) { return true }
+                    }
                     return false
                 }
             }

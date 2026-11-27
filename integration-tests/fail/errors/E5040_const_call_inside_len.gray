@@ -1,0 +1,7 @@
+/* Error Test: E5040 - function call nested inside len() in a function-scope const */
+import @os
+
+do main() {
+    const COUNT = len(os.args())
+    println(COUNT)
+}

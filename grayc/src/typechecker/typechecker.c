@@ -14216,6 +14216,9 @@ static bool expression_contains_call(AstNode *node) {
                 strcmp(name, "len") == 0 ||
                 strcmp(name, "type_of") == 0 ||
                 strcmp(name, "size_of") == 0) {
+                for (int i = 0; i < node->data.call.argument_count; i++) {
+                    if (expression_contains_call(node->data.call.arguments[i])) return true;
+                }
                 return false;
             }
         }

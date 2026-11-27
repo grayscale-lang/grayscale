@@ -1,0 +1,20 @@
+/*
+ * Error Test: E5013 - function calls nested inside builtins in file-scope initializers
+ */
+// expect-error: E5013
+// expect-error-count: 6
+import @os
+import @strings
+
+do foo() -> i64 { return 1 }
+
+const A i64 = len(os.args())
+const B i64 = len(os.get_env("HOME"))
+const C i64 = len({foo()})
+const D i64 = 1 + len(strings.repeat("a", foo()))
+const E bool = len(os.args()) > 0
+mut f i64 = len(os.args())
+
+do main() {
+    println("${A} ${B} ${C} ${D} ${E} ${f}")
+}
