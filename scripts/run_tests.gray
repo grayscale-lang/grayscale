@@ -471,6 +471,38 @@ do run_main_dir_tests(tally ^Tally, runner Runner, dir string, prefix string, ch
     }
 }
 
+// check_doc_output pins that gray doc leaves a file it did not generate
+// unchanged, and replaces one it did. source_dir holds files with #doc.
+do check_doc_output(tally ^Tally, runner Runner, source_dir string) {
+    mut temp_directory, temp_err = io.temp_dir()
+    if temp_err != nil {
+        fail(tally, "doc/output", "(no temp directory)")
+        return
+    }
+    mut output_path string = "${temp_directory}/DOCS.md"
+    mut source string = "${source_dir}/doc_output_source.gray"
+    mut notes string = "hand written notes\n"
+
+    mut _, write_err = io.write_file(output_path, notes)
+    mut output, succeeded = run_gray(runner, {"doc", source, "-o", output_path})
+    mut kept, read_err = io.read_file(output_path)
+    if write_err == nil && read_err == nil && !succeeded && kept == notes && strings.contains(output, "-o <path>") {
+        pass(tally, "doc/keeps-handwritten-file")
+    } otherwise {
+        fail(tally, "doc/keeps-handwritten-file", "(expected an error and an unchanged file)")
+    }
+
+    mut _, _ = io.delete_file(output_path)
+    mut _, first_ok = run_gray(runner, {"doc", source, "-o", output_path})
+    mut _, second_ok = run_gray(runner, {"doc", source, "-o", output_path})
+    if first_ok && second_ok {
+        pass(tally, "doc/replaces-generated-file")
+    } otherwise {
+        fail(tally, "doc/replaces-generated-file", "(expected both runs to succeed)")
+    }
+    mut _, _ = io.delete_file(output_path)
+}
+
 // build runs a command, printing its output, and exits 1 with message if it fails.
 do build_or_exit(command string, args [string], failure string) {
     mut result, err = os.exec(command, args)
@@ -589,6 +621,8 @@ do main() {
             fail(addr(tally), "test-command/${base_name(file)}", "(expected a failing run with the pinned output)")
         }
     }
+
+    check_doc_output(addr(tally), runner, "${test_dir}/pass/core")
 
     // -define: is a usage error on a command that compiles nothing.
     rejecting_commands [string] = {"version", "fmt", "doc", "man", "new", "update", "install", "report", "verify", "help"}

@@ -114,7 +114,8 @@ Examples:
   gray doc a.gray b.gray      Generate docs for multiple files
 
 Output is written to DOCS.md by default. Use -o/--output to write
-to a different path (parent directories are created as needed).`
+to a different path (parent directories are created as needed). An existing
+file that gray doc did not generate is not overwritten.`
 
 const LONG_TEST string = `Compile and run every function marked with the #test attribute.
 

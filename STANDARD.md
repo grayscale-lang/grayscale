@@ -5620,6 +5620,9 @@ gray doc <path> [flags]
 
 Supports the same path patterns as `gray fmt` (single file, directory, `./...` recursive).
 
+An existing output file is replaced only if `gray doc` generated it. Any other
+file is left unchanged and the command exits with an error.
+
 ```bash
 gray doc main.gray
 gray doc ./...

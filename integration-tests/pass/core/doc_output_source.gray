@@ -1,0 +1,13 @@
+/*
+ * A documented function, also the input of the gray doc output checks.
+ */
+
+#doc("Adds two integers.")
+do add(a i64, b i64) -> i64 {
+    return a + b
+}
+
+do main() {
+    assert(add(1, 2) == 3, "add failed")
+    println("ALL TESTS PASSED")
+}
