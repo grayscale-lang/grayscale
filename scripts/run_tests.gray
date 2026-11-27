@@ -566,6 +566,31 @@ do main() {
         }
     }
 
+    // gray test applies the file's define directives to the binaries it builds.
+    for_each file in test_files("${test_dir}/pass/test-command") {
+        mut args [string] = {"test", file}
+        for_each define in load_markers(file).defines {
+            arrays.append(args, define)
+        }
+        mut _, test_ok = run_gray(runner, args)
+        if test_ok {
+            pass(addr(tally), "test-command/${base_name(file)}")
+        } otherwise {
+            fail(addr(tally), "test-command/${base_name(file)}", "(expected the tests to pass)")
+        }
+    }
+
+    // -define: is a usage error on a command that compiles nothing.
+    rejecting_commands [string] = {"version", "fmt", "doc", "man", "new", "update", "install", "report", "verify", "help"}
+    for_each command in rejecting_commands {
+        mut output, succeeded = run_gray(runner, {command, "-define:NAME=1"})
+        if !succeeded && strings.contains(output, "-define: is only accepted by") {
+            pass(addr(tally), "define-rejected/${command}")
+        } otherwise {
+            fail(addr(tally), "define-rejected/${command}", "(expected a usage error)")
+        }
+    }
+
     println("")
     println("${BOLD}FAIL tests (expecting errors):${NC}")
 

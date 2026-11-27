@@ -24,6 +24,7 @@ import "./commands"
 import "./sources"
 import "./test_markers"
 import "./compiler"
+import "./define"
 
 const PASS_PREFIX string = "GRAYTEST PASS "
 const FAIL_PREFIX string = "GRAYTEST FAIL "
@@ -38,8 +39,9 @@ const TestResult struct {
 }
 
 // run_tests is the gray test command: it returns the exit status. The path
-// arguments are expanded as for gray fmt and gray doc.
-do run_tests(invocation args.Invocation) -> i64 {
+// arguments are expanded as for gray fmt and gray doc. defines are the -define
+// overrides applied to every test binary.
+do run_tests(invocation args.Invocation, defines [string]) -> i64 {
     colored bool = !commands.flag_is_set(invocation, "no-color")
 
     files, args_ok = collect_test_files(invocation.positional)
@@ -72,7 +74,7 @@ do run_tests(invocation args.Invocation) -> i64 {
     for index in range(0, len(files)) {
         file string = files[index]
         binary_path string = path.join_parts({temp_directory, "t${index}${executable_suffix()}"})
-        build_output, build_ok = build_test_binary(grayc_path, file, binary_path)
+        build_output, build_ok = build_test_binary(grayc_path, file, binary_path, defines)
         if !build_ok {
             println("\n  ${paint(colored, "1", file)}")
             build_failed = true
@@ -167,8 +169,13 @@ do collect_test_files(paths [string]) -> ([string], bool) {
 // build_test_binary compiles file to binary_path with `grayc build --test`. On
 // failure it returns the compiler's output so the caller can show the
 // diagnostics.
-do build_test_binary(grayc_path string, file string, binary_path string) -> (string, bool) {
-    build_result, launch_err = os.exec(grayc_path, {"build", "--test", "--no-color", "-o", binary_path, file})
+do build_test_binary(grayc_path string, file string, binary_path string, defines [string]) -> (string, bool) {
+    mut build_args [string] = {"build", "--test", "--no-color", "-o", binary_path}
+    for_each define_arg in define.define_args(defines) {
+        arrays.append(build_args, define_arg)
+    }
+    arrays.append(build_args, file)
+    build_result, launch_err = os.exec(grayc_path, build_args)
     if launch_err != nil {
         return launch_err.message, false
     }

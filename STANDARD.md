@@ -2662,7 +2662,7 @@ gray build main.gray -define:ROSTER_PATH=./my/path     # ROSTER_PATH is "./my/pa
 - `-define:NAME=VALUE` overrides every `#define` constant named `NAME` in the program, whether it is declared in the entry file or in an imported module. When several modules declare a `#define` constant with the same name, all of them take the value. There is no module-qualified form.
 - `-define:` naming a constant that no module of the program declares is `E4040`. Naming a constant that has no `#define` is `E5066`. A value that does not parse as the constant's type, or is out of range for it, is `E3214`.
 - A `-define:` argument without `=`, or the same name given twice, is a usage error from the `gray` command.
-- Accepted by `gray <file>`, `build`, `check`, `watch`, and `cross build`. Arguments after a bare `--` belong to the program and are not read as flags.
+- Accepted by `gray <file>`, `build`, `check`, `test`, `watch`, and `cross build`. Every other command compiles nothing, and `-define:` on it is a usage error. Arguments after a bare `--` belong to the program and are not read as flags.
 
 ### 7.6 Function References
 
@@ -5540,6 +5540,7 @@ own temporary test binary and run.
 | Flag | Description |
 |------|-------------|
 | `--no-color` | Disable colored output. |
+| `-define:NAME=VALUE` | Override a `#define` constant in every test binary (see [7.5.7](#757-define-attribute)). |
 
 A failed `assert` or runtime panic inside a `#test` function is reported as a
 failure and the runner continues. The exit code is non-zero if any test fails
