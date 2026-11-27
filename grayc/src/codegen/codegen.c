@@ -35,7 +35,6 @@
 #define MAX_MEMBER_CHAIN     32
 #define VARIABLE_NAME_BUFFER_SIZE         64
 #define SHORT_VARIABLE_BUFFER_SIZE        32
-#define CYCLE_GUARD_DEPTH    64
 #define C_HEADER_PATH_BUFFER_SIZE    2048
 
 /* Return the C-syntax string for an operator TokenType. Used when emitting
@@ -1121,11 +1120,28 @@ static bool is_stdlib_http_response(CodeGen *codegen, const char *type_name) {
     return resolved && strcmp(resolved, "HttpResponse") == 0;
 }
 
-/* Cycle guard for type_needs_deep_copy: tracks struct names currently being
- * visited so circular references (A -> [B] -> B -> A) don't cause infinite
- * recursion and a stack-overflow crash. */
-static const char *type_name_deep_copy_visiting[CYCLE_GUARD_DEPTH];
-static int type_name_deep_copy_depth = 0;
+/* The type names a recursive walk is inside of, so that circular references
+ * (A -> [B] -> B -> A) end instead of recursing until the stack overflows. */
+typedef struct {
+    const char **names;
+    int count;
+    int capacity;
+} VisitStack;
+
+static bool visit_stack_contains(const VisitStack *stack, const char *name) {
+    for (int i = 0; i < stack->count; i++) {
+        if (strcmp(stack->names[i], name) == 0) return true;
+    }
+    return false;
+}
+
+static void visit_stack_push(VisitStack *stack, const char *name) {
+    GROW_ARRAY(stack->names, stack->count, stack->capacity);
+    stack->names[stack->count++] = name;
+}
+
+/* Cycle guard for type_needs_copy_walk. */
+static VisitStack copy_walk_visiting;
 
 /* The declaration of a tagged enum, or NULL for any other type name. */
 static AstNode *tagged_enum_declaration(CodeGen *codegen, const char *name) {
@@ -1155,10 +1171,8 @@ static bool type_needs_copy_walk(CodeGen *codegen, const char *gray_type_name, b
         AstNode *enum_declaration = tagged_enum_declaration(codegen, gray_type_name);
         if (!enum_declaration) return is_stdlib_http_response(codegen, gray_type_name); /* headers map */
         /* A tagged enum holds whatever its variants' payloads hold. */
-        for (int j = 0; j < type_name_deep_copy_depth; j++) {
-            if (strcmp(type_name_deep_copy_visiting[j], gray_type_name) == 0) return false;
-        }
-        if (type_name_deep_copy_depth < CYCLE_GUARD_DEPTH) type_name_deep_copy_visiting[type_name_deep_copy_depth++] = gray_type_name;
+        if (visit_stack_contains(&copy_walk_visiting, gray_type_name)) return false;
+        visit_stack_push(&copy_walk_visiting, gray_type_name);
         /* Payload types are written in the enum's own module. */
         const char *enum_caller_module = codegen->current_module;
         const char *enum_caller_file = codegen->current_file;
@@ -1171,14 +1185,12 @@ static bool type_needs_copy_walk(CodeGen *codegen, const char *gray_type_name, b
         }
         codegen->current_module = enum_caller_module;
         codegen->current_file = enum_caller_file;
-        type_name_deep_copy_depth--;
+        copy_walk_visiting.count--;
         return enum_shares;
     }
     /* Cycle detection: if we're already visiting this struct, stop. */
-    for (int j = 0; j < type_name_deep_copy_depth; j++) {
-        if (strcmp(type_name_deep_copy_visiting[j], gray_type_name) == 0) return false;
-    }
-    if (type_name_deep_copy_depth < CYCLE_GUARD_DEPTH) type_name_deep_copy_visiting[type_name_deep_copy_depth++] = gray_type_name;
+    if (visit_stack_contains(&copy_walk_visiting, gray_type_name)) return false;
+    visit_stack_push(&copy_walk_visiting, gray_type_name);
     /* Field types are written in the struct's own module. */
     const char *caller_module = codegen->current_module;
     const char *caller_file = codegen->current_file;
@@ -1190,7 +1202,7 @@ static bool type_needs_copy_walk(CodeGen *codegen, const char *gray_type_name, b
     }
     codegen->current_module = caller_module;
     codegen->current_file = caller_file;
-    type_name_deep_copy_depth--;
+    copy_walk_visiting.count--;
     return shares;
 }
 
@@ -1350,8 +1362,7 @@ static void emit_map_deep_copy(CodeGen *codegen, const char *gray_type_name, con
 
 /* Cycle guard for emit_struct_deep_copy: prevents infinite recursion when
  * struct types reference each other in a cycle (e.g. A has [B], B has A). */
-static const char *emit_struct_deep_copy_visiting[CYCLE_GUARD_DEPTH];
-static int emit_struct_deep_copy_depth = 0;
+static VisitStack emit_struct_deep_copy_visiting;
 
 static void emit_struct_deep_copy(CodeGen *codegen, const char *struct_type_name, const char *source_variable) {
     AstNode *struct_declaration = find_struct_declaration(codegen, struct_type_name);
@@ -1375,13 +1386,11 @@ static void emit_struct_deep_copy(CodeGen *codegen, const char *struct_type_name
     }
     /* Cycle detection: if already emitting a deep copy for this struct type,
      * fall back to a shallow (bitwise) copy to break the cycle. */
-    for (int j = 0; j < emit_struct_deep_copy_depth; j++) {
-        if (strcmp(emit_struct_deep_copy_visiting[j], struct_type_name) == 0) {
-            emit_formatted(codegen, "%s", source_variable);
-            return;
-        }
+    if (visit_stack_contains(&emit_struct_deep_copy_visiting, struct_type_name)) {
+        emit_formatted(codegen, "%s", source_variable);
+        return;
     }
-    if (emit_struct_deep_copy_depth < CYCLE_GUARD_DEPTH) emit_struct_deep_copy_visiting[emit_struct_deep_copy_depth++] = struct_type_name;
+    visit_stack_push(&emit_struct_deep_copy_visiting, struct_type_name);
     const char *c_struct = gray_type_to_c_codegen(codegen, struct_type_name);
     int unique_id = codegen_next_id(codegen);
     emit_formatted(codegen,
@@ -1404,11 +1413,10 @@ static void emit_struct_deep_copy(CodeGen *codegen, const char *struct_type_name
     codegen->current_module = caller_module;
     codegen->current_file = caller_file;
     emit_formatted(codegen, "_sd%d; })", unique_id);
-    emit_struct_deep_copy_depth--;
+    emit_struct_deep_copy_visiting.count--;
 }
 
-static const char *emit_enum_deep_copy_visiting[CYCLE_GUARD_DEPTH];
-static int emit_enum_deep_copy_depth = 0;
+static VisitStack emit_enum_deep_copy_visiting;
 
 /* Deep copy of a tagged enum: switch on the tag and copy the payloads of the
  * live variant that hold arena-backed data. */
@@ -1417,13 +1425,11 @@ static void emit_enum_deep_copy(CodeGen *codegen, AstNode *enum_declaration, con
     /* Cycle detection: an enum that reaches itself through an array or map
      * payload falls back to a bitwise copy at the inner occurrence, as
      * emit_struct_deep_copy does. */
-    for (int j = 0; j < emit_enum_deep_copy_depth; j++) {
-        if (strcmp(emit_enum_deep_copy_visiting[j], enum_type_name) == 0) {
-            emit_formatted(codegen, "%s", source_variable);
-            return;
-        }
+    if (visit_stack_contains(&emit_enum_deep_copy_visiting, enum_type_name)) {
+        emit_formatted(codegen, "%s", source_variable);
+        return;
     }
-    if (emit_enum_deep_copy_depth < CYCLE_GUARD_DEPTH) emit_enum_deep_copy_visiting[emit_enum_deep_copy_depth++] = enum_type_name;
+    visit_stack_push(&emit_enum_deep_copy_visiting, enum_type_name);
     char c_enum[MESSAGE_BUFFER_SIZE];
     snprintf(c_enum, sizeof(c_enum), "%s", gray_type_to_c_codegen(codegen, enum_type_name));
     int unique_id = codegen_next_id(codegen);
@@ -1453,7 +1459,7 @@ static void emit_enum_deep_copy(CodeGen *codegen, AstNode *enum_declaration, con
     codegen->current_module = caller_module;
     codegen->current_file = caller_file;
     emit_formatted(codegen, "default: break; } _ed%d; })", unique_id);
-    emit_enum_deep_copy_depth--;
+    emit_enum_deep_copy_visiting.count--;
 }
 
 static void emit_value_deep_copy(CodeGen *codegen, const char *gray_type_name, const char *source_variable) {
@@ -6021,8 +6027,14 @@ static AstNode *find_struct_declaration(CodeGen *codegen, const char *name) {
  * stream is "stdout", "stderr", or the address of a GrayFmtOut, which
  * collects the text for string interpolation. Handles all types recursively. */
 /* Cycle guard for emit_value_print struct recursion. */
-static const char *emit_value_print_visiting[CYCLE_GUARD_DEPTH];
-static int emit_value_print_depth = 0;
+static VisitStack emit_value_print_visiting;
+
+/* Struct, array and map operands are bound to a temporary before they are
+ * walked, so the C expression does not grow with the nesting depth. */
+static bool print_operand_is_composite(const GrayType *type) {
+    return type && (type->kind == TYPE_KIND_STRUCT || type->kind == TYPE_KIND_ARRAY ||
+                    type->kind == TYPE_KIND_MAP);
+}
 
 static void emit_value_print(CodeGen *codegen, const char *c_expression, GrayType *type, const char *stream, bool in_container) {
     if (!type || type->kind == TYPE_KIND_UNKNOWN) {
@@ -6196,6 +6208,12 @@ static void emit_value_print(CodeGen *codegen, const char *c_expression, GrayTyp
         char value_expression[MESSAGE_BUFFER_SIZE];
         snprintf(value_expression, sizeof(value_expression),
                  "*(%s *)gray_map_value_at(&(%s), %s)", c_value_type_buffer, c_expression, source_location);
+        if (print_operand_is_composite(value_type)) {
+            int value_unique_id = gray_print_unique_id++;
+            emit_indent(codegen);
+            emit_formatted(codegen, "__auto_type _gray_pv%d = %s;\n", value_unique_id, value_expression);
+            snprintf(value_expression, sizeof(value_expression), "_gray_pv%d", value_unique_id);
+        }
         emit_value_print(codegen, value_expression, value_type, stream, true);
 
         codegen->indent--;
@@ -6226,22 +6244,12 @@ static void emit_value_print(CodeGen *codegen, const char *c_expression, GrayTyp
 
         /* Cycle detection: if already printing this struct type, emit a
          * placeholder to avoid infinite recursion on circular references. */
-        for (int nested_index = 0; nested_index < emit_value_print_depth; nested_index++) {
-            if (emit_value_print_visiting[nested_index] && strcmp(emit_value_print_visiting[nested_index], struct_name) == 0) {
-                emit_indent(codegen);
-                emit_formatted(codegen, "gray_out_printf(%s, \"%s{...}\");\n", stream, display_name);
-                break;
-            }
+        if (visit_stack_contains(&emit_value_print_visiting, struct_name)) {
+            emit_indent(codegen);
+            emit_formatted(codegen, "gray_out_printf(%s, \"%s{...}\");\n", stream, display_name);
+            break;
         }
-        bool _already = false;
-        for (int nested_index = 0; nested_index < emit_value_print_depth; nested_index++) {
-            if (emit_value_print_visiting[nested_index] && strcmp(emit_value_print_visiting[nested_index], struct_name) == 0) {
-                _already = true; break;
-            }
-        }
-        if (_already) break;
-
-        if (emit_value_print_depth < CYCLE_GUARD_DEPTH) emit_value_print_visiting[emit_value_print_depth++] = struct_name;
+        visit_stack_push(&emit_value_print_visiting, struct_name);
 
         emit_indent(codegen);
         emit_formatted(codegen, "gray_out_printf(%s, \"%s{\");\n", stream, display_name);
@@ -6265,6 +6273,12 @@ static void emit_value_print(CodeGen *codegen, const char *c_expression, GrayTyp
                 GrayType *field_graytype = type_from_name(codegen_resolve_type(codegen, field->type_name));
                 codegen->current_file = saved_file;
                 codegen->current_module = saved_module;
+                if (print_operand_is_composite(field_graytype)) {
+                    int field_unique_id = gray_print_unique_id++;
+                    emit_indent(codegen);
+                    emit_formatted(codegen, "__auto_type _gray_pv%d = %s;\n", field_unique_id, field_expression);
+                    snprintf(field_expression, sizeof(field_expression), "_gray_pv%d", field_unique_id);
+                }
                 emit_value_print(codegen, field_expression, field_graytype, stream, true);
             }
         } else if (struct_name && strcmp(struct_name, "SourceLocation") == 0) {
@@ -6291,7 +6305,7 @@ static void emit_value_print(CodeGen *codegen, const char *c_expression, GrayTyp
                    stream, c_expression, c_expression, c_expression, c_expression);
         }
 
-        emit_value_print_depth--;
+        emit_value_print_visiting.count--;
         emit_indent(codegen);
         emit_formatted(codegen, "gray_out_printf(%s, \"}\");\n", stream);
         break;

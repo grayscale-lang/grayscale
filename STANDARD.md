@@ -744,6 +744,10 @@ println(a.next^.val)  // 2, explicit dereference (also valid)
 
 Mutual recursion through pointer fields is supported. Both structs must use pointer fields (`^Type`) to reference each other; value-type mutual reference is rejected at compile time.
 
+#### Nesting Limit
+
+A struct or tagged enum may span at most 64 levels. Each struct, tagged enum, array, and map held by value inside another counts as one level; a pointer ends the count. Types that reach each other through arrays or maps count together.
+
 Struct instantiation uses named field syntax:
 
 ```gray

@@ -12,6 +12,8 @@
 
 /* --- Diagnostic buffer sizes --- */
 #define MESSAGE_BUFFER_SIZE         256
+/* Structs, tagged enums, arrays and maps held inside one another. */
+#define MAX_TYPE_NESTING            64
 #define MESSAGE_BUFFER_LARGE_SIZE        512
 #define SOURCE_LINE_MAX      2048
 #define TYPE_NAME_MAX        128

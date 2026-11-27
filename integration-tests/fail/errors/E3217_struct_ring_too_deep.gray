@@ -1,0 +1,139 @@
+/*
+ * Error Test: E3217 - 33 structs holding each other through arrays
+ * Expected: E3217 error
+ */
+
+const R0 struct {
+    next [R1]
+}
+
+const R1 struct {
+    next [R2]
+}
+
+const R2 struct {
+    next [R3]
+}
+
+const R3 struct {
+    next [R4]
+}
+
+const R4 struct {
+    next [R5]
+}
+
+const R5 struct {
+    next [R6]
+}
+
+const R6 struct {
+    next [R7]
+}
+
+const R7 struct {
+    next [R8]
+}
+
+const R8 struct {
+    next [R9]
+}
+
+const R9 struct {
+    next [R10]
+}
+
+const R10 struct {
+    next [R11]
+}
+
+const R11 struct {
+    next [R12]
+}
+
+const R12 struct {
+    next [R13]
+}
+
+const R13 struct {
+    next [R14]
+}
+
+const R14 struct {
+    next [R15]
+}
+
+const R15 struct {
+    next [R16]
+}
+
+const R16 struct {
+    next [R17]
+}
+
+const R17 struct {
+    next [R18]
+}
+
+const R18 struct {
+    next [R19]
+}
+
+const R19 struct {
+    next [R20]
+}
+
+const R20 struct {
+    next [R21]
+}
+
+const R21 struct {
+    next [R22]
+}
+
+const R22 struct {
+    next [R23]
+}
+
+const R23 struct {
+    next [R24]
+}
+
+const R24 struct {
+    next [R25]
+}
+
+const R25 struct {
+    next [R26]
+}
+
+const R26 struct {
+    next [R27]
+}
+
+const R27 struct {
+    next [R28]
+}
+
+const R28 struct {
+    next [R29]
+}
+
+const R29 struct {
+    next [R30]
+}
+
+const R30 struct {
+    next [R31]
+}
+
+const R31 struct {
+    next [R32]
+}
+
+const R32 struct {
+    next [R0]
+}
+
+do main() {
+}

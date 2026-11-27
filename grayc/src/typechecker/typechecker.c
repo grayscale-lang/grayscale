@@ -25,7 +25,6 @@
 #include <float.h>
 #include <math.h>
 
-#define MAX_STRUCT_DEPTH 32
 
 /* Per-parameter escape / @mem effects are tracked as one bit per parameter in
  * an `unsigned long long`, so only the first 64 parameters of a function carry
@@ -20211,10 +20210,10 @@ static void register_declaration_enums(TypeChecker *checker, AstNode *program) {
                 if (strcmp(payload_type, self_name) == 0) {
                     is_cycle = true;
                 } else {
-                    const char *visited[MAX_STRUCT_DEPTH];
+                    const char *visited[MAX_TYPE_NESTING];
                     int visited_count = 0;
                     is_cycle = struct_contains_by_value(checker, find_struct_or_enum_in_program(checker, payload_type),
-                                                        self_name, visited, &visited_count, MAX_STRUCT_DEPTH);
+                                                        self_name, visited, &visited_count, MAX_TYPE_NESTING);
                 }
                 if (is_cycle) cycle_type = payload_type;
             }
@@ -20417,10 +20416,10 @@ static void register_declaration_structs(TypeChecker *checker, AstNode *program)
                 } else {
                     AstNode *child = find_struct_or_enum_in_program(checker, inline_type_name);
                     if (child) {
-                        const char *visited[MAX_STRUCT_DEPTH];
+                        const char *visited[MAX_TYPE_NESTING];
                         int variant_count = 0;
                         is_cycle = struct_contains_by_value(
-                            checker, child, self_name, visited, &variant_count, 32);
+                            checker, child, self_name, visited, &variant_count, MAX_TYPE_NESTING);
                     }
                 }
                 if (is_cycle) {
@@ -20854,6 +20853,140 @@ static void register_file_scope_const_integers(TypeChecker *checker, AstNode *pr
     }
 }
 
+/* One struct or tagged enum in the walk that measures type nesting. Types that
+ * reach each other form a group (Tarjan's strongly connected component), whose
+ * members can all sit inside one another. */
+typedef struct {
+    int visit_order; /* 0 until visited */
+    int low_link;
+    int depth;            /* levels this type spans, set when its group closes */
+    int internal_levels;  /* deepest arrays and maps leading back into the group */
+    int exit_levels;      /* deepest path leaving the group */
+    bool is_open;
+} NestingNode;
+
+typedef struct {
+    NestingNode *nodes; /* indexed by program statement */
+    int *open;          /* statements whose group has not closed */
+    int open_count;
+    int visit_count;
+    int too_deep;       /* statement that passed the limit, or -1 */
+} NestingWalk;
+
+static void measure_type_nesting(TypeChecker *checker, NestingWalk *walk, int statement_index, int level);
+
+static void measure_member_nesting(TypeChecker *checker, NestingWalk *walk, int statement_index,
+                                   const char *type_name, int level) {
+    if (!type_name || walk->too_deep >= 0) return;
+    AstNode *program = checker->program;
+    NestingNode *node = &walk->nodes[statement_index];
+    checker->current_check_file = program->data.program.statements[statement_index]->token.file;
+    int containers = 0;
+    AstNode *held = NULL;
+    while (type_name && containers <= MAX_TYPE_NESTING) {
+        type_name = resolve_type_alias(checker, checker_resolve_type_name(checker, type_name));
+        if (type_name[0] == '[') {
+            type_name = type_from_name(type_name)->element_type;
+        } else if (strncmp(type_name, "map[", 4) == 0) {
+            type_name = type_from_name(type_name)->value_type;
+        } else {
+            if (type_name[0] != '^') held = find_struct_or_enum_in_program(checker, type_name);
+            break;
+        }
+        containers++;
+    }
+    int held_index = -1;
+    for (int i = 0; held && i < program->data.program.statement_count; i++) {
+        if (program->data.program.statements[i] == held) { held_index = i; break; }
+    }
+    if (held_index < 0) {
+        if (containers > node->exit_levels) node->exit_levels = containers;
+        return;
+    }
+    NestingNode *child = &walk->nodes[held_index];
+    if (!child->visit_order) {
+        measure_type_nesting(checker, walk, held_index, level + 1);
+        if (walk->too_deep >= 0) return;
+        if (child->is_open && child->low_link < node->low_link) node->low_link = child->low_link;
+    } else if (child->is_open && child->visit_order < node->low_link) {
+        node->low_link = child->visit_order;
+    }
+    if (child->is_open) {
+        if (containers > node->internal_levels) node->internal_levels = containers;
+    } else if (containers + child->depth > node->exit_levels) {
+        node->exit_levels = containers + child->depth;
+    }
+}
+
+static void measure_type_nesting(TypeChecker *checker, NestingWalk *walk, int statement_index, int level) {
+    if (level > MAX_TYPE_NESTING) {
+        walk->too_deep = statement_index;
+        return;
+    }
+    AstNode *statement = checker->program->data.program.statements[statement_index];
+    NestingNode *node = &walk->nodes[statement_index];
+    node->visit_order = node->low_link = ++walk->visit_count;
+    node->is_open = true;
+    walk->open[walk->open_count++] = statement_index;
+    if (statement->kind == NODE_STRUCT_DECLARATION) {
+        for (int i = 0; i < statement->data.struct_declaration.field_count; i++)
+            measure_member_nesting(checker, walk, statement_index,
+                                   statement->data.struct_declaration.fields[i].type_name, level);
+    } else {
+        for (int i = 0; i < statement->data.enum_declaration.value_count; i++) {
+            EnumValue *variant = &statement->data.enum_declaration.values[i];
+            for (int j = 0; j < variant->payload_count; j++)
+                measure_member_nesting(checker, walk, statement_index, variant->payload_types[j], level);
+        }
+    }
+    if (walk->too_deep >= 0 || node->low_link != node->visit_order) return;
+
+    int first = walk->open_count - 1;
+    while (walk->open[first] != statement_index) first--;
+    int members_levels = 0;
+    int exit_levels = 0;
+    for (int i = first; i < walk->open_count; i++) {
+        NestingNode *member = &walk->nodes[walk->open[i]];
+        members_levels += 1 + member->internal_levels;
+        if (member->exit_levels > exit_levels) exit_levels = member->exit_levels;
+    }
+    for (int i = first; i < walk->open_count; i++) {
+        walk->nodes[walk->open[i]].depth = members_levels + exit_levels;
+        walk->nodes[walk->open[i]].is_open = false;
+    }
+    walk->open_count = first;
+    if (members_levels + exit_levels > MAX_TYPE_NESTING) walk->too_deep = statement_index;
+}
+
+/* E3217: the C emitted to copy or print a value nests once per level, so the
+ * levels a struct or tagged enum may span are bounded. Reports the first
+ * declaration found past the limit. */
+static void check_type_nesting(TypeChecker *checker, AstNode *program) {
+    int statement_count = program->data.program.statement_count;
+    if (statement_count == 0) return;
+    NestingWalk walk = {0};
+    walk.nodes = xcalloc((size_t)statement_count, sizeof(NestingNode));
+    walk.open = xmalloc(sizeof(int) * (size_t)statement_count);
+    walk.too_deep = -1;
+    const char *saved_check_file = checker->current_check_file;
+    for (int i = 0; i < statement_count && walk.too_deep < 0; i++) {
+        AstNode *statement = program->data.program.statements[i];
+        bool holds_types = statement->kind == NODE_STRUCT_DECLARATION ||
+            (statement->kind == NODE_ENUM_DECLARATION && statement->data.enum_declaration.is_tagged);
+        if (holds_types && !walk.nodes[i].visit_order) measure_type_nesting(checker, &walk, i, 1);
+    }
+    if (walk.too_deep >= 0) {
+        AstNode *statement = program->data.program.statements[walk.too_deep];
+        checker->current_check_file = statement->token.file;
+        const char *display = statement->kind == NODE_STRUCT_DECLARATION
+            ? STRUCT_DISPLAY_NAME(statement) : ENUM_DISPLAY_NAME(statement);
+        NODE_ERROR_FORMATTED(checker, statement, "E3217", display, MAX_TYPE_NESTING);
+    }
+    checker->current_check_file = saved_check_file;
+    free(walk.nodes);
+    free(walk.open);
+}
+
 static void register_declarations(TypeChecker *checker, AstNode *program) {
     checker->is_registering = true;
     register_file_scope_const_integers(checker, program);
@@ -20893,6 +21026,7 @@ static void register_declarations(TypeChecker *checker, AstNode *program) {
             NODE_ERROR_FORMATTED(checker, declaration, "E3132", undefined);
         }
     }
+    check_type_nesting(checker, program);
 }
 
 /* --- qualified-name resolution ----------------------------------------
