@@ -23,6 +23,7 @@ typedef struct {
 
 GrayMutex gray_sync_mutex(void) {
     GrayMutexInternal *handle = malloc(sizeof(GrayMutexInternal));
+    if (!handle) gray_panic_code("P0176", "sync.mutex: out of memory allocating the mutex");
     pthread_mutex_init(&handle->mutex, NULL);
     handle->destroyed = 0;
     GrayMutex result;
