@@ -299,7 +299,9 @@ static bool reference_names_function(TypeChecker *checker, AstNode *argument);
  * names — none of which have an address to take. */
 static bool assign_target_outlives_locals(TypeChecker *checker, AstNode *target);
 static bool pointee_outlives_locals(TypeChecker *checker, AstNode *pointer);
-static bool value_points_to_caller_memory(TypeChecker *checker, AstNode *value);
+static bool value_reaches_caller_memory(TypeChecker *checker, AstNode *value);
+static bool type_can_hold_pointer(const GrayType *type);
+static void propagate_caller_memory(TypeChecker *checker, const char *holder, AstNode *value);
 
 static bool is_assignment_target(TypeChecker *checker, AstNode *expression) {
     if (!expression) return false;
@@ -1655,6 +1657,36 @@ static signed char escape_destination_for_root(TypeChecker *checker, FunctionSig
     return PARAMETER_ESCAPE_NONE;
 }
 
+/* stdlib functions that store an argument into a container argument. */
+typedef struct {
+    const char *module_name;
+    const char *function_name;
+    int value_argument;
+    int container_argument;
+} ContainerSink;
+
+static const ContainerSink container_sinks[] = {
+    {"arrays", "append",    1, 0},
+    {"arrays", "prepend",   1, 0},
+    {"arrays", "insert_at", 2, 0},
+    {"arrays", "fill",      2, 0},
+};
+
+static const ContainerSink *find_container_sink(TypeChecker *checker, AstNode *call) {
+    AstNode *function_node = call->data.call.function;
+    if (!function_node || function_node->kind != NODE_MEMBER_EXPRESSION) return NULL;
+    const char *qualifier = ast_member_qualifier(function_node);
+    if (!qualifier) return NULL;
+    const char *module_name = typechecker_resolve_alias(checker, qualifier);
+    const char *member_function_name = function_node->data.member.member;
+    if (!module_name || !member_function_name) return NULL;
+    for (size_t i = 0; i < sizeof container_sinks / sizeof container_sinks[0]; i++)
+        if (strcmp(container_sinks[i].module_name, module_name) == 0 &&
+            strcmp(container_sinks[i].function_name, member_function_name) == 0)
+            return &container_sinks[i];
+    return NULL;
+}
+
 static void record_parameter_escape(FunctionSignature *function_signature, unsigned long long bits,
                                 signed char destination, const char *global_name);
 static unsigned long long local_pointer_parameter_bits(TypeChecker *checker, FunctionSignature *function_signature,
@@ -1674,13 +1706,26 @@ static unsigned long long value_pointer_parameter_bits(TypeChecker *checker, Fun
                                                     value->data.call.arguments[0], traced);
         }
         FunctionSignature *callee = resolve_call_signature_in_body(checker, body, value);
-        if (!callee || callee == function_signature) return 0;
-        unsigned long long returned = returns_parameter_address_of(checker, callee);
+        if (callee == function_signature) return 0;
+        /* A variant or stdlib call has no summary: any argument may be in it. */
+        unsigned long long returned = callee ? returns_parameter_address_of(checker, callee) : ~0ull;
         unsigned long long bits = 0;
         for (int i = 0; i < value->data.call.argument_count && i < MAX_TRACKED_PARAMETERS; i++)
             if ((returned >> i) & 1)
                 bits |= value_pointer_parameter_bits(checker, function_signature, body,
                                                      value->data.call.arguments[i], traced);
+        return bits;
+    }
+    if (value->kind == NODE_STRUCT_VALUE || value->kind == NODE_ARRAY_VALUE || value->kind == NODE_MAP_VALUE) {
+        AstNode **members = value->kind == NODE_STRUCT_VALUE ? value->data.struct_value.field_values
+                          : value->kind == NODE_ARRAY_VALUE ? value->data.array_value.elements
+                          : value->data.map_value.values;
+        int count = value->kind == NODE_STRUCT_VALUE ? value->data.struct_value.count
+                  : value->kind == NODE_ARRAY_VALUE ? value->data.array_value.count
+                  : value->data.map_value.count;
+        unsigned long long bits = 0;
+        for (int i = 0; i < count; i++)
+            bits |= value_pointer_parameter_bits(checker, function_signature, body, members[i], traced);
         return bits;
     }
     const char *root = escape_root_name(value);
@@ -1689,8 +1734,7 @@ static unsigned long long value_pointer_parameter_bits(TypeChecker *checker, Fun
     int parameter_count = function_signature->declaration->data.function_declaration.parameter_count;
     for (int i = 0; i < parameter_count && i < MAX_TRACKED_PARAMETERS; i++) {
         if (!parameters[i].name || strcmp(parameters[i].name, root) != 0) continue;
-        bool is_pointer = parameters[i].type_name && parameters[i].type_name[0] == '^';
-        return is_pointer || parameters[i].is_mutable ? 1ull << i : 0;
+        return 1ull << i;
     }
     return local_pointer_parameter_bits(checker, function_signature, body, root, traced);
 }
@@ -1708,12 +1752,24 @@ static unsigned long long bound_parameter_bits(TypeChecker *checker, FunctionSig
             bits |= value_pointer_parameter_bits(checker, function_signature, body,
                                                  node->data.variable_declaration.value, traced);
         break;
-    case NODE_ASSIGN_STATEMENT:
-        if (node->data.assign.target->kind == NODE_LABEL &&
-            strcmp(node->data.assign.target->data.label.value, name) == 0)
+    case NODE_ASSIGN_STATEMENT: {
+        const char *target_root = escape_root_name(node->data.assign.target);
+        if (target_root && strcmp(target_root, name) == 0)
             bits |= value_pointer_parameter_bits(checker, function_signature, body,
                                                  node->data.assign.value, traced);
         break;
+    }
+    case NODE_EXPRESSION_STATEMENT: BOUND_IN(node->data.expression_statement.expression); break;
+    case NODE_CALL_EXPRESSION: {
+        const ContainerSink *sink = find_container_sink(checker, node);
+        if (!sink || node->data.call.argument_count <= sink->value_argument ||
+            node->data.call.argument_count <= sink->container_argument) break;
+        const char *container_root = escape_root_name(node->data.call.arguments[sink->container_argument]);
+        if (container_root && strcmp(container_root, name) == 0)
+            bits |= value_pointer_parameter_bits(checker, function_signature, body,
+                                                 node->data.call.arguments[sink->value_argument], traced);
+        break;
+    }
     case NODE_BLOCK_STATEMENT:
         for (int i = 0; i < node->data.block.count; i++) BOUND_IN(node->data.block.statements[i]);
         break;
@@ -1722,11 +1778,27 @@ static unsigned long long bound_parameter_bits(TypeChecker *checker, FunctionSig
         BOUND_IN(node->data.if_statement.alternative);
         break;
     case NODE_WHEN_STATEMENT:
-        for (int i = 0; i < node->data.when_statement.case_count; i++) BOUND_IN(node->data.when_statement.cases[i].body);
+        for (int i = 0; i < node->data.when_statement.case_count; i++) {
+            WhenCase *when_case = &node->data.when_statement.cases[i];
+            for (int j = 0; j < when_case->value_count; j++) {
+                AstNode *pattern = when_case->values[j];
+                if (!pattern || pattern->kind != NODE_WHEN_PATTERN) continue;
+                for (int k = 0; k < pattern->data.when_pattern.binding_count; k++)
+                    if (strcmp(pattern->data.when_pattern.bindings[k], name) == 0)
+                        bits |= value_pointer_parameter_bits(checker, function_signature, body,
+                                                             node->data.when_statement.value, traced);
+            }
+            BOUND_IN(when_case->body);
+        }
         BOUND_IN(node->data.when_statement.default_body);
         break;
     case NODE_FOR_STATEMENT:      BOUND_IN(node->data.for_statement.body); break;
-    case NODE_FOR_EACH_STATEMENT: BOUND_IN(node->data.for_each.body); break;
+    case NODE_FOR_EACH_STATEMENT:
+        if (node->data.for_each.variable_name && strcmp(node->data.for_each.variable_name, name) == 0)
+            bits |= value_pointer_parameter_bits(checker, function_signature, body,
+                                                 node->data.for_each.collection, traced);
+        BOUND_IN(node->data.for_each.body);
+        break;
     case NODE_WHILE_STATEMENT:    BOUND_IN(node->data.while_statement.body); break;
     case NODE_LOOP_STATEMENT:     BOUND_IN(node->data.loop_statement.body); break;
     default: break;
@@ -1765,36 +1837,6 @@ static void record_escape_into_place(TypeChecker *checker, FunctionSignature *fu
     free(traced.names);
     for (int i = 0; i < MAX_TRACKED_PARAMETERS; i++)
         if ((reached >> i) & 1) record_parameter_escape(function_signature, bits, (signed char)i, NULL);
-}
-
-/* stdlib functions that store an argument into a container argument. */
-typedef struct {
-    const char *module_name;
-    const char *function_name;
-    int value_argument;
-    int container_argument;
-} ContainerSink;
-
-static const ContainerSink container_sinks[] = {
-    {"arrays", "append",    1, 0},
-    {"arrays", "prepend",   1, 0},
-    {"arrays", "insert_at", 2, 0},
-    {"arrays", "fill",      2, 0},
-};
-
-static const ContainerSink *find_container_sink(TypeChecker *checker, AstNode *call) {
-    AstNode *function_node = call->data.call.function;
-    if (!function_node || function_node->kind != NODE_MEMBER_EXPRESSION) return NULL;
-    const char *qualifier = ast_member_qualifier(function_node);
-    if (!qualifier) return NULL;
-    const char *module_name = typechecker_resolve_alias(checker, qualifier);
-    const char *member_function_name = function_node->data.member.member;
-    if (!module_name || !member_function_name) return NULL;
-    for (size_t i = 0; i < sizeof container_sinks / sizeof container_sinks[0]; i++)
-        if (strcmp(container_sinks[i].module_name, module_name) == 0 &&
-            strcmp(container_sinks[i].function_name, member_function_name) == 0)
-            return &container_sinks[i];
-    return NULL;
 }
 
 static void record_parameter_escape(FunctionSignature *function_signature, unsigned long long bits,
@@ -2962,7 +3004,7 @@ static bool report_escape_into_argument(TypeChecker *checker, AstNode *argument,
      * pointer parameter points at. */
     bool outlives_locals = assign_target_outlives_locals(checker, place);
     GrayType *place_type = place == receiver ? const_walk_expression_type(checker, receiver) : NULL;
-    if (!outlives_locals && place_type && place_type->kind == TYPE_KIND_POINTER)
+    if (!outlives_locals && place_type && type_can_hold_pointer(place_type))
         outlives_locals = pointee_outlives_locals(checker, receiver);
     const char *root = assignment_target_root_name(place);
     int sink_depth = root ? symbol_scope_depth(checker->current_scope, root) : 0;
@@ -11040,6 +11082,8 @@ static GrayType *resolve_call_expression_once(TypeChecker *checker, AstNode *nod
         if (sink && argument_count > sink->value_argument && argument_count > sink->container_argument) {
             const char *container_root =
                 assignment_target_root_name(node->data.call.arguments[sink->container_argument]);
+            propagate_caller_memory(checker, escape_root_name(node->data.call.arguments[sink->container_argument]),
+                                    node->data.call.arguments[sink->value_argument]);
             if (container_root)
                 propagate_const_source(checker, checker_lookup_symbol(checker, container_root),
                                        node->data.call.arguments[sink->value_argument]);
@@ -15894,7 +15938,7 @@ static void declare_variable_symbol(TypeChecker *checker, AstNode *node, GrayTyp
                 destination_symbol->origin_depth = pointer_origin_of(checker,
                     node->data.variable_declaration.value, &origin_name);
                 destination_symbol->origin_name = origin_name;
-                destination_symbol->points_to_caller_memory = value_points_to_caller_memory(checker,
+                destination_symbol->points_to_caller_memory = value_reaches_caller_memory(checker,
                     node->data.variable_declaration.value);
                 const char *field_origin_name = NULL;
                 destination_symbol->field_origin_depth = container_literal_origin(checker,
@@ -16130,11 +16174,9 @@ static bool assign_target_outlives_locals(TypeChecker *checker, AstNode *target)
         Parameter *parameter = &function_declaration->data.function_declaration.parameters[i];
         if (!parameter->name || strcmp(parameter->name, root) != 0) continue;
         if (parameter->is_mutable) return true; /* &ref param: any write reaches the caller */
-        if (through_deref) {
-            GrayType *parameter_type = typechecker_type_from_name(checker, parameter->type_name);
-            return parameter_type && parameter_type->kind == TYPE_KIND_POINTER;
-        }
-        return false;
+        /* Any pointer a parameter holds, a by-value struct's or array's
+         * included, came from the caller. */
+        return through_deref;
     }
     return false;
 }
@@ -16149,31 +16191,103 @@ static bool pointee_outlives_locals(TypeChecker *checker, AstNode *pointer) {
     return assign_target_outlives_locals(checker, &pointee);
 }
 
+/* True when a value of `type` is, or can hold, a pointer. */
+static bool type_can_hold_pointer(const GrayType *type) {
+    return !type || type->kind == TYPE_KIND_POINTER || type->kind == TYPE_KIND_STRUCT ||
+           type->kind == TYPE_KIND_ARRAY || type->kind == TYPE_KIND_MAP ||
+           type->kind == TYPE_KIND_ENUM || type->kind == TYPE_KIND_UNKNOWN;
+}
+
+static bool any_value_reaches_caller_memory(TypeChecker *checker, AstNode **values, int count) {
+    for (int i = 0; i < count; i++)
+        if (value_reaches_caller_memory(checker, values[i])) return true;
+    return false;
+}
+
 /* True when binding `value` to a local gives it a pointer into memory the
- * caller owns: a pointer parameter or a copy of one, a pointer read through
- * one, the address of a place reached through one, or a call forwarding any of
- * those. */
-static bool value_points_to_caller_memory(TypeChecker *checker, AstNode *value) {
+ * caller owns: a parameter's pointer or a copy of one, a pointer read through
+ * one, the address of a place reached through one, or a literal, variant or
+ * call result holding any of those. */
+static bool value_reaches_caller_memory(TypeChecker *checker, AstNode *value) {
     if (!value) return false;
-    if (value->kind == NODE_CALL_EXPRESSION) {
+    switch (value->kind) {
+    case NODE_STRUCT_VALUE:
+        return any_value_reaches_caller_memory(checker, value->data.struct_value.field_values,
+                                               value->data.struct_value.count);
+    case NODE_ARRAY_VALUE:
+        return any_value_reaches_caller_memory(checker, value->data.array_value.elements,
+                                               value->data.array_value.count);
+    case NODE_MAP_VALUE:
+        return any_value_reaches_caller_memory(checker, value->data.map_value.keys, value->data.map_value.count) ||
+               any_value_reaches_caller_memory(checker, value->data.map_value.values, value->data.map_value.count);
+    case NODE_CALL_EXPRESSION: {
         AstNode *callee = value->data.call.function;
         if (callee && callee->kind == NODE_LABEL && value->data.call.argument_count == 1) {
             const char *name = callee->data.label.value;
             if (strcmp(name, "addr") == 0 || strcmp(name, "raw") == 0 || strcmp(name, "ref") == 0)
                 return assign_target_outlives_locals(checker, value->data.call.arguments[0]);
             if (strcmp(name, "copy") == 0)
-                return value_points_to_caller_memory(checker, value->data.call.arguments[0]);
+                return value_reaches_caller_memory(checker, value->data.call.arguments[0]);
         }
-        unsigned long long bits = returns_parameter_address_of(checker, resolve_call_signature(checker, value));
+        if (is_tagged_enum_variant_call(checker, value))
+            return any_value_reaches_caller_memory(checker, value->data.call.arguments,
+                                                   value->data.call.argument_count);
+        FunctionSignature *signature = resolve_call_signature(checker, value);
+        /* A stdlib call has no summary: a result that can hold a pointer is
+         * assumed to be read out of its arguments. */
+        if (!signature)
+            return type_can_hold_pointer(const_walk_expression_type(checker, value)) &&
+                   any_value_reaches_caller_memory(checker, value->data.call.arguments,
+                                                   value->data.call.argument_count);
+        unsigned long long bits = returns_parameter_address_of(checker, signature);
         for (int i = 0; i < value->data.call.argument_count && i < MAX_TRACKED_PARAMETERS; i++)
-            if (((bits >> i) & 1) && value_points_to_caller_memory(checker, value->data.call.arguments[i]))
+            if (((bits >> i) & 1) && value_reaches_caller_memory(checker, value->data.call.arguments[i]))
                 return true;
         return false;
     }
-    if (value->kind != NODE_LABEL && value->kind != NODE_MEMBER_EXPRESSION &&
-        value->kind != NODE_INDEX_EXPRESSION && value->kind != NODE_POSTFIX_EXPRESSION) return false;
-    GrayType *type = const_walk_expression_type(checker, value);
-    return type && type->kind == TYPE_KIND_POINTER && pointee_outlives_locals(checker, value);
+    case NODE_LABEL:
+    case NODE_MEMBER_EXPRESSION:
+    case NODE_INDEX_EXPRESSION:
+    case NODE_POSTFIX_EXPRESSION: {
+        /* Only a variable's value: `Color.RED` names a type, and resolving
+         * it as one would report E3100. */
+        const char *root = escape_root_name(value);
+        return root && scope_lookup(checker->current_scope, root) &&
+               type_can_hold_pointer(const_walk_expression_type(checker, value)) &&
+               pointee_outlives_locals(checker, value);
+    }
+    default:
+        return false;
+    }
+}
+
+/* `holder` now holds a pointer into the caller's memory, if `value` does. */
+static void propagate_caller_memory(TypeChecker *checker, const char *holder, AstNode *value) {
+    Symbol *symbol = holder ? scope_lookup(checker->current_scope, holder) : NULL;
+    if (symbol && value_reaches_caller_memory(checker, value)) symbol->points_to_caller_memory = true;
+}
+
+/* A later pass of a loop sees what an earlier one assigned, so a local the body
+ * points into the caller's memory does so from the top of the body. */
+static void premark_loop_caller_memory(TypeChecker *checker, AstNode *loop) {
+    AstNode *declaration = checker->current_function_declaration;
+    if (!declaration || declaration->kind != NODE_FUNCTION_DECLARATION) return;
+    FunctionSignature *signature = NULL;
+    for (int i = 0; i < checker->function_count && !signature; i++)
+        if (checker->functions[i].declaration == declaration) signature = &checker->functions[i];
+    if (!signature) return;
+    for (Scope *scope = checker->current_scope;
+         scope && scope->depth + 1 >= checker->current_function_scope_depth; scope = scope->parent) {
+        for (int i = 0; i < scope->count; i++) {
+            Symbol *symbol = &scope->symbols[i];
+            if (symbol->points_to_caller_memory || !type_can_hold_pointer(symbol->type)) continue;
+            TracedLocals traced = {0};
+            if (bound_parameter_bits(checker, signature, declaration->data.function_declaration.body,
+                                     loop, symbol->name, &traced))
+                symbol->points_to_caller_memory = true;
+            free(traced.names);
+        }
+    }
 }
 
 /* A value assigned to a struct field that does not fit it: the kinds differ,
@@ -16261,7 +16375,7 @@ static void check_assign_statement(TypeChecker *checker, AstNode *node) {
                     const char *origin_name = NULL;
                     new_symbol->origin_depth = pointer_origin_of(checker, initializer, &origin_name);
                     new_symbol->origin_name = origin_name;
-                    new_symbol->points_to_caller_memory = value_points_to_caller_memory(checker, initializer);
+                    new_symbol->points_to_caller_memory = value_reaches_caller_memory(checker, initializer);
                     const char *field_origin_name = NULL;
                     new_symbol->field_origin_depth = container_literal_origin(checker, initializer, &field_origin_name);
                     new_symbol->field_origin_name = field_origin_name;
@@ -16691,7 +16805,7 @@ static void check_assign_statement(TypeChecker *checker, AstNode *node) {
                 bool may_keep_earlier_origin = checker->branch_entry_scope_depth > 0 &&
                     symbol_scope_depth(checker->current_scope, pointer_name) <= checker->branch_entry_scope_depth &&
                     pointer_symbol->origin_depth > direct_origin_depth;
-                bool reaches_caller = value_points_to_caller_memory(checker, node->data.assign.value);
+                bool reaches_caller = value_reaches_caller_memory(checker, node->data.assign.value);
                 bool may_not_run = checker->branch_entry_scope_depth > 0 &&
                     symbol_scope_depth(checker->current_scope, pointer_name) <= checker->branch_entry_scope_depth;
                 pointer_symbol->points_to_caller_memory = reaches_caller ||
@@ -16712,6 +16826,7 @@ static void check_assign_statement(TypeChecker *checker, AstNode *node) {
          * above never reached these. Compare the stored address's origin
          * against the scope of the root aggregate variable. */
         const char *root = assignment_target_root_name(target);
+        propagate_caller_memory(checker, escape_root_name(target), node->data.assign.value);
         if (root) {
             const char *origin_name = NULL;
             int origin_depth = expression_origin(checker, node->data.assign.value,
@@ -18083,6 +18198,9 @@ static void check_for_each_statement(TypeChecker *checker, AstNode *node) {
         const char *value_name = node->data.for_each.variable_name;
         Symbol *loop_variable_symbol = (collection_symbol && value_name) ? scope_lookup_local(loop_scope, value_name) : NULL;
         if (loop_variable_symbol) {
+            loop_variable_symbol->points_to_caller_memory =
+                type_can_hold_pointer(loop_variable_symbol->type) &&
+                value_reaches_caller_memory(checker, node->data.for_each.collection);
             if (collection_symbol->field_origin_depth) {
                 loop_variable_symbol->origin_depth = collection_symbol->field_origin_depth;
                 loop_variable_symbol->origin_name  = collection_symbol->field_origin_name;
@@ -19062,6 +19180,9 @@ static void check_when_statement(TypeChecker *checker, AstNode *node) {
                                      * binding into a longer-lived location is
                                      * still E3162/E3163. Same single-slot
                                      * approximation as field_mem_arena above. */
+                                    binding_symbol->points_to_caller_memory =
+                                        type_can_hold_pointer(binding_symbol->type) &&
+                                        subject_symbol->points_to_caller_memory;
                                     if (subject_symbol->field_origin_depth) {
                                         binding_symbol->origin_depth = subject_symbol->field_origin_depth;
                                         binding_symbol->origin_name  = subject_symbol->field_origin_name;
@@ -19266,6 +19387,8 @@ static void check_statement(TypeChecker *checker, AstNode *node) {
                                  node->kind == NODE_WHILE_STATEMENT || node->kind == NODE_LOOP_STATEMENT);
     int saved_branch_entry_scope_depth = checker->branch_entry_scope_depth;
     if (is_branching) checker->branch_entry_scope_depth = checker->current_scope->depth + 1;
+    if (is_branching && node->kind != NODE_IF_STATEMENT && node->kind != NODE_WHEN_STATEMENT)
+        premark_loop_caller_memory(checker, node);
     check_statement_kind(checker, node);
     checker->branch_entry_scope_depth = saved_branch_entry_scope_depth;
     literal_flush_pending(checker, literal_start);

@@ -31,6 +31,20 @@ do store_heap(box ^Box) {
     view.p = value
 }
 
+do own_containers() -> i64 {
+    mut local i64 = 5
+    mut list [^Box] = {new(Box)}
+    for_each item in list {
+        item.p = addr(local)
+    }
+    mut view = new(Box)
+    for i in range(0, 2) {
+        view.p = addr(local)
+        view = new(Box)
+    }
+    return list[0].p^
+}
+
 do main() {
     mut passed i64 = 0
     mut box = new(Box)
@@ -44,8 +58,11 @@ do main() {
     if box.p^ == 9 {
         passed += 1
     }
-    println("passed: ${passed}, failed: ${3 - passed}")
-    if passed == 3 {
+    if own_containers() == 5 {
+        passed += 1
+    }
+    println("passed: ${passed}, failed: ${4 - passed}")
+    if passed == 4 {
         println("ALL TESTS PASSED")
     }
 }

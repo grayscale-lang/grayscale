@@ -1,0 +1,27 @@
+/*
+ * Error Test: E3163 - a store that a later loop pass makes through a caller's pointer
+ * Expected: E3163 error
+ */
+
+const Box struct {
+    p ^i64
+}
+
+const Wrapper struct {
+    inner ^Box
+}
+
+do fill(box ^Box) {
+    mut local i64 = 41
+    mut view = new(Box)
+    for i in range(0, 2) {
+        view.p = addr(local)
+        view = box
+    }
+}
+
+do main() {
+    mut box = new(Box)
+    fill(box)
+    println(box.p^)
+}
