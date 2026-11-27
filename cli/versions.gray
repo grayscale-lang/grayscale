@@ -23,7 +23,7 @@ do is_release_tag(tag string) -> bool {
 // build time.
 const VersionInfo struct {
     display string         // e.g. "v3.0.0-alpha.6", the git-describe trailer stripped
-    channel string         // "stable", "pre-release" or "dev"
+    channel string         // "stable", "pre-release", "experimental" or "dev"
     commit string          // git short hash, empty if not a dev build
     commits_ahead i64      // commits past the base tag
     dirty bool             // the working tree was dirty at build time
