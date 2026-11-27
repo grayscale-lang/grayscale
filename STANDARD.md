@@ -4747,6 +4747,7 @@ String-to-type and type-to-string conversion functions with proper error handlin
 - Accepts standard decimal notation (e.g. `"3.14"`, `"-0.5"`, `"100"`).
 - Accepts `"inf"`, `"infinity"`, and `"nan"` (case-insensitive), returning `±Inf` / `NaN` respectively. This matches the underlying `strtod` semantics used by the implementation.
 - Does **not** accept hex floats.
+- A value too small to represent parses as the nearest subnormal or as zero, as it does in `cast`. A value too large to represent produces a non-nil error.
 
 **`to_bool` rules:**
 - Accepts `"true"` and `"false"` (case-insensitive: `"TRUE"`, `"True"`, `"FALSE"`, etc. are valid).
