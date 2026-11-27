@@ -22,17 +22,17 @@ do write_or_exit(file_path string, content string) {
     }
 }
 
-// JSON blob: one flat object with 4000 string-valued keys (~300 KB).
+// JSON blob: an array of 4000 {key, value} string objects (~260 KB).
 do json_blob() -> string {
     mut out Builder = strings.builder()
-    strings.builder_append(out, "{")
+    strings.builder_append(out, "[")
     for i in range(0, 4000) {
         if i > 0 {
             strings.builder_append(out, ",")
         }
-        strings.builder_append(out, "\"key_${i}\":\"value number ${i} with filler text\"")
+        strings.builder_append(out, "{\"key\":\"key_${i}\",\"value\":\"value number ${i} with filler text\"}")
     }
-    strings.builder_append(out, "}\n")
+    strings.builder_append(out, "]\n")
     return strings.build(out)
 }
 
