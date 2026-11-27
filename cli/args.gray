@@ -563,6 +563,12 @@ do parse_flags(spec CommandSpec, args [string]) -> (ParsedFlags, Error) {
 }
 
 // validate_args applies the command's positional-argument rule.
+// unknown_command_error is the error for a word that names no subcommand of
+// program_path.
+do unknown_command_error(word string, program_path string) -> Error {
+    return error(.InvalidInput, "unknown command \"${word}\" for \"${program_path}\"")
+}
+
 do validate_args(spec CommandSpec, parsed ParsedFlags) -> Error {
     count i64 = len(parsed.positional)
     program_path string = "gray"
@@ -575,7 +581,7 @@ do validate_args(spec CommandSpec, parsed ParsedFlags) -> Error {
         }
         is .NO_ARGS {
             if count > 0 {
-                return error(.InvalidInput, "unknown command \"${parsed.positional[0]}\" for \"${program_path}\"")
+                return unknown_command_error(parsed.positional[0], program_path)
             }
         }
         is .MAX_ONE {
@@ -589,7 +595,7 @@ do validate_args(spec CommandSpec, parsed ParsedFlags) -> Error {
                     return error(.InvalidInput, "accepts at most 1 arg(s), received ${count}")
                 }
             } or count > 0 {
-                return error(.InvalidInput, "unknown command \"${parsed.positional[0]}\" for \"${program_path}\"")
+                return unknown_command_error(parsed.positional[0], program_path)
             }
         }
         is .ONE_EXACT {
@@ -1042,6 +1048,11 @@ do parse_args(argv [string], man_names [string]) -> ParseResult {
         return ParseResult{handled: true, exit_code: 0, invocation: invocation}
     }
     if !spec.runnable {
+        // Its only positional words are subcommands it does not have.
+        if len(parsed.positional) > 0 {
+            eprintln(unknown_command_error(parsed.positional[0], "gray ${command_path}").message)
+            return ParseResult{handled: true, exit_code: 1, invocation: invocation}
+        }
         print(help_text(commands, spec))
         return ParseResult{handled: true, exit_code: 0, invocation: invocation}
     }
@@ -1052,7 +1063,15 @@ do parse_args(argv [string], man_names [string]) -> ParseResult {
     }
 
     if command_path == "help" {
-        help_path, _ = find_target(commands, parsed.positional)
+        help_path, unknown_words = find_target(commands, parsed.positional)
+        if len(unknown_words) > 0 {
+            mut program_path string = "gray"
+            if help_path != "" {
+                program_path = "gray ${help_path}"
+            }
+            eprintln(unknown_command_error(unknown_words[0], program_path).message)
+            return ParseResult{handled: true, exit_code: 1, invocation: invocation}
+        }
         print(help_text(commands, find_command(commands, help_path)))
         return ParseResult{handled: true, exit_code: 0, invocation: invocation}
     }

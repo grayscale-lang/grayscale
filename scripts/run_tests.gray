@@ -624,6 +624,18 @@ do main() {
 
     check_doc_output(addr(tally), runner, "${test_dir}/pass/core")
 
+    // A command that does not exist is an error naming it.
+    unknown_commands [[string]] = {{"help", "nosuch"}, {"help", "cross", "nosuch"}, {"completion", "nosuch"}, {"cross", "nosuch"}}
+    for_each words in unknown_commands {
+        mut label string = "unknown-command/${strings.join(words, " ")}"
+        mut output, succeeded = run_gray(runner, words)
+        if !succeeded && strings.contains(output, "unknown command \"nosuch\"") {
+            pass(addr(tally), label)
+        } otherwise {
+            fail(addr(tally), label, "(expected an unknown command error)")
+        }
+    }
+
     // -define: is a usage error on a command that compiles nothing.
     rejecting_commands [string] = {"version", "fmt", "doc", "man", "new", "update", "install", "report", "verify", "help"}
     for_each command in rejecting_commands {

@@ -5433,7 +5433,7 @@ gray build --help
 gray help build
 ```
 
-The output has the command's description and examples, then its usage line and its flags. For a subcommand, name the parent first: `gray cross build --help` or `gray help cross build`.
+The output has the command's description and examples, then its usage line and its flags. For a subcommand, name the parent first: `gray cross build --help` or `gray help cross build`. Naming a command that does not exist, as in `gray help nosuch` or `gray cross nosuch`, is an error.
 
 `gray help` with no command, like `gray --help`, prints the root help: the command list and the global flags.
 
