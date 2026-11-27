@@ -137,13 +137,13 @@ do main() {
         failed += 1
     }
 
-    // parse — object into a string-valued map
-    mut parsed map[string:string] = json.parse("{\"x\":\"1\",\"y\":\"two\"}")
-    if parsed["x"] == "1" && parsed["y"] == "two" {
-        println("  [PASS] parse(object)")
+    // decode — object into a string-valued map
+    mut parsed, decode_err = json.decode("{\"x\":\"1\",\"y\":\"two\"}")
+    if decode_err == nil && parsed["x"] == "1" && parsed["y"] == "two" {
+        println("  [PASS] decode(object)")
         passed += 1
     } otherwise {
-        println("  [FAIL] parse(object)")
+        println("  [FAIL] decode(object)")
         failed += 1
     }
 

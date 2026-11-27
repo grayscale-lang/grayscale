@@ -10976,6 +10976,7 @@ fn check_return_statement(checker ^TypeChecker, node ^ast.AstNode) {
         mut slot_expected ^types.GrayType = nil
         if i < len(expected_types) { slot_expected = expected_types[i] }
         checker^.json_parse_target_call = values[i]
+        if slot_expected != nil { reject_non_json_parse_target(checker, node, values[i], slot_expected) }
         arrays.append(value_types, check_expression_as(checker, values[i], slot_expected))
     }
 
@@ -12968,7 +12969,6 @@ fn type_name_is_duplicate(checker ^TypeChecker, program ^ast.AstNode, current ^a
 
 // A #json struct, or an array of one: the targets json.parse() can fill.
 fn type_is_json_struct_or_array(checker ^TypeChecker, target_type ^types.GrayType) -> bool {
-    if target_type^.kind == types.TypeKind.MAP { return true }
     if target_type^.kind == types.TypeKind.STRUCT { return struct_has_json_attribute(checker, target_type^.name) }
     if target_type^.kind == types.TypeKind.ARRAY && target_type^.element_type != "" {
         element_type = checker_type_from_name(checker, target_type^.element_type)

@@ -7301,15 +7301,10 @@ static bool json_field_type_supported(TypeChecker *checker, const char *type_nam
            (type->kind == TYPE_KIND_STRUCT && struct_name_has_json_attribute(checker, type->name));
 }
 
-/* True when `t` is a #json struct, an array of one, or a map — the only
- * target/argument shapes json.parse()/json.encode() can process. A map
- * target/argument goes through the dedicated map-based fallback
- * (gray_json_decode / gray_json_encode_map), which is a genuinely valid
- * path, not a mistake — only a bare scalar, a non-#json struct, or an
- * array of anything but a #json struct falls through it unsafely. */
+/* True when `t` is a #json struct or an array of one — the targets
+ * json.parse() can fill. */
 static bool type_is_json_struct_or_array(TypeChecker *checker, GrayType *type) {
     if (!type) return false;
-    if (type->kind == TYPE_KIND_MAP) return true;
     if (type->kind == TYPE_KIND_STRUCT) return struct_name_has_json_attribute(checker, type->name);
     if (type->kind == TYPE_KIND_ARRAY && type->element_type) {
         GrayType *element_type = type_from_name(type->element_type);
@@ -16687,6 +16682,7 @@ static void check_return_statement(TypeChecker *checker, AstNode *node) {
         /* Each value is stored into its return slot. */
         GrayType *slot = i < checker->current_return_count ? checker->current_return_types[i] : NULL;
         checker->json_parse_target_call = node->data.return_statement.values[i];
+        reject_non_json_parse_target(checker, node, node->data.return_statement.values[i], slot);
         check_expression_as(checker, node->data.return_statement.values[i], slot);
     }
     /* main() exits when control reaches the closing brace; an
