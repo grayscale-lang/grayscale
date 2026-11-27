@@ -1042,6 +1042,7 @@ fn runtime_macro_names() -> [string] {
         "gray_test_env",
         "gray_test_fail",
         "gray_test_run",
+        "gray_test_thread",
         "gray_test_vfail",
         "gray_thread_state",
         "gray_threads_detach",

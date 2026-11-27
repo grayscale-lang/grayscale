@@ -1036,6 +1036,7 @@
     X(gray_test_env) \
     X(gray_test_fail) \
     X(gray_test_run) \
+    X(gray_test_thread) \
     X(gray_test_vfail) \
     X(gray_thread_state) \
     X(gray_threads_detach) \

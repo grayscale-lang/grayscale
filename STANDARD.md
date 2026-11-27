@@ -2582,11 +2582,12 @@ gray test ./src          Run the #test functions in the .gray files directly ins
 gray test ./src/...      Run the #test functions in every .gray file under a directory (recursive)
 ```
 
-A failed `assert` — or any runtime panic — inside a `#test` function is
-reported as a test failure; the runner records it and continues with the
-remaining tests rather than aborting. `gray test` exits non-zero if any test
-fails or any file fails to compile. A test that fails by `assert` or panic is
-abandoned at that point; its pending `defer`/`ensure` calls do not run.
+A failed `assert`, any runtime panic, or a call to `exit` inside a `#test`
+function is reported as a test failure; the runner records it and continues with
+the remaining tests rather than aborting. `exit` called from a spawned thread
+ends the test binary. `gray test` exits non-zero if any test fails or any file
+fails to compile. A test that fails by `assert`, panic, or `exit` is abandoned
+at that point; its pending `defer`/`ensure` calls do not run.
 
 **Rules:**
 
@@ -5542,8 +5543,8 @@ own temporary test binary and run.
 | `--no-color` | Disable colored output. |
 | `-define:NAME=VALUE` | Override a `#define` constant in every test binary (see [7.5.7](#757-define-attribute)). |
 
-A failed `assert` or runtime panic inside a `#test` function is reported as a
-failure and the runner continues. The exit code is non-zero if any test fails
+A failed `assert`, runtime panic, or `exit` call inside a `#test` function is
+reported as a failure and the runner continues. The exit code is non-zero if any test fails
 or any file fails to compile.
 
 ```bash

@@ -580,6 +580,16 @@ do main() {
         }
     }
 
+    // A gray test run that must fail, with the output its marker pins.
+    for_each file in test_files("${test_dir}/fail/test-command") {
+        mut output, test_ok = run_gray(runner, {"test", file, "--no-color"})
+        if !test_ok && strings.contains(output, load_markers(file).required) {
+            pass(addr(tally), "test-command/${base_name(file)}")
+        } otherwise {
+            fail(addr(tally), "test-command/${base_name(file)}", "(expected a failing run with the pinned output)")
+        }
+    }
+
     // -define: is a usage error on a command that compiles nothing.
     rejecting_commands [string] = {"version", "fmt", "doc", "man", "new", "update", "install", "report", "verify", "help"}
     for_each command in rejecting_commands {

@@ -30,6 +30,7 @@ static const char *gray_test_nonce(void) {
 
 bool gray_test_active = false;
 jmp_buf gray_test_env;
+_Thread_local bool gray_test_thread = false;
 
 static char        gray_test_fail_message[1024];
 static const char *gray_test_fail_file = NULL;
@@ -62,6 +63,7 @@ static int gray_test_pass_count = 0;
 static int gray_test_fail_count = 0;
 
 void gray_test_begin(void) {
+    gray_test_thread = true;
     gray_test_pass_count = 0;
     gray_test_fail_count = 0;
 
