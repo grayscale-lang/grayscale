@@ -1,0 +1,289 @@
+/*
+ * Error Test: E3061 - 70 structs holding each other by value in a ring
+ * Expected: E3061 error
+ */
+
+const C0 struct {
+    next C1
+}
+
+const C1 struct {
+    next C2
+}
+
+const C2 struct {
+    next C3
+}
+
+const C3 struct {
+    next C4
+}
+
+const C4 struct {
+    next C5
+}
+
+const C5 struct {
+    next C6
+}
+
+const C6 struct {
+    next C7
+}
+
+const C7 struct {
+    next C8
+}
+
+const C8 struct {
+    next C9
+}
+
+const C9 struct {
+    next C10
+}
+
+const C10 struct {
+    next C11
+}
+
+const C11 struct {
+    next C12
+}
+
+const C12 struct {
+    next C13
+}
+
+const C13 struct {
+    next C14
+}
+
+const C14 struct {
+    next C15
+}
+
+const C15 struct {
+    next C16
+}
+
+const C16 struct {
+    next C17
+}
+
+const C17 struct {
+    next C18
+}
+
+const C18 struct {
+    next C19
+}
+
+const C19 struct {
+    next C20
+}
+
+const C20 struct {
+    next C21
+}
+
+const C21 struct {
+    next C22
+}
+
+const C22 struct {
+    next C23
+}
+
+const C23 struct {
+    next C24
+}
+
+const C24 struct {
+    next C25
+}
+
+const C25 struct {
+    next C26
+}
+
+const C26 struct {
+    next C27
+}
+
+const C27 struct {
+    next C28
+}
+
+const C28 struct {
+    next C29
+}
+
+const C29 struct {
+    next C30
+}
+
+const C30 struct {
+    next C31
+}
+
+const C31 struct {
+    next C32
+}
+
+const C32 struct {
+    next C33
+}
+
+const C33 struct {
+    next C34
+}
+
+const C34 struct {
+    next C35
+}
+
+const C35 struct {
+    next C36
+}
+
+const C36 struct {
+    next C37
+}
+
+const C37 struct {
+    next C38
+}
+
+const C38 struct {
+    next C39
+}
+
+const C39 struct {
+    next C40
+}
+
+const C40 struct {
+    next C41
+}
+
+const C41 struct {
+    next C42
+}
+
+const C42 struct {
+    next C43
+}
+
+const C43 struct {
+    next C44
+}
+
+const C44 struct {
+    next C45
+}
+
+const C45 struct {
+    next C46
+}
+
+const C46 struct {
+    next C47
+}
+
+const C47 struct {
+    next C48
+}
+
+const C48 struct {
+    next C49
+}
+
+const C49 struct {
+    next C50
+}
+
+const C50 struct {
+    next C51
+}
+
+const C51 struct {
+    next C52
+}
+
+const C52 struct {
+    next C53
+}
+
+const C53 struct {
+    next C54
+}
+
+const C54 struct {
+    next C55
+}
+
+const C55 struct {
+    next C56
+}
+
+const C56 struct {
+    next C57
+}
+
+const C57 struct {
+    next C58
+}
+
+const C58 struct {
+    next C59
+}
+
+const C59 struct {
+    next C60
+}
+
+const C60 struct {
+    next C61
+}
+
+const C61 struct {
+    next C62
+}
+
+const C62 struct {
+    next C63
+}
+
+const C63 struct {
+    next C64
+}
+
+const C64 struct {
+    next C65
+}
+
+const C65 struct {
+    next C66
+}
+
+const C66 struct {
+    next C67
+}
+
+const C67 struct {
+    next C68
+}
+
+const C68 struct {
+    next C69
+}
+
+const C69 struct {
+    next C0
+}
+
+do main() {
+    mut a C0
+    println(a)
+}

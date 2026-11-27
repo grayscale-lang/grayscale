@@ -19720,50 +19720,53 @@ static const char *fixed_array_innermost_element(TypeChecker *checker, const cha
     return spelling;
 }
 
+/* The declarations a by-value containment search has already entered. */
+typedef struct {
+    const char **names;
+    int count;
+    int capacity;
+} VisitedDeclarations;
+
 static bool type_contains_by_value(TypeChecker *checker, const char *type_name, const char *target,
-                                   const char **visited, int *visited_count, int visited_capacity);
+                                   VisitedDeclarations *visited);
 
 /* depth-first walk of a struct's or tagged enum's by-value member graph
  * (fields, or variant payloads), testing whether `target` appears
  * transitively. Pointer (^T), array ([T]), and map (map[K:V]) members are
  * heap-indirected: the inner type lives behind a fat-pointer header, not
- * inline, so they break the chain. `visited` is a stack of declaration names
- * on the current DFS path used to short-circuit cycles that don't touch
- * `target` directly. */
+ * inline, so they break the chain. `visited` holds every declaration already
+ * entered, which ends cycles that don't touch `target` and searches each
+ * declaration once. */
 static bool struct_contains_by_value(TypeChecker *checker, AstNode *declaration,
-                                      const char *target,
-                                      const char **visited, int *visited_count,
-                                      int visited_capacity) {
+                                      const char *target, VisitedDeclarations *visited) {
     if (!declaration) return false;
     bool is_enum = declaration->kind == NODE_ENUM_DECLARATION;
     if (!is_enum && declaration->kind != NODE_STRUCT_DECLARATION) return false;
     const char *declaration_name = is_enum ? declaration->data.enum_declaration.name
                                            : declaration->data.struct_declaration.name;
-    for (int i = 0; i < *visited_count; i++) {
-        if (strcmp(visited[i], declaration_name) == 0) return false;
+    for (int i = 0; i < visited->count; i++) {
+        if (strcmp(visited->names[i], declaration_name) == 0) return false;
     }
-    if (*visited_count >= visited_capacity) return false;
-    visited[(*visited_count)++] = declaration_name;
+    GROW_ARRAY(visited->names, visited->count, visited->capacity);
+    visited->names[visited->count++] = declaration_name;
 
     bool contains = false;
     if (is_enum) {
         for (int i = 0; i < declaration->data.enum_declaration.value_count && !contains; i++) {
             EnumValue *variant = &declaration->data.enum_declaration.values[i];
             for (int j = 0; j < variant->payload_count && !contains; j++)
-                contains = type_contains_by_value(checker, variant->payload_types[j], target,
-                                                  visited, visited_count, visited_capacity);
+                contains = type_contains_by_value(checker, variant->payload_types[j], target, visited);
         }
     } else {
         for (int i = 0; i < declaration->data.struct_declaration.field_count && !contains; i++)
             contains = type_contains_by_value(checker, declaration->data.struct_declaration.fields[i].type_name,
-                                              target, visited, visited_count, visited_capacity);
+                                              target, visited);
     }
-    (*visited_count)--;
     return contains;
 }
 
 static bool type_contains_by_value(TypeChecker *checker, const char *type_name, const char *target,
-                                   const char **visited, int *visited_count, int visited_capacity) {
+                                   VisitedDeclarations *visited) {
     if (!type_name || !*type_name) return false;
     /* A member whose type is written as an alias is resolved here: the
      * enclosing declaration's own members are rewritten before this walk, but
@@ -19773,8 +19776,7 @@ static bool type_contains_by_value(TypeChecker *checker, const char *type_name, 
     type_name = resolve_type_alias(checker, fixed_array_innermost_element(checker, type_name));
     if (type_name[0] == '^' || type_name[0] == '[' || strncmp(type_name, "map[", 4) == 0) return false;
     if (strcmp(type_name, target) == 0) return true;
-    return struct_contains_by_value(checker, find_struct_or_enum_in_program(checker, type_name), target,
-                                    visited, visited_count, visited_capacity);
+    return struct_contains_by_value(checker, find_struct_or_enum_in_program(checker, type_name), target, visited);
 }
 
 /* Recursively validate that every named type inside a field's type string
@@ -20430,10 +20432,10 @@ static void register_declaration_enums(TypeChecker *checker, AstNode *program) {
                 if (strcmp(payload_type, self_name) == 0) {
                     is_cycle = true;
                 } else {
-                    const char *visited[MAX_TYPE_NESTING];
-                    int visited_count = 0;
+                    VisitedDeclarations visited = {0};
                     is_cycle = struct_contains_by_value(checker, find_struct_or_enum_in_program(checker, payload_type),
-                                                        self_name, visited, &visited_count, MAX_TYPE_NESTING);
+                                                        self_name, &visited);
+                    free(visited.names);
                 }
                 if (is_cycle) cycle_type = payload_type;
             }
@@ -20636,10 +20638,9 @@ static void register_declaration_structs(TypeChecker *checker, AstNode *program)
                 } else {
                     AstNode *child = find_struct_or_enum_in_program(checker, inline_type_name);
                     if (child) {
-                        const char *visited[MAX_TYPE_NESTING];
-                        int variant_count = 0;
-                        is_cycle = struct_contains_by_value(
-                            checker, child, self_name, visited, &variant_count, MAX_TYPE_NESTING);
+                        VisitedDeclarations visited = {0};
+                        is_cycle = struct_contains_by_value(checker, child, self_name, &visited);
+                        free(visited.names);
                     }
                 }
                 if (is_cycle) {
