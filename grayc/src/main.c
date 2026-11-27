@@ -3064,6 +3064,7 @@ int main(int argc, char **argv) {
             run_argument_vector[i + 1] = options.program_arguments[i];
         run_argument_vector[options.program_argument_count + 1] = NULL;
         int term_signal = 0;
+        gray_set_environment("GRAY_RUN_PROGRAM_NAME", options.input_file);
         compiler_status = gray_spawn_exact(run_argument_vector, &term_signal);
         free(run_argument_vector);
         if (compiler_status < 0) {

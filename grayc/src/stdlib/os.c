@@ -73,6 +73,14 @@ static int os_argument_count = 0;
 static char **os_argument_values = NULL;
 
 void gray_os_init(int argc, char **argv) {
+    /* A run-mode driver names the source file here so args[0] is not the
+     * temporary binary. Unset so the program's own children do not inherit it. */
+    const char *run_name = getenv("GRAY_RUN_PROGRAM_NAME");
+    if (run_name && argc > 0) {
+        char *name_copy = strdup(run_name);
+        if (name_copy) argv[0] = name_copy;
+        gray_os_unset_env(gray_string_lit("GRAY_RUN_PROGRAM_NAME"));
+    }
     os_argument_count = argc;
     os_argument_values = argv;
 }

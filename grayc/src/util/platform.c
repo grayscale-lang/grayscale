@@ -529,6 +529,15 @@ int gray_spawn_exact(const char *const *argv, int *termination_signal) {
     return spawn_child(argv, false, termination_signal);
 }
 
+void gray_set_environment(const char *name, const char *value) {
+#if GRAY_OS_WINDOWS
+    _putenv_s(name, value);
+    SetEnvironmentVariableA(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
+
 const char *gray_signal_name(int signal_number) {
 #if GRAY_OS_WINDOWS
     (void)signal_number;

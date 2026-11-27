@@ -1238,7 +1238,9 @@ fn supervise_compile(opts Options) {
 fn run_compiled_program(opts Options, output_path string) -> i64 {
     mut run_command string = shell_quote(run_target(output_path))
     for_each program_argument in opts.program_arguments { run_command = "${run_command} ${shell_quote(program_argument)}" }
+    os.set_env("GRAY_RUN_PROGRAM_NAME", opts.input_file)
     mut compiler_status = system("${run_command}; exit $?")
+    os.unset_env("GRAY_RUN_PROGRAM_NAME")
     if compiler_status < 0 {
         eprintln("gray: cannot execute '${output_path}'")
         compiler_status = 1
