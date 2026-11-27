@@ -277,8 +277,9 @@ void gray_panic_code_at(const char *file, int line, const char *code, const char
  * remaining tests still run. In every other program these are inert. */
 extern bool gray_test_active;
 extern jmp_buf gray_test_env;
-/* True only on the thread that runs the tests, the one gray_test_env belongs to. */
-extern _Thread_local bool gray_test_thread;
+/* True only on the thread that runs the tests, the one gray_test_env belongs to.
+ * A failure on any other thread is recorded and ends that thread. */
+bool gray_test_on_runner_thread(void);
 
 _Noreturn void gray_test_vfail(const char *code, const char *file, int line,
                                const char *format, va_list arguments);

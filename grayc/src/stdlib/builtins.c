@@ -188,7 +188,7 @@ void gray_builtin_panic_msg(GrayString message) {
 void gray_builtin_exit(int64_t code) {
     /* Under `gray test`, exiting from a test is a test failure. A spawned
      * thread cannot jump back to the runner and ends the process. */
-    if (gray_test_active && gray_test_thread)
+    if (gray_test_active && gray_test_on_runner_thread())
         gray_test_fail(NULL, NULL, 0, "exit(%lld) called", (long long)code);
 
     exit((int)code);

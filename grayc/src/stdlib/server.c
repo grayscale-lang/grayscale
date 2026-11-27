@@ -271,6 +271,15 @@ static void *cleanup_connection(ConnCtx *connection_context, GrayArena *arena) {
     return NULL;
 }
 
+/* A handler that fails under `gray test` ends its thread; this releases the
+ * connection so the client is not left waiting on it. */
+static void abandon_connection(void *argument) {
+    ConnCtx *connection_context = (ConnCtx *)argument;
+    gray_sock_close(connection_context->client_descriptor);
+    free(connection_context);
+    gray_atomic_sub32(&active_connections, 1);
+}
+
 /* True for a header the server writes itself, so one in the response's
  * headers map is dropped: a response from http.get() carries the upstream
  * server's framing headers, which would contradict this one's. */
@@ -434,6 +443,7 @@ static void *handle_connection(void *argument) {
         memcpy(path_buffer, request.path.data, request.path.len);
         path_buffer[request.path.len] = '\0';
 
+        pthread_cleanup_push(abandon_connection, connection_context);
         for (int i = 0; i < connection_context->router->count; i++) {
             GrayRoute *route = &connection_context->router->routes[i];
             if (strcmp(route->method, method_buffer) == 0 &&
@@ -447,6 +457,7 @@ static void *handle_connection(void *argument) {
         for (int i = 0; i < connection_context->router->middleware_count; i++) {
             connection_context->router->middlewares[i](&request, &resp);
         }
+        pthread_cleanup_pop(0);
     }
 
     /* Build HTTP response with optional CORS headers */

@@ -1,0 +1,48 @@
+/*
+ * A failure on a spawned thread fails the running test, and the runner goes on.
+ */
+
+// expect-contains: Results: 1 passed, 3 failed, 4 total
+
+import @threads
+
+do panics() {
+    panic("from thread")
+}
+
+do asserts() {
+    assert(false, "asserted on thread")
+}
+
+#test
+do thread_panic_test() {
+    unsafe {
+        mut worker = threads.spawn(()panics)
+        while threads.is_alive(worker) {
+            sleep_ms(1)
+        }
+        println("test body continued")
+        threads.join(worker)
+    }
+}
+
+#test
+do thread_assert_test() {
+    unsafe {
+        mut worker = threads.spawn(()asserts)
+        threads.join(worker)
+        assert(threads.thread_count() == 0, "thread still counted")
+    }
+}
+
+#test
+do last_test() {
+    assert(false, "last ran")
+}
+
+#test
+do third_test() {
+    assert(true)
+}
+
+do main() {}

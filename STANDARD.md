@@ -2584,8 +2584,9 @@ gray test ./src/...      Run the #test functions in every .gray file under a dir
 
 A failed `assert`, any runtime panic, or a call to `exit` inside a `#test`
 function is reported as a test failure; the runner records it and continues with
-the remaining tests rather than aborting. `exit` called from a spawned thread
-ends the test binary. `gray test` exits non-zero if any test fails or any file
+the remaining tests rather than aborting. A failed `assert` or panic on a
+spawned thread fails the running test and ends that thread; the test function
+keeps running. `exit` called from a spawned thread ends the test binary. `gray test` exits non-zero if any test fails or any file
 fails to compile. A test that fails by `assert`, panic, or `exit` is abandoned
 at that point; its pending `defer`/`ensure` calls do not run.
 

@@ -11,6 +11,7 @@
  */
 
 #include "test.h"
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -30,22 +31,43 @@ static const char *gray_test_nonce(void) {
 
 bool gray_test_active = false;
 jmp_buf gray_test_env;
-_Thread_local bool gray_test_thread = false;
+static pthread_t gray_test_runner_thread;
 
+/* The running test's first failure. Spawned threads report here too, so every
+ * access holds the lock. */
+static pthread_mutex_t gray_test_fail_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool        gray_test_failed = false;
 static char        gray_test_fail_message[1024];
 static const char *gray_test_fail_file = NULL;
 static int         gray_test_fail_line = 0;
 
+bool gray_test_on_runner_thread(void) {
+    return pthread_equal(pthread_self(), gray_test_runner_thread) != 0;
+}
+
+static void gray_test_record_failure(const char *file, int line,
+                                     const char *format, va_list arguments) {
+    pthread_mutex_lock(&gray_test_fail_lock);
+    if (!gray_test_failed) {
+        gray_test_failed = true;
+        vsnprintf(gray_test_fail_message, sizeof(gray_test_fail_message), format, arguments);
+        /* Result lines are tab-delimited and newline-terminated; a message that
+         * smuggled in either byte would desync the parser. */
+        for (char *cursor = gray_test_fail_message; *cursor; cursor++)
+            if (*cursor == '\t' || *cursor == '\n' || *cursor == '\r') *cursor = ' ';
+        gray_test_fail_file = file;
+        gray_test_fail_line = line;
+    }
+    pthread_mutex_unlock(&gray_test_fail_lock);
+}
+
 _Noreturn void gray_test_vfail(const char *code, const char *file, int line,
                                const char *format, va_list arguments) {
     (void)code;
-    vsnprintf(gray_test_fail_message, sizeof(gray_test_fail_message), format, arguments);
-    /* Result lines are tab-delimited and newline-terminated; a message that
-     * smuggled in either byte would desync the parser. */
-    for (char *cursor = gray_test_fail_message; *cursor; cursor++)
-        if (*cursor == '\t' || *cursor == '\n' || *cursor == '\r') *cursor = ' ';
-    gray_test_fail_file = file;
-    gray_test_fail_line = line;
+    gray_test_record_failure(file, line, format, arguments);
+    /* gray_test_env belongs to the runner's stack: jumping to it from another
+     * thread would put two threads on one stack. */
+    if (!gray_test_on_runner_thread()) pthread_exit(NULL);
     gray_test_active = false;
     longjmp(gray_test_env, 1);
 }
@@ -63,7 +85,7 @@ static int gray_test_pass_count = 0;
 static int gray_test_fail_count = 0;
 
 void gray_test_begin(void) {
-    gray_test_thread = true;
+    gray_test_runner_thread = pthread_self();
     gray_test_pass_count = 0;
     gray_test_fail_count = 0;
 
@@ -76,9 +98,12 @@ void gray_test_begin(void) {
 }
 
 void gray_test_run(const char *name, void (*fn)(void), const char *file, int line) {
+    pthread_mutex_lock(&gray_test_fail_lock);
+    gray_test_failed = false;
     gray_test_fail_message[0] = '\0';
     gray_test_fail_file = NULL;
     gray_test_fail_line = 0;
+    pthread_mutex_unlock(&gray_test_fail_lock);
 
     /* A panicking test longjmps straight back here, so the pending
      * gray_exit_func() decrements on the unwound C frames never run and
@@ -92,16 +117,21 @@ void gray_test_run(const char *name, void (*fn)(void), const char *file, int lin
         gray_test_active = true;
         fn();
         gray_test_active = false;
+    }
+    /* gray_test_vfail clears gray_test_active before it jumps back here. */
+
+    pthread_mutex_lock(&gray_test_fail_lock);
+    if (!gray_test_failed) {
         printf("%sGRAYTEST PASS %s\n", gray_test_nonce(), name);
         gray_test_pass_count++;
     } else {
-        /* gray_test_vfail already cleared gray_test_active */
         printf("%sGRAYTEST FAIL %s\t%s:%d\t%s\n", gray_test_nonce(), name,
                gray_test_fail_file ? gray_test_fail_file : file,
                gray_test_fail_file ? gray_test_fail_line : line,
                gray_test_fail_message[0] ? gray_test_fail_message : "test failed");
         gray_test_fail_count++;
     }
+    pthread_mutex_unlock(&gray_test_fail_lock);
     gray_call_depth = saved_call_depth;
     fflush(stdout);
 }
