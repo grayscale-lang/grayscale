@@ -42,6 +42,7 @@
 #define GRAY_VERSION "unknown"
 #endif
 #define PATH_BUFFER_SIZE 2048
+#define CLANG_BRACKET_DEPTH "4096"
 #define COMPILER_ARENA_SIZE (1024 * 1024)
 #define MAX_ARENA_LIMIT 9223372036854775807ULL
 
@@ -476,12 +477,6 @@ static void c_compiler_banner(const char *c_compiler, bool is_command, char *ban
 static bool c_compiler_banner_is_gcc(const char *banner) {
     return banner[0] && strstr(banner, "clang") == NULL &&
            (strstr(banner, "gcc") != NULL || strstr(banner, "GCC") != NULL || strncmp(banner, "cc (", 4) == 0);
-}
-
-static bool c_compiler_is_gcc(const char *c_compiler, bool is_command) {
-    char banner[256];
-    c_compiler_banner(c_compiler, is_command, banner, sizeof(banner));
-    return c_compiler_banner_is_gcc(banner);
 }
 
 /* libgrayrt.a is built by the system Clang. On macOS a different compiler
@@ -2839,10 +2834,16 @@ int main(int argc, char **argv) {
 #endif
     const bool is_tinycc = c_compiler_is_tinycc(c_compiler_command);
     if (options.should_emit_debug_symbols) argument_vector_push(&c_compiler_arguments, "-g");
+    char compiler_banner[256];
+    c_compiler_banner(c_compiler_command, options.c_compiler_override != NULL, compiler_banner, sizeof(compiler_banner));
     const char *optimization_level = options.optimization_level;
     if (!optimization_level)
-        optimization_level = c_compiler_is_gcc(c_compiler_command, options.c_compiler_override != NULL) ? "-O3" : "-O2";
+        optimization_level = c_compiler_banner_is_gcc(compiler_banner) ? "-O3" : "-O2";
     argument_vector_push(&c_compiler_arguments, optimization_level);
+    /* The generated C nests brackets for each operator of an expression, so a
+     * long one passes Clang's default limit of 256. */
+    if (strstr(compiler_banner, "clang"))
+        argument_vector_push(&c_compiler_arguments, "-fbracket-depth=" CLANG_BRACKET_DEPTH);
     /* One section per function/variable so the linker's dead-strip pass (added
      * below) can drop the runtime and stdlib code the program never calls —
      * a trivial program links a fraction of libgrayrt.a instead of all of it.

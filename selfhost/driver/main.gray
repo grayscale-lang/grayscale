@@ -31,6 +31,7 @@ import "../util/error_registry"
 const GRAY_VERSION string = "unknown"
 
 const MAXIMUM_ARENA_LIMIT i64 = 9223372036854775807
+const CLANG_BRACKET_DEPTH i64 = 4096
 
 // The base of the numbers in a flag value.
 const DECIMAL_BASE i64 = 10
@@ -1605,12 +1606,16 @@ fn crash_signal_name(signal_number i64) -> string {
 fn c_compile_flags(opts Options, c_compiler string, is_command bool, tinycc bool, runtime_directory string) -> [string] {
     mut flags [string] = {"-std=c11", "-D_POSIX_C_SOURCE=200809L", "-D_XOPEN_SOURCE=700", "-D_DARWIN_C_SOURCE"}
     if opts.debug_syms { arrays.append(flags, "-g") }
+    banner = ccompile.c_compiler_banner(c_compiler, is_command)
     mut optimization_level = opts.opt_level
     if optimization_level == "" {
         optimization_level = "-O2"
-        if ccompile.banner_is_gcc(ccompile.c_compiler_banner(c_compiler, is_command)) { optimization_level = "-O3" }
+        if ccompile.banner_is_gcc(banner) { optimization_level = "-O3" }
     }
     arrays.append(flags, optimization_level)
+    // The generated C nests brackets for each operator of an expression, so a long one passes
+    // Clang's default limit of 256
+    if strings.contains(banner, "clang") { arrays.append(flags, "-fbracket-depth=${CLANG_BRACKET_DEPTH}") }
     if !tinycc {
         arrays.append(flags, "-ffunction-sections")
         arrays.append(flags, "-fdata-sections")
