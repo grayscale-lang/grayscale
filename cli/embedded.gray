@@ -2,7 +2,7 @@
  * embedded.gray:  Extracts the grayc binary, libgrayrt.a and the runtime and
  * stdlib sources embedded in the gray CLI to ~/.gray/runtime/<tag>/ on first
  * use. The tag names the directory by content, so a new gray binary never
- * reuses a stale extraction.
+ * reuses a stale extraction. Each new extraction deletes the older ones.
  *
  * Author:  Marshall A Burns <marshallbcodes@gmail.com>
  * GitHub: @SchoolyB
@@ -10,7 +10,7 @@
  * Licensed under the MIT License. See LICENSE for details.
  */
 
-import @io, @os, @path, @strings, @arrays, @crypto
+import @io, @os, @path, @strings, @arrays, @crypto, @chars
 import "./embedded_assets"
 
 // Releases set the tag at build time with -define:EMBED_TAG=... (make
@@ -21,6 +21,11 @@ const EMBED_TAG string = ""
 
 const EXECUTABLE_MODE i64 = 493
 const FILE_MODE i64 = 420
+const TAG_LENGTH i64 = 16
+
+// Runtime directories kept on disk, the one just extracted included, so that
+// gray binaries used alternately do not re-extract on every switch.
+const RETAINED_DIRECTORIES i64 = 5
 
 // compute_embed_tag mirrors the Makefile's embed-tag target: sha256 of grayc,
 // libgrayrt.a, the byte-sorted "./"-prefixed source list (one per line), then
@@ -39,7 +44,7 @@ do compute_embed_tag(sources map[string:string]) -> string {
     for_each name in names {
         arrays.append(parts, sources["src/${strings.remove_prefix(name, "./")}"])
     }
-    return strings.slice(crypto.sha256(strings.join(parts, "")), 0, 16)
+    return strings.slice(crypto.sha256(strings.join(parts, "")), 0, TAG_LENGTH)
 }
 
 // extract_embedded materialises the embedded compiler and runtime into a
@@ -64,7 +69,8 @@ do extract_embedded(binary_name string) -> (string, Error) {
     if home == "" {
         return "", error(.NotFound, "cannot resolve home dir")
     }
-    directory string = path.join_parts({home, ".gray", "runtime", tag})
+    runtime_root string = path.join_parts({home, ".gray", "runtime"})
+    directory string = path.join_parts({runtime_root, tag})
     grayc_destination string = path.join_parts({directory, binary_name})
 
     // Fast path: a prior run extracted everything and left the marker.
@@ -111,7 +117,66 @@ do extract_embedded(binary_name string) -> (string, Error) {
     if marker_err != nil {
         return "", error(.IoFailure, "cannot finalize runtime dir ${directory}: ${marker_err.message}")
     }
+    remove_old_extractions(runtime_root, tag)
     return grayc_destination, nil
+}
+
+do is_tag(name string) -> bool {
+    if len(name) != TAG_LENGTH {
+        return false
+    }
+    for_each character in name {
+        if !chars.is_hex_digit(character) {
+            return false
+        }
+    }
+    return true
+}
+
+// remove_old_extractions deletes all but the most recently written runtime
+// directories under runtime_root, complete or not. It is best effort: nothing
+// it fails to delete stops the compile.
+do remove_old_extractions(runtime_root string, current_tag string) {
+    names, list_err = io.list_dir(runtime_root)
+    if list_err != nil {
+        return
+    }
+    mut modified_times map[string:i64] = {:}
+    mut sorted_times [i64] = {}
+    for_each name in names {
+        if name == current_tag || !is_tag(name) {
+            continue
+        }
+        info, stat_err = io.stat(path.join_parts({runtime_root, name}))
+        if stat_err == nil && info.is_dir {
+            modified_times[name] = info.mod_time
+            arrays.append(sorted_times, info.mod_time)
+        }
+    }
+    // current_tag takes one of the retained places.
+    excess i64 = len(sorted_times) - (RETAINED_DIRECTORIES - 1)
+    if excess <= 0 {
+        return
+    }
+    arrays.sort_asc(sorted_times)
+    oldest_retained i64 = sorted_times[excess]
+
+    for_each name, modified_time in modified_times {
+        if modified_time >= oldest_retained {
+            continue
+        }
+        directory string = path.join_parts({runtime_root, name})
+        // The marker goes first: if a file in use survives the removal (as on
+        // Windows), the next run of that binary extracts the rest again.
+        marker string = path.join_parts({directory, ".extracted"})
+        if io.file_exists(marker) {
+            _, marker_err = io.delete_file(marker)
+            if marker_err != nil {
+                continue
+            }
+        }
+        _, _ = io.remove_dir_all(directory)
+    }
 }
 
 // write_if_missing writes contents to destination with the given mode unless a
