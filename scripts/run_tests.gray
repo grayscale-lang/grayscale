@@ -503,6 +503,28 @@ do check_doc_output(tally ^Tally, runner Runner, source_dir string) {
     mut _, _ = io.delete_file(output_path)
 }
 
+// check_verbose_flag pins that the compiler shows the C compiler command under
+// both spellings of the flag. source_dir holds a program to build.
+do check_verbose_flag(tally ^Tally, source_dir string) {
+    mut temp_directory, temp_err = io.temp_dir()
+    if temp_err != nil {
+        fail(tally, "verbose-flag", "(no temp directory)")
+        return
+    }
+    mut binary_path string = "${temp_directory}/verbose.bin"
+    mut source string = "${source_dir}/doc_output_source.gray"
+    flags [string] = {"-v", "--verbose"}
+    for_each flag in flags {
+        mut result, err = os.exec(os.get_env("GRAY_COMPILER_PATH"), {"build", source, flag, "-o", binary_path})
+        if err == nil && result.exit_code == 0 && strings.contains(result.stderr, "gray: ") {
+            pass(tally, "verbose-flag/${flag}")
+        } otherwise {
+            fail(tally, "verbose-flag/${flag}", "(expected the C compiler command)")
+        }
+    }
+    mut _, _ = io.delete_file(binary_path)
+}
+
 // build runs a command, printing its output, and exits 1 with message if it fails.
 do build_or_exit(command string, args [string], failure string) {
     mut result, err = os.exec(command, args)
@@ -623,6 +645,7 @@ do main() {
     }
 
     check_doc_output(addr(tally), runner, "${test_dir}/pass/core")
+    check_verbose_flag(addr(tally), "${test_dir}/pass/core")
 
     // A command that does not exist is an error naming it.
     unknown_commands [[string]] = {{"help", "nosuch"}, {"help", "cross", "nosuch"}, {"completion", "nosuch"}, {"cross", "nosuch"}}

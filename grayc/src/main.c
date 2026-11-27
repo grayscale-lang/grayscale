@@ -2085,7 +2085,7 @@ static ArgumentsStatus parse_arguments(int argc, char **argv, CompilerOptions *o
             options->should_emit_debug_symbols = true;
             continue;
         }
-        if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--opts->verbose") == 0) {
+        if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--verbose") == 0) {
             options->is_verbose = true;
             continue;
         }
@@ -2601,7 +2601,7 @@ int main(int argc, char **argv) {
     }
 
     /* Write generated C to a temp file. The name carries the output's base name
-     * for readability under --options.verbose, plus a pid and counter so concurrent
+     * for readability under --verbose, plus a pid and counter so concurrent
      * builds in different directories cannot collide. */
     char c_path_prefix[PATH_BUFFER_SIZE];
     snprintf(c_path_prefix, sizeof(c_path_prefix), "gray_%s_", gray_path_basename(options.output_file));

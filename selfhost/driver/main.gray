@@ -206,7 +206,7 @@ fn parse_args() -> Options {
             argument_index = argument_index + 1
             continue
         }
-        if argument == "-v" {
+        if argument == "-v" || argument == "--verbose" {
             opts.verbose = true
             argument_index = argument_index + 1
             continue
