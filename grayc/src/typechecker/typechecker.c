@@ -1084,6 +1084,7 @@ static void register_function(TypeChecker *checker, const char *name,
     function_signature->escape_state = 0;
     function_signature->returns_parameter_address = 0;
     memset(function_signature->parameter_escape_into, PARAMETER_ESCAPE_NONE, sizeof function_signature->parameter_escape_into);
+    memset(function_signature->parameter_escape_destinations, 0, sizeof function_signature->parameter_escape_destinations);
     memset(function_signature->parameter_escape_global_name, 0, sizeof function_signature->parameter_escape_global_name);
     memset(function_signature->parameter_escape_via_function, -1, sizeof function_signature->parameter_escape_via_function);
     function_signature->passes_parameter_to_extern = 0;
@@ -1237,6 +1238,8 @@ static FunctionSignature *resolve_call_signature(TypeChecker *checker, AstNode *
 }
 
 static unsigned long long returns_parameter_address_of(TypeChecker *checker, FunctionSignature *function_signature);
+static bool assign_target_outlives_locals(TypeChecker *checker, AstNode *target);
+static GrayType *const_walk_expression_type(TypeChecker *checker, AstNode *expression);
 static void ensure_escape_summary(TypeChecker *checker, FunctionSignature *function_signature);
 static Symbol *checker_lookup_symbol(TypeChecker *checker, const char *name);
 static Symbol *target_root_symbol(TypeChecker *checker, AstNode *target);
@@ -1684,6 +1687,23 @@ static signed char escape_destination_for_root(TypeChecker *checker, FunctionSig
     return PARAMETER_ESCAPE_NONE;
 }
 
+static unsigned long long pointer_parameter_bit_for_root(FunctionSignature *function_signature, AstNode *body,
+                                                     const char *root);
+
+/* Classify the memory a store into `place` reaches. `through_pointer` is true
+ * when the store goes through the root rather than rebinding it, so a local
+ * copy of a pointer parameter stands for that parameter. */
+static signed char escape_destination_for_place(TypeChecker *checker, FunctionSignature *function_signature,
+                                        AstNode *place, bool through_pointer, AstNode *body) {
+    const char *root = escape_root_name(place);
+    signed char destination = escape_destination_for_root(checker, function_signature, root, body);
+    if (destination != PARAMETER_ESCAPE_NONE || !through_pointer) return destination;
+    unsigned long long bit = pointer_parameter_bit_for_root(function_signature, body, root);
+    for (int i = 0; bit && i < MAX_TRACKED_PARAMETERS; i++)
+        if (bit & (1ull << i)) return (signed char)i;
+    return PARAMETER_ESCAPE_NONE;
+}
+
 /* stdlib functions that store an argument into a container argument. */
 typedef struct {
     const char *module_name;
@@ -1718,6 +1738,7 @@ static void record_parameter_escape(FunctionSignature *function_signature, unsig
                                 signed char destination, const char *global_name) {
     for (int i = 0; i < function_signature->parameter_count && i < MAX_TRACKED_PARAMETERS; i++) {
         if (!(bits & (1ull << i))) continue;
+        if (destination >= 0) function_signature->parameter_escape_destinations[i] |= 1ull << destination;
         if (function_signature->parameter_escape_into[i] == PARAMETER_ESCAPE_NONE ||
             destination == PARAMETER_ESCAPE_GLOBAL) {
             function_signature->parameter_escape_into[i] = destination;
@@ -2002,7 +2023,8 @@ static void escape_walk(TypeChecker *checker, FunctionSignature *function_signat
         function_signature->writes_through_parameter |=
             write_target_parameter_bit(function_signature, body, node->data.assign.target);
         const char *target_root = escape_root_name(node->data.assign.target);
-        signed char destination = escape_destination_for_root(checker, function_signature, target_root, body);
+        signed char destination = escape_destination_for_place(checker, function_signature, node->data.assign.target,
+            node->data.assign.target->kind != NODE_LABEL, body);
         if (destination != PARAMETER_ESCAPE_NONE)
             record_parameter_escape(function_signature, return_expression_parameter_bits(checker, function_signature,
                 node->data.assign.value), destination,
@@ -2014,9 +2036,10 @@ static void escape_walk(TypeChecker *checker, FunctionSignature *function_signat
         const ContainerSink *sink = find_container_sink(checker, node);
         if (sink && node->data.call.argument_count > sink->value_argument &&
             node->data.call.argument_count > sink->container_argument) {
-            const char *container_root =
-                escape_root_name(node->data.call.arguments[sink->container_argument]);
-            signed char destination = escape_destination_for_root(checker, function_signature, container_root, body);
+            AstNode *container = node->data.call.arguments[sink->container_argument];
+            const char *container_root = escape_root_name(container);
+            signed char destination = escape_destination_for_place(checker, function_signature, container,
+                container->kind != NODE_LABEL, body);
             if (destination != PARAMETER_ESCAPE_NONE)
                 record_parameter_escape(function_signature, return_expression_parameter_bits(checker, function_signature,
                     node->data.call.arguments[sink->value_argument]), destination,
@@ -2069,13 +2092,15 @@ static void escape_walk(TypeChecker *checker, FunctionSignature *function_signat
                 if (callee_destination == PARAMETER_ESCAPE_GLOBAL) {
                     record_parameter_escape(function_signature, bits, PARAMETER_ESCAPE_GLOBAL,
                         callee->parameter_escape_global_name[index]);
-                } else if (callee_destination < node->data.call.argument_count) {
-                    const char *destination_root =
-                        escape_root_name(node->data.call.arguments[callee_destination]);
-                    signed char destination = escape_destination_for_root(checker, function_signature, destination_root, body);
+                    continue;
+                }
+                for (int receiver = 0; receiver < node->data.call.argument_count && receiver < MAX_TRACKED_PARAMETERS; receiver++) {
+                    if (!(callee->parameter_escape_destinations[index] & (1ull << receiver))) continue;
+                    AstNode *place = node->data.call.arguments[receiver];
+                    signed char destination = escape_destination_for_place(checker, function_signature, place, true, body);
                     if (destination != PARAMETER_ESCAPE_NONE)
                         record_parameter_escape(function_signature, bits, destination,
-                            destination == PARAMETER_ESCAPE_GLOBAL ? destination_root : NULL);
+                            destination == PARAMETER_ESCAPE_GLOBAL ? escape_root_name(place) : NULL);
                 }
             }
             /* passes_parameter_to_extern forwards through a call to another
@@ -2167,6 +2192,7 @@ static void ensure_escape_summary(TypeChecker *checker, FunctionSignature *funct
     function_signature->escape_state = 1;
     function_signature->returns_parameter_address = 0;
     memset(function_signature->parameter_escape_into, PARAMETER_ESCAPE_NONE, sizeof function_signature->parameter_escape_into);
+    memset(function_signature->parameter_escape_destinations, 0, sizeof function_signature->parameter_escape_destinations);
     memset(function_signature->parameter_escape_global_name, 0, sizeof function_signature->parameter_escape_global_name);
     memset(function_signature->parameter_escape_via_function, -1, sizeof function_signature->parameter_escape_via_function);
     function_signature->passes_parameter_to_extern = 0;
@@ -2867,6 +2893,49 @@ static int signature_minimum_arguments(const FunctionSignature *signature) {
     return minimum;
 }
 
+/* E3163: a callee stores the address `argument`, of origin `origin_depth`,
+ * into the memory `receiver` gives it. Reports it when that memory outlives the
+ * address; otherwise the receiving local now carries the address. */
+static bool report_escape_into_argument(TypeChecker *checker, AstNode *argument, AstNode *receiver,
+                                        int origin_depth, const char *original_name) {
+    /* The memory an `addr(x)` / `raw(x)` argument points at is x itself. */
+    AstNode *place = receiver;
+    if (receiver->kind == NODE_CALL_EXPRESSION && receiver->data.call.function->kind == NODE_LABEL &&
+        (strcmp(receiver->data.call.function->data.label.value, "addr") == 0 ||
+         strcmp(receiver->data.call.function->data.label.value, "raw") == 0) &&
+        receiver->data.call.argument_count == 1)
+        place = receiver->data.call.arguments[0];
+    /* Caller memory outlives every local of this function, parameters at the
+     * same scope depth included: a `&` parameter or what it holds, and what a
+     * pointer parameter points at. */
+    bool outlives_locals = assign_target_outlives_locals(checker, place);
+    GrayType *place_type = place == receiver ? const_walk_expression_type(checker, receiver) : NULL;
+    if (!outlives_locals && place_type && place_type->kind == TYPE_KIND_POINTER) {
+        AstNode pointee = {0};
+        pointee.kind = NODE_POSTFIX_EXPRESSION;
+        pointee.data.postfix.operator = TOKEN_CARET;
+        pointee.data.postfix.left = receiver;
+        outlives_locals = assign_target_outlives_locals(checker, &pointee);
+    }
+    const char *root = assignment_target_root_name(place);
+    int sink_depth = root ? symbol_scope_depth(checker->current_scope, root) : 0;
+    if (origin_depth > sink_depth ||
+        (outlives_locals && origin_depth >= checker->current_function_scope_depth)) {
+        const char *sink_name = escape_root_name(place);
+        NODE_ERROR_FORMATTED(checker, argument, "E3163", sink_name ? sink_name : original_name, original_name);
+        return true;
+    }
+    /* The destination now holds the address, so returning or storing it
+     * carries the address out of scope — the same bookkeeping as a direct
+     * `heap^.next = addr(local)`. */
+    Symbol *destination_symbol = root ? scope_lookup(checker->current_scope, root) : NULL;
+    if (destination_symbol && origin_depth > destination_symbol->field_origin_depth) {
+        destination_symbol->field_origin_depth = origin_depth;
+        destination_symbol->field_origin_name = original_name;
+    }
+    return false;
+}
+
 /* E3163 ("a helper's summary escapes one of its own parameters" — into a
  * global, another parameter's reachable storage, or a container sink) plus
  * the @mem arena-lifecycle propagation, for a call to `csig` against `node`'s
@@ -2906,10 +2975,7 @@ static void apply_call_parameter_escape_and_mem_effects(TypeChecker *checker,
             pointer_checker_check_mem_escape(checker, argument, argument);
             continue;
         }
-        int sink_depth;
-        const char *sink_name;
         const char *via_global_name = NULL;
-        const char *destination_root = NULL;
         if (parameter_escape == PARAMETER_ESCAPE_GLOBAL && callee_signature->parameter_escape_via_function[argument_index] >= 0) {
             /* The escape is only a forward into an indirect call through one
              * of callee_signature's func-typed parameters. When this call supplies a known
@@ -2929,7 +2995,7 @@ static void apply_call_parameter_escape_and_mem_effects(TypeChecker *checker,
             /* A global outlives the program, so only an origin genuinely
              * local to *this* function escapes it — a module-level source
              * (addr of another global) is program-lifetime and fine. */
-            sink_depth = checker->current_function_scope_depth > 0
+            int sink_depth = checker->current_function_scope_depth > 0
                 ? checker->current_function_scope_depth - 1 : 0;
             /* The specific global is only known when the escape was traced
              * through a direct callee (parameter_escape_global_name[a] set at
@@ -2938,37 +3004,17 @@ static void apply_call_parameter_escape_and_mem_effects(TypeChecker *checker,
              * some global is reached but which one is unknowable — falling
              * back to original_name (the origin/pointee name) here would print the
              * same name in both message slots. */
-            sink_name = via_global_name ? via_global_name
+            const char *sink_name = via_global_name ? via_global_name
                 : (argument_index < MAX_TRACKED_PARAMETERS && callee_signature->parameter_escape_global_name[argument_index])
                 ? callee_signature->parameter_escape_global_name[argument_index] : "a global";
-        } else {
-            /* The destination is the memory an `addr(x)` / `raw(x)` argument
-             * points at, so its lifetime is x's. */
-            AstNode *destination_argument = parameter_escape < argument_count
-                ? node->data.call.arguments[parameter_escape] : NULL;
-            if (destination_argument && destination_argument->kind == NODE_CALL_EXPRESSION &&
-                destination_argument->data.call.function->kind == NODE_LABEL &&
-                (strcmp(destination_argument->data.call.function->data.label.value, "addr") == 0 ||
-                 strcmp(destination_argument->data.call.function->data.label.value, "raw") == 0) &&
-                destination_argument->data.call.argument_count == 1)
-                destination_argument = destination_argument->data.call.arguments[0];
-            destination_root = assignment_target_root_name(destination_argument);
-            sink_depth = destination_root
-                ? symbol_scope_depth(checker->current_scope, destination_root) : 0;
-            sink_name = destination_root ? destination_root : original_name;
+            if (origin_depth > sink_depth)
+                NODE_ERROR_FORMATTED(checker, argument, "E3163", sink_name, original_name);
+            continue;
         }
-        if (origin_depth > sink_depth) {
-            NODE_ERROR_FORMATTED(checker, argument, "E3163", sink_name, original_name);
-        } else if (parameter_escape != PARAMETER_ESCAPE_GLOBAL) {
-            /* The destination now holds the address, so returning or storing
-             * it carries the address out of scope — the same bookkeeping as a
-             * direct `heap^.next = addr(local)`. */
-            Symbol *destination_symbol = destination_root
-                ? scope_lookup(checker->current_scope, destination_root) : NULL;
-            if (destination_symbol && origin_depth > destination_symbol->field_origin_depth) {
-                destination_symbol->field_origin_depth = origin_depth;
-                destination_symbol->field_origin_name = original_name;
-            }
+        for (int receiver = 0; receiver < argument_count && receiver < MAX_TRACKED_PARAMETERS; receiver++) {
+            if (!(callee_signature->parameter_escape_destinations[argument_index] & (1ull << receiver))) continue;
+            if (report_escape_into_argument(checker, argument, node->data.call.arguments[receiver],
+                                            origin_depth, original_name)) break;
         }
     }
     /* Pointer checker: a call to a helper that destroys/resets one of its own

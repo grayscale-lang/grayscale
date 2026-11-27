@@ -1,0 +1,60 @@
+/*
+ * Pass Test: a helper may store a pointer where the destination does not
+ * outlive it: a local of the caller, or an address the caller was given
+ */
+
+const Box struct {
+    p ^i64
+}
+
+do keep(&box Box, q ^i64) {
+    box.p = q
+}
+
+do keep_through(box ^Box, q ^i64) {
+    box.p = q
+}
+
+do forward(&box Box, q ^i64) {
+    keep(box, q)
+}
+
+do fill_heap(&box Box) {
+    mut value = new(i64)
+    value^ = 7
+    keep(box, value)
+}
+
+do main() {
+    mut passed i64 = 0
+    mut local i64 = 41
+
+    mut first Box
+    keep(first, addr(local))
+    if first.p^ == 41 {
+        passed += 1
+    }
+
+    mut second Box
+    keep_through(addr(second), addr(local))
+    if second.p^ == 41 {
+        passed += 1
+    }
+
+    mut third Box
+    forward(third, addr(local))
+    if third.p^ == 41 {
+        passed += 1
+    }
+
+    mut fourth Box
+    fill_heap(fourth)
+    if fourth.p^ == 7 {
+        passed += 1
+    }
+
+    println("passed: ${passed}, failed: ${4 - passed}")
+    if passed == 4 {
+        println("ALL TESTS PASSED")
+    }
+}
