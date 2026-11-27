@@ -1,0 +1,51 @@
+/*
+ * Pass Test: a local pointer takes a local's address when it no longer reaches
+ * the caller's memory, and a copy of a parameter takes a long-lived address
+ */
+
+const Box struct {
+    p ^i64
+    child ^Box
+}
+
+do rebound(box ^Box) -> i64 {
+    mut local i64 = 41
+    mut view = box
+    view = new(Box)
+    view.p = addr(local)
+    return view.p^
+}
+
+do scratch_view() -> i64 {
+    mut local i64 = 7
+    mut scratch Box
+    mut view = addr(scratch)
+    view.p = addr(local)
+    return view.p^
+}
+
+do store_heap(box ^Box) {
+    mut view = box
+    mut value = new(i64)
+    value^ = 9
+    view.p = value
+}
+
+do main() {
+    mut passed i64 = 0
+    mut box = new(Box)
+    if rebound(box) == 41 {
+        passed += 1
+    }
+    if scratch_view() == 7 {
+        passed += 1
+    }
+    store_heap(box)
+    if box.p^ == 9 {
+        passed += 1
+    }
+    println("passed: ${passed}, failed: ${3 - passed}")
+    if passed == 3 {
+        println("ALL TESTS PASSED")
+    }
+}

@@ -298,6 +298,8 @@ static bool reference_names_function(TypeChecker *checker, AstNode *argument);
  * ref() to reject literals, call results, arithmetic expressions, and type
  * names — none of which have an address to take. */
 static bool assign_target_outlives_locals(TypeChecker *checker, AstNode *target);
+static bool pointee_outlives_locals(TypeChecker *checker, AstNode *pointer);
+static bool value_points_to_caller_memory(TypeChecker *checker, AstNode *value);
 
 static bool is_assignment_target(TypeChecker *checker, AstNode *expression) {
     if (!expression) return false;
@@ -1197,6 +1199,13 @@ static FunctionSignature *resolve_call_signature(TypeChecker *checker, AstNode *
 }
 
 static unsigned long long returns_parameter_address_of(TypeChecker *checker, FunctionSignature *function_signature);
+/* The locals already traced back toward a parameter. Each is followed once, so
+ * locals assigned from each other end and many assignments stay linear. */
+typedef struct {
+    const char **names;
+    int count;
+    int capacity;
+} TracedLocals;
 static bool assign_target_outlives_locals(TypeChecker *checker, AstNode *target);
 static GrayType *const_walk_expression_type(TypeChecker *checker, AstNode *expression);
 static void ensure_escape_summary(TypeChecker *checker, FunctionSignature *function_signature);
@@ -1646,21 +1655,116 @@ static signed char escape_destination_for_root(TypeChecker *checker, FunctionSig
     return PARAMETER_ESCAPE_NONE;
 }
 
-static unsigned long long pointer_parameter_bit_for_root(FunctionSignature *function_signature, AstNode *body,
-                                                     const char *root);
+static void record_parameter_escape(FunctionSignature *function_signature, unsigned long long bits,
+                                signed char destination, const char *global_name);
+static unsigned long long local_pointer_parameter_bits(TypeChecker *checker, FunctionSignature *function_signature,
+                                        AstNode *body, const char *name, TracedLocals *traced);
 
-/* Classify the memory a store into `place` reaches. `through_pointer` is true
- * when the store goes through the root rather than rebinding it, so a local
- * copy of a pointer parameter stands for that parameter. */
-static signed char escape_destination_for_place(TypeChecker *checker, FunctionSignature *function_signature,
-                                        AstNode *place, bool through_pointer, AstNode *body) {
+/* The parameters whose memory a pointer bound from `value` can reach. */
+static unsigned long long value_pointer_parameter_bits(TypeChecker *checker, FunctionSignature *function_signature,
+                                        AstNode *body, AstNode *value, TracedLocals *traced) {
+    if (!value) return 0;
+    if (value->kind == NODE_CALL_EXPRESSION) {
+        AstNode *function_node = value->data.call.function;
+        if (function_node && function_node->kind == NODE_LABEL && value->data.call.argument_count == 1) {
+            const char *name = function_node->data.label.value;
+            if (strcmp(name, "addr") == 0 || strcmp(name, "raw") == 0 || strcmp(name, "ref") == 0 ||
+                strcmp(name, "copy") == 0)
+                return value_pointer_parameter_bits(checker, function_signature, body,
+                                                    value->data.call.arguments[0], traced);
+        }
+        FunctionSignature *callee = resolve_call_signature_in_body(checker, body, value);
+        if (!callee || callee == function_signature) return 0;
+        unsigned long long returned = returns_parameter_address_of(checker, callee);
+        unsigned long long bits = 0;
+        for (int i = 0; i < value->data.call.argument_count && i < MAX_TRACKED_PARAMETERS; i++)
+            if ((returned >> i) & 1)
+                bits |= value_pointer_parameter_bits(checker, function_signature, body,
+                                                     value->data.call.arguments[i], traced);
+        return bits;
+    }
+    const char *root = escape_root_name(value);
+    if (!root) return 0;
+    const Parameter *parameters = function_signature->declaration->data.function_declaration.parameters;
+    int parameter_count = function_signature->declaration->data.function_declaration.parameter_count;
+    for (int i = 0; i < parameter_count && i < MAX_TRACKED_PARAMETERS; i++) {
+        if (!parameters[i].name || strcmp(parameters[i].name, root) != 0) continue;
+        bool is_pointer = parameters[i].type_name && parameters[i].type_name[0] == '^';
+        return is_pointer || parameters[i].is_mutable ? 1ull << i : 0;
+    }
+    return local_pointer_parameter_bits(checker, function_signature, body, root, traced);
+}
+
+/* The parameters whose memory the local `name` can reach through any value
+ * `node` binds to it, by declaration or assignment. */
+static unsigned long long bound_parameter_bits(TypeChecker *checker, FunctionSignature *function_signature,
+                                        AstNode *body, AstNode *node, const char *name, TracedLocals *traced) {
+    if (!node) return 0;
+    unsigned long long bits = 0;
+#define BOUND_IN(child) bits |= bound_parameter_bits(checker, function_signature, body, (child), name, traced)
+    switch (node->kind) {
+    case NODE_VARIABLE_DECLARATION:
+        if (node->data.variable_declaration.name && strcmp(node->data.variable_declaration.name, name) == 0)
+            bits |= value_pointer_parameter_bits(checker, function_signature, body,
+                                                 node->data.variable_declaration.value, traced);
+        break;
+    case NODE_ASSIGN_STATEMENT:
+        if (node->data.assign.target->kind == NODE_LABEL &&
+            strcmp(node->data.assign.target->data.label.value, name) == 0)
+            bits |= value_pointer_parameter_bits(checker, function_signature, body,
+                                                 node->data.assign.value, traced);
+        break;
+    case NODE_BLOCK_STATEMENT:
+        for (int i = 0; i < node->data.block.count; i++) BOUND_IN(node->data.block.statements[i]);
+        break;
+    case NODE_IF_STATEMENT:
+        BOUND_IN(node->data.if_statement.consequence);
+        BOUND_IN(node->data.if_statement.alternative);
+        break;
+    case NODE_WHEN_STATEMENT:
+        for (int i = 0; i < node->data.when_statement.case_count; i++) BOUND_IN(node->data.when_statement.cases[i].body);
+        BOUND_IN(node->data.when_statement.default_body);
+        break;
+    case NODE_FOR_STATEMENT:      BOUND_IN(node->data.for_statement.body); break;
+    case NODE_FOR_EACH_STATEMENT: BOUND_IN(node->data.for_each.body); break;
+    case NODE_WHILE_STATEMENT:    BOUND_IN(node->data.while_statement.body); break;
+    case NODE_LOOP_STATEMENT:     BOUND_IN(node->data.loop_statement.body); break;
+    default: break;
+    }
+#undef BOUND_IN
+    return bits;
+}
+
+static unsigned long long local_pointer_parameter_bits(TypeChecker *checker, FunctionSignature *function_signature,
+                                        AstNode *body, const char *name, TracedLocals *traced) {
+    for (int i = 0; i < traced->count; i++)
+        if (strcmp(traced->names[i], name) == 0) return 0;
+    GROW_ARRAY(traced->names, traced->count, traced->capacity);
+    traced->names[traced->count++] = name;
+    return bound_parameter_bits(checker, function_signature, body, body, name, traced);
+}
+
+/* Record that the parameters in `bits` have their address stored into `place`.
+ * `through_pointer` is true when the store goes through the place's root rather
+ * than rebinding it, so a local pointer into a parameter's memory stands for
+ * that parameter. */
+static void record_escape_into_place(TypeChecker *checker, FunctionSignature *function_signature,
+                                     AstNode *place, bool through_pointer, AstNode *body,
+                                     unsigned long long bits) {
+    if (!bits) return;
     const char *root = escape_root_name(place);
     signed char destination = escape_destination_for_root(checker, function_signature, root, body);
-    if (destination != PARAMETER_ESCAPE_NONE || !through_pointer) return destination;
-    unsigned long long bit = pointer_parameter_bit_for_root(function_signature, body, root);
-    for (int i = 0; bit && i < MAX_TRACKED_PARAMETERS; i++)
-        if (bit & (1ull << i)) return (signed char)i;
-    return PARAMETER_ESCAPE_NONE;
+    if (destination != PARAMETER_ESCAPE_NONE) {
+        record_parameter_escape(function_signature, bits, destination,
+            destination == PARAMETER_ESCAPE_GLOBAL ? root : NULL);
+        return;
+    }
+    if (!through_pointer || !root) return;
+    TracedLocals traced = {0};
+    unsigned long long reached = local_pointer_parameter_bits(checker, function_signature, body, root, &traced);
+    free(traced.names);
+    for (int i = 0; i < MAX_TRACKED_PARAMETERS; i++)
+        if ((reached >> i) & 1) record_parameter_escape(function_signature, bits, (signed char)i, NULL);
 }
 
 /* stdlib functions that store an argument into a container argument. */
@@ -1981,13 +2085,9 @@ static void escape_walk(TypeChecker *checker, FunctionSignature *function_signat
     case NODE_ASSIGN_STATEMENT: {
         function_signature->writes_through_parameter |=
             write_target_parameter_bit(function_signature, body, node->data.assign.target);
-        const char *target_root = escape_root_name(node->data.assign.target);
-        signed char destination = escape_destination_for_place(checker, function_signature, node->data.assign.target,
-            node->data.assign.target->kind != NODE_LABEL, body);
-        if (destination != PARAMETER_ESCAPE_NONE)
-            record_parameter_escape(function_signature, return_expression_parameter_bits(checker, function_signature,
-                node->data.assign.value), destination,
-                destination == PARAMETER_ESCAPE_GLOBAL ? target_root : NULL);
+        record_escape_into_place(checker, function_signature, node->data.assign.target,
+            node->data.assign.target->kind != NODE_LABEL, body,
+            return_expression_parameter_bits(checker, function_signature, node->data.assign.value));
         escape_walk(checker, function_signature, body, node->data.assign.value);
         break;
     }
@@ -1996,13 +2096,9 @@ static void escape_walk(TypeChecker *checker, FunctionSignature *function_signat
         if (sink && node->data.call.argument_count > sink->value_argument &&
             node->data.call.argument_count > sink->container_argument) {
             AstNode *container = node->data.call.arguments[sink->container_argument];
-            const char *container_root = escape_root_name(container);
-            signed char destination = escape_destination_for_place(checker, function_signature, container,
-                container->kind != NODE_LABEL, body);
-            if (destination != PARAMETER_ESCAPE_NONE)
-                record_parameter_escape(function_signature, return_expression_parameter_bits(checker, function_signature,
-                    node->data.call.arguments[sink->value_argument]), destination,
-                    destination == PARAMETER_ESCAPE_GLOBAL ? container_root : NULL);
+            record_escape_into_place(checker, function_signature, container, container->kind != NODE_LABEL, body,
+                return_expression_parameter_bits(checker, function_signature,
+                    node->data.call.arguments[sink->value_argument]));
         }
         /* passes_parameter_to_extern (#2732): a parameter's address reaching an
          * extern.func() call directly, right here in this function's own
@@ -2056,10 +2152,7 @@ static void escape_walk(TypeChecker *checker, FunctionSignature *function_signat
                 for (int receiver = 0; receiver < node->data.call.argument_count && receiver < MAX_TRACKED_PARAMETERS; receiver++) {
                     if (!(callee->parameter_escape_destinations[index] & (1ull << receiver))) continue;
                     AstNode *place = node->data.call.arguments[receiver];
-                    signed char destination = escape_destination_for_place(checker, function_signature, place, true, body);
-                    if (destination != PARAMETER_ESCAPE_NONE)
-                        record_parameter_escape(function_signature, bits, destination,
-                            destination == PARAMETER_ESCAPE_GLOBAL ? escape_root_name(place) : NULL);
+                    record_escape_into_place(checker, function_signature, place, true, body, bits);
                 }
             }
             /* passes_parameter_to_extern forwards through a call to another
@@ -2869,13 +2962,8 @@ static bool report_escape_into_argument(TypeChecker *checker, AstNode *argument,
      * pointer parameter points at. */
     bool outlives_locals = assign_target_outlives_locals(checker, place);
     GrayType *place_type = place == receiver ? const_walk_expression_type(checker, receiver) : NULL;
-    if (!outlives_locals && place_type && place_type->kind == TYPE_KIND_POINTER) {
-        AstNode pointee = {0};
-        pointee.kind = NODE_POSTFIX_EXPRESSION;
-        pointee.data.postfix.operator = TOKEN_CARET;
-        pointee.data.postfix.left = receiver;
-        outlives_locals = assign_target_outlives_locals(checker, &pointee);
-    }
+    if (!outlives_locals && place_type && place_type->kind == TYPE_KIND_POINTER)
+        outlives_locals = pointee_outlives_locals(checker, receiver);
     const char *root = assignment_target_root_name(place);
     int sink_depth = root ? symbol_scope_depth(checker->current_scope, root) : 0;
     if (origin_depth > sink_depth ||
@@ -15806,6 +15894,8 @@ static void declare_variable_symbol(TypeChecker *checker, AstNode *node, GrayTyp
                 destination_symbol->origin_depth = pointer_origin_of(checker,
                     node->data.variable_declaration.value, &origin_name);
                 destination_symbol->origin_name = origin_name;
+                destination_symbol->points_to_caller_memory = value_points_to_caller_memory(checker,
+                    node->data.variable_declaration.value);
                 const char *field_origin_name = NULL;
                 destination_symbol->field_origin_depth = container_literal_origin(checker,
                     node->data.variable_declaration.value, &field_origin_name);
@@ -16033,6 +16123,9 @@ static bool assign_target_outlives_locals(TypeChecker *checker, AstNode *target)
     }
     if (!base || base->kind != NODE_LABEL) return false;
     const char *root = base->data.label.value;
+    Symbol *local_symbol = scope_lookup(checker->current_scope, root);
+    if (local_symbol && local_symbol->points_to_caller_memory)
+        return through_deref || local_symbol->is_reference;
     for (int i = 0; i < function_declaration->data.function_declaration.parameter_count; i++) {
         Parameter *parameter = &function_declaration->data.function_declaration.parameters[i];
         if (!parameter->name || strcmp(parameter->name, root) != 0) continue;
@@ -16044,6 +16137,43 @@ static bool assign_target_outlives_locals(TypeChecker *checker, AstNode *target)
         return false;
     }
     return false;
+}
+
+/* True when `pointer`, read as a pointer value, reaches memory the caller
+ * owns: what it points at outlives every local of this function. */
+static bool pointee_outlives_locals(TypeChecker *checker, AstNode *pointer) {
+    AstNode pointee = {0};
+    pointee.kind = NODE_POSTFIX_EXPRESSION;
+    pointee.data.postfix.operator = TOKEN_CARET;
+    pointee.data.postfix.left = pointer;
+    return assign_target_outlives_locals(checker, &pointee);
+}
+
+/* True when binding `value` to a local gives it a pointer into memory the
+ * caller owns: a pointer parameter or a copy of one, a pointer read through
+ * one, the address of a place reached through one, or a call forwarding any of
+ * those. */
+static bool value_points_to_caller_memory(TypeChecker *checker, AstNode *value) {
+    if (!value) return false;
+    if (value->kind == NODE_CALL_EXPRESSION) {
+        AstNode *callee = value->data.call.function;
+        if (callee && callee->kind == NODE_LABEL && value->data.call.argument_count == 1) {
+            const char *name = callee->data.label.value;
+            if (strcmp(name, "addr") == 0 || strcmp(name, "raw") == 0 || strcmp(name, "ref") == 0)
+                return assign_target_outlives_locals(checker, value->data.call.arguments[0]);
+            if (strcmp(name, "copy") == 0)
+                return value_points_to_caller_memory(checker, value->data.call.arguments[0]);
+        }
+        unsigned long long bits = returns_parameter_address_of(checker, resolve_call_signature(checker, value));
+        for (int i = 0; i < value->data.call.argument_count && i < MAX_TRACKED_PARAMETERS; i++)
+            if (((bits >> i) & 1) && value_points_to_caller_memory(checker, value->data.call.arguments[i]))
+                return true;
+        return false;
+    }
+    if (value->kind != NODE_LABEL && value->kind != NODE_MEMBER_EXPRESSION &&
+        value->kind != NODE_INDEX_EXPRESSION && value->kind != NODE_POSTFIX_EXPRESSION) return false;
+    GrayType *type = const_walk_expression_type(checker, value);
+    return type && type->kind == TYPE_KIND_POINTER && pointee_outlives_locals(checker, value);
 }
 
 /* A value assigned to a struct field that does not fit it: the kinds differ,
@@ -16131,6 +16261,7 @@ static void check_assign_statement(TypeChecker *checker, AstNode *node) {
                     const char *origin_name = NULL;
                     new_symbol->origin_depth = pointer_origin_of(checker, initializer, &origin_name);
                     new_symbol->origin_name = origin_name;
+                    new_symbol->points_to_caller_memory = value_points_to_caller_memory(checker, initializer);
                     const char *field_origin_name = NULL;
                     new_symbol->field_origin_depth = container_literal_origin(checker, initializer, &field_origin_name);
                     new_symbol->field_origin_name = field_origin_name;
@@ -16560,6 +16691,11 @@ static void check_assign_statement(TypeChecker *checker, AstNode *node) {
                 bool may_keep_earlier_origin = checker->branch_entry_scope_depth > 0 &&
                     symbol_scope_depth(checker->current_scope, pointer_name) <= checker->branch_entry_scope_depth &&
                     pointer_symbol->origin_depth > direct_origin_depth;
+                bool reaches_caller = value_points_to_caller_memory(checker, node->data.assign.value);
+                bool may_not_run = checker->branch_entry_scope_depth > 0 &&
+                    symbol_scope_depth(checker->current_scope, pointer_name) <= checker->branch_entry_scope_depth;
+                pointer_symbol->points_to_caller_memory = reaches_caller ||
+                    (may_not_run && pointer_symbol->points_to_caller_memory);
                 if (!may_keep_earlier_origin) {
                     pointer_symbol->origin_depth = direct_origin_depth;
                     pointer_symbol->origin_name = direct_origin_name;

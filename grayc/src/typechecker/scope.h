@@ -43,6 +43,11 @@ typedef struct {
      * carries a dangling pointer field. */
     int field_origin_depth;
     const char *field_origin_name;
+    /* This local pointer, or the aggregate returned alongside it, was bound to
+     * memory the caller owns: a copy of a pointer parameter, or a pointer read
+     * out of what one reaches. A write through it outlives every local of the
+     * function (E3163). */
+    bool points_to_caller_memory;
     /* Pointer checker: if this pointer was bound from mem.init()/mem.alloc()
      * on a @mem arena, the arena variable's name and the arena epoch at the
      * time of binding. A read of this variable after that arena is destroyed

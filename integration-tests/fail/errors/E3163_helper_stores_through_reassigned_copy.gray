@@ -1,0 +1,26 @@
+/*
+ * Error Test: E3163 - a helper stores a local's address through a pointer later assigned from its ^ parameter
+ * Expected: E3163 error
+ */
+
+const Box struct {
+    p ^i64
+    child ^Box
+}
+
+do keep(box ^Box, q ^i64) {
+    mut view = new(Box)
+    view = box.child
+    view.p = q
+}
+
+do fill(box ^Box) {
+    mut local i64 = 41
+    keep(box, addr(local))
+}
+
+do main() {
+    mut box = new(Box)
+    fill(box)
+    println(box.p^)
+}
