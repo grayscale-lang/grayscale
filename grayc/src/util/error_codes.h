@@ -613,7 +613,11 @@
     GRAY_PANIC("P0173", "channels",   "channels.open capacity %lld is below 1") \
     GRAY_PANIC("P0174", "regex",      "regex: the pattern needs more nesting or work than the matcher allows") \
     GRAY_PANIC("P0175", "os",         "environment variable name is empty or contains '='") \
-    GRAY_PANIC("P0176", "sync",       "sync.mutex: out of memory allocating the mutex")
+    GRAY_PANIC("P0176", "sync",       "sync.mutex: out of memory allocating the mutex") \
+    GRAY_PANIC("P0177", "path",       "path: out of memory building a path") \
+    GRAY_PANIC("P0178", "server",     "server: out of memory allocating router storage") \
+    GRAY_PANIC("P0179", "net",        "net: out of memory buffering received data") \
+    GRAY_PANIC("P0180", "sqlite",     "sqlite.open: out of memory allocating the database handle")
 
 /* --- Warnings --- */
 #define GRAY_WARNINGS \

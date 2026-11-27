@@ -68,11 +68,18 @@ static GrayArena *get_server_arena(void) {
     return server_arena;
 }
 
+/* realloc that panics instead of returning NULL; a NULL pointer allocates. */
+static void *router_reallocate(void *pointer, size_t size) {
+    void *resized = realloc(pointer, size);
+    if (!resized) gray_panic_code("P0178", "server: out of memory allocating router storage");
+    return resized;
+}
+
 GrayRouter gray_server_router(void) {
     GrayRouter router;
     router.count = 0;
     router.capacity = GRAY_ROUTER_INITIAL_CAPACITY;
-    router.routes = malloc(sizeof(GrayRoute) * router.capacity);
+    router.routes = router_reallocate(NULL, sizeof(GrayRoute) * router.capacity);
     router.cors_origin = NULL;
     router.middlewares = NULL;
     router.middleware_count = 0;
@@ -84,12 +91,7 @@ void gray_server_route(GrayRouter *router, GrayString method, GrayString pattern
                      GrayHttpResponse (*handler)(GrayRequest)) {
     if (router->count >= router->capacity) {
         router->capacity *= 2;
-        void *resized_routes = realloc(router->routes, sizeof(GrayRoute) * router->capacity);
-        if (!resized_routes) {
-            fprintf(stderr, "gray: out of memory\n");
-            exit(1);
-        }
-        router->routes = resized_routes;
+        router->routes = router_reallocate(router->routes, sizeof(GrayRoute) * router->capacity);
     }
     GrayRoute *route = &router->routes[router->count++];
 
@@ -124,7 +126,7 @@ void gray_server_cors(GrayRouter *router, GrayString origin) {
 void gray_server_add_middleware(GrayRouter *router, GrayMiddleware middleware) {
     if (router->middleware_count >= router->middleware_capacity) {
         router->middleware_capacity = router->middleware_capacity == 0 ? 8 : router->middleware_capacity * 2;
-        router->middlewares = realloc(router->middlewares, sizeof(GrayMiddleware) * router->middleware_capacity);
+        router->middlewares = router_reallocate(router->middlewares, sizeof(GrayMiddleware) * router->middleware_capacity);
     }
     router->middlewares[router->middleware_count++] = middleware;
 }

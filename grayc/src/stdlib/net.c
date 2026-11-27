@@ -53,6 +53,13 @@ static char *net_pending_take(int file_descriptor, int32_t *length) {
     return data;
 }
 
+/* realloc for received data that panics instead of returning NULL. */
+static void *net_reallocate(void *pointer, size_t size) {
+    void *resized = realloc(pointer, size);
+    if (!resized) gray_panic_code("P0179", "net: out of memory buffering received data");
+    return resized;
+}
+
 /* Hands data (malloc'd, length bytes) to file_descriptor; an empty buffer is freed. */
 static void net_pending_store(int file_descriptor, char *data, int32_t length) {
     if (length == 0) {
@@ -62,7 +69,7 @@ static void net_pending_store(int file_descriptor, char *data, int32_t length) {
     pthread_mutex_lock(&net_pending_lock);
     if (net_pending_count == net_pending_capacity) {
         net_pending_capacity = net_pending_capacity ? net_pending_capacity * 2 : 8;
-        net_pending_entries = realloc(net_pending_entries, sizeof(NetPending) * (size_t)net_pending_capacity);
+        net_pending_entries = net_reallocate(net_pending_entries, sizeof(NetPending) * (size_t)net_pending_capacity);
     }
     net_pending_entries[net_pending_count++] = (NetPending){file_descriptor, data, length};
     pthread_mutex_unlock(&net_pending_lock);
@@ -362,7 +369,7 @@ GrayResult_string gray_net_receive_line_result(GrayArena *arena, GraySocket sock
         /* No terminator yet: the content plus a possible '\r' already exceeds the limit. */
         if (length > maximum_bytes + 1) break;
 
-        buffer = realloc(buffer, (size_t)length + GRAY_NET_LINE_READ_SIZE);
+        buffer = net_reallocate(buffer, (size_t)length + GRAY_NET_LINE_READ_SIZE);
         int64_t received;
         do {
             received = (int64_t)recv(sock.file_descriptor, buffer + length, GRAY_NET_LINE_READ_SIZE, 0);

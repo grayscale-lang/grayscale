@@ -24,6 +24,7 @@ GraySqlite *gray_sqlite_open(GrayArena *arena, GrayString path) {
     sqlite_validate_text(path);
     /* A Database handle outlives the function that opens it, so it cannot live in that function's arena. */
     GraySqlite *database = (GraySqlite *)malloc(sizeof(GraySqlite));
+    if (!database) gray_panic_code("P0180", "sqlite.open: out of memory allocating the database handle");
     sqlite3 *handle = NULL;
     int result_code =sqlite3_open(path.data, &handle);
     if (result_code !=SQLITE_OK) {
@@ -84,9 +85,7 @@ static GrayArray sqlite_collect_rows(GrayArena *arena, sqlite3_stmt *statement, 
 GrayResult_sqlite gray_sqlite_open_result(GrayArena *arena, GrayString path) {
     GrayResult_sqlite result;
     result.v0 = gray_sqlite_open(arena, path);
-    if (!result.v0 || !result.v0->handle) {
-        if (!result.v0) result.v0 = (GraySqlite *)calloc(1, sizeof(GraySqlite));
-        result.v0->handle = NULL;
+    if (!result.v0->handle) {
         result.v1 = gray_error_new(arena, GRAY_ERR_IoFailure, gray_string_format(arena, "cannot open database '%s'", path.data));
     } else {
         result.v1 = NULL;
