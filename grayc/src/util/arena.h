@@ -37,6 +37,8 @@ Arena *arena_create(size_t initial_size);
 void *arena_allocate(Arena *arena, size_t size);
 char *arena_copy_string(Arena *arena, const char *source);
 char *arena_copy_string_with_length(Arena *arena, const char *source, size_t length);
+/* printf into an arena allocation sized to fit the whole result. */
+char *arena_format(Arena *arena, const char *format, ...);
 
 /* Deduplicated version of arena_copy_string_with_length: returns the same
  * arena-owned pointer for every occurrence of an identical (source, length)

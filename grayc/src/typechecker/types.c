@@ -466,18 +466,25 @@ bool type_is_integer(GrayType *type) {
            type->kind == TYPE_KIND_CHAR;
 }
 
-/* Render a composite type name into a small ring of static buffers, so callers
- * can chain several type_name() results inside one snprintf() without a later
- * call clobbering an earlier one. Each slot is bounded by TYPE_NAME_MAX. */
+/* Render a composite type name into a ring of buffers, each sized to its
+ * text, so callers can chain several type_name() results inside one format
+ * without a later call clobbering an earlier one. */
+#define TYPE_NAME_RING_SIZE 32
 static const char *type_name_format(const char *format, ...) {
-    static char buffers[4][TYPE_NAME_MAX];
+    static char *ring[TYPE_NAME_RING_SIZE];
     static int slot = 0;
-    char *rendered = buffers[slot];
-    slot = (slot + 1) & 3;
     va_list arguments;
     va_start(arguments, format);
-    vsnprintf(rendered, sizeof(buffers[0]), format, arguments);
+    int length = vsnprintf(NULL, 0, format, arguments);
     va_end(arguments);
+    char *rendered = xmalloc((size_t)length + 1);
+    va_start(arguments, format);
+    vsnprintf(rendered, (size_t)length + 1, format, arguments);
+    va_end(arguments);
+    /* Freed after rendering: an argument may be the name this slot held. */
+    free(ring[slot]);
+    ring[slot] = rendered;
+    slot = (slot + 1) % TYPE_NAME_RING_SIZE;
     return rendered;
 }
 

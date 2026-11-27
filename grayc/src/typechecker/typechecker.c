@@ -723,17 +723,14 @@ static int display_name_count(TypeChecker *checker, const char *display) {
  * are different types, and "cannot assign Color to Color" tells the reader
  * nothing about which is which. `key` is the registry spelling, `display` the
  * name looked up from it — equal pointers mean no declaration was found. */
+static char *typechecker_format(TypeChecker *checker, const char *format, ...);
+
 static const char *qualify_ambiguous_name(TypeChecker *checker,
                                           const char *lookup_key, const char *display) {
     if (display == lookup_key || display_name_count(checker, display) < 2) return display;
     DeclarationEntry *entry = resolve_entry_or_mangled(checker, lookup_key);
     if (!entry || !entry->module_name || !entry->module_name[0]) return display;
-    static char qualified_buffers[4][TYPE_NAME_MAX];
-    static int qualified_slot = 0;
-    char *qualified_name = qualified_buffers[qualified_slot];
-    qualified_slot = (qualified_slot + 1) & 3;
-    snprintf(qualified_name, sizeof(qualified_buffers[0]), "%s.%s", entry->module_name, display);
-    return qualified_name;
+    return typechecker_format(checker, "%s.%s", entry->module_name, display);
 }
 
 /* A type name fit to print in a diagnostic — for struct/enum types this
@@ -752,26 +749,14 @@ static const char *type_display_name(TypeChecker *checker, GrayType *type) {
         const char *inner = struct_display_name(checker, type->name);
         if (inner == type->name) inner = enum_display_name(checker, type->name);
         if (inner != type->name) {
-            static char pointer_buffers[4][TYPE_NAME_MAX];
-            static int pointer_slot = 0;
-            char *display_name_text = pointer_buffers[pointer_slot];
-            pointer_slot = (pointer_slot + 1) & 3;
-            snprintf(display_name_text, sizeof(pointer_buffers[0]), "^%s",
-                qualify_ambiguous_name(checker, type->name, inner));
-            return display_name_text;
+            return typechecker_format(checker, "^%s", qualify_ambiguous_name(checker, type->name, inner));
         }
     }
     if (type->kind == TYPE_KIND_ARRAY && type->element_type) {
         const char *inner = struct_display_name(checker, type->element_type);
         if (inner == type->element_type) inner = enum_display_name(checker, type->element_type);
         if (inner != type->element_type) {
-            static char array_buffers[4][TYPE_NAME_MAX];
-            static int array_slot = 0;
-            char *display_name_text = array_buffers[array_slot];
-            array_slot = (array_slot + 1) & 3;
-            snprintf(display_name_text, sizeof(array_buffers[0]), "[%s]",
-                qualify_ambiguous_name(checker, type->element_type, inner));
-            return display_name_text;
+            return typechecker_format(checker, "[%s]", qualify_ambiguous_name(checker, type->element_type, inner));
         }
     }
     return type_name(type);
@@ -822,16 +807,14 @@ static const char *resolve_type_alias_keeping_distinct(TypeChecker *checker, con
 }
 
 /* Resolve every top-level comma-separated type name in `list` (used as a
- * mutable scratch buffer), writing the rebuilt list into `out`. A leading
- * `&` on a segment (a mutable func parameter) is preserved. Returns 1 when
- * at least one element resolved to a different name, 0 when nothing
- * changed, -1 on buffer overflow (`out` unusable). */
-static int alias_resolve_type_list(TypeChecker *checker, char *list,
-                                   char *resolved_list, size_t out_size, bool keep_distinct) {
-    size_t position = 0;
+ * mutable scratch buffer), returning the rebuilt list through
+ * `resolved_list`. A leading `&` on a segment (a mutable func parameter) is
+ * preserved. True when at least one element resolved to a different name. */
+static bool alias_resolve_type_list(TypeChecker *checker, char *list,
+                                    const char **resolved_list, bool keep_distinct) {
     bool changed = false;
     char *segment = list;
-    resolved_list[0] = '\0';
+    const char *rebuilt = "";
     while (segment && *segment) {
         char *comma = alias_top_level_separator(segment, ',');
         if (comma) *comma = '\0';
@@ -840,13 +823,12 @@ static int alias_resolve_type_list(TypeChecker *checker, char *list,
         if (*type_parameter == '&') { ampersand = "&"; type_parameter++; }
         const char *resolved_part = resolve_type_alias_impl(checker, type_parameter, keep_distinct);
         if (resolved_part != type_parameter) changed = true;
-        int part_count = snprintf(resolved_list + position, out_size - position, "%s%s%s",
-                         position ? "," : "", ampersand, resolved_part);
-        if (part_count < 0 || (size_t)part_count >= out_size - position) return -1;
-        position += (size_t)part_count;
+        rebuilt = arena_format(checker->arena, "%s%s%s%s", rebuilt,
+                               *rebuilt ? "," : "", ampersand, resolved_part);
         segment = comma ? comma + 1 : NULL;
     }
-    return changed ? 1 : 0;
+    *resolved_list = rebuilt;
+    return changed;
 }
 
 /* Resolve a type alias name to the underlying type name.
@@ -874,28 +856,17 @@ static const char *resolve_type_alias_impl(TypeChecker *checker, const char *nam
         size_t name_length = strlen(name);
         if (name_length > 2 && name[name_length - 1] == ']') {
             /* Extract inner type name (skip [ and ]) */
-            char inner_buffer[256];
-            size_t inner_length = name_length - 2;
-            if (inner_length < sizeof(inner_buffer)) {
-                memcpy(inner_buffer, name + 1, inner_length);
-                inner_buffer[inner_length] = '\0';
-                /* Fixed-size array: split off the trailing ",N" size. */
-                char *size_comma = alias_top_level_separator(inner_buffer, ',');
-                const char *size_suffix = "";
-                char size_text[64];
-                if (size_comma) {
-                    snprintf(size_text, sizeof(size_text), ",%s", size_comma + 1);
-                    size_suffix = size_text;
-                    *size_comma = '\0';
-                }
-                const char *resolved_inner = resolve_type_alias_impl(checker, inner_buffer, keep_distinct);
-                if (resolved_inner != inner_buffer) {
-                    size_t array_spelling_length = strlen(resolved_inner) + strlen(size_suffix) + 3;
-                    char *buffer = arena_allocate(checker->arena, array_spelling_length);
-                    snprintf(buffer, array_spelling_length, "[%s%s]", resolved_inner, size_suffix);
-                    return buffer;
-                }
+            char *inner_buffer = arena_copy_string_with_length(checker->arena, name + 1, name_length - 2);
+            /* Fixed-size array: split off the trailing ",N" size. */
+            char *size_comma = alias_top_level_separator(inner_buffer, ',');
+            const char *size_suffix = "";
+            if (size_comma) {
+                size_suffix = arena_format(checker->arena, ",%s", size_comma + 1);
+                *size_comma = '\0';
             }
+            const char *resolved_inner = resolve_type_alias_impl(checker, inner_buffer, keep_distinct);
+            if (resolved_inner != inner_buffer)
+                return arena_format(checker->arena, "[%s%s]", resolved_inner, size_suffix);
         }
         return name;
     }
@@ -904,23 +875,14 @@ static const char *resolve_type_alias_impl(TypeChecker *checker, const char *nam
     if (strncmp(name, "map[", 4) == 0) {
         size_t name_length = strlen(name);
         if (name_length > 5 && name[name_length - 1] == ']') {
-            char inner_buffer[256];
-            size_t inner_length = name_length - 5;
-            if (inner_length < sizeof(inner_buffer)) {
-                memcpy(inner_buffer, name + 4, inner_length);
-                inner_buffer[inner_length] = '\0';
-                char *colon = alias_top_level_separator(inner_buffer, ':');
-                if (colon) {
-                    *colon = '\0';
-                    const char *key_part = resolve_type_alias_impl(checker, inner_buffer, keep_distinct);
-                    const char *value_part = resolve_type_alias_impl(checker, colon + 1, keep_distinct);
-                    if (key_part != inner_buffer || value_part != colon + 1) {
-                        size_t map_spelling_length = strlen(key_part) + strlen(value_part) + 7;
-                        char *buffer = arena_allocate(checker->arena, map_spelling_length);
-                        snprintf(buffer, map_spelling_length, "map[%s:%s]", key_part, value_part);
-                        return buffer;
-                    }
-                }
+            char *inner_buffer = arena_copy_string_with_length(checker->arena, name + 4, name_length - 5);
+            char *colon = alias_top_level_separator(inner_buffer, ':');
+            if (colon) {
+                *colon = '\0';
+                const char *key_part = resolve_type_alias_impl(checker, inner_buffer, keep_distinct);
+                const char *value_part = resolve_type_alias_impl(checker, colon + 1, keep_distinct);
+                if (key_part != inner_buffer || value_part != colon + 1)
+                    return arena_format(checker->arena, "map[%s:%s]", key_part, value_part);
             }
         }
         return name;
@@ -938,22 +900,15 @@ static const char *resolve_type_alias_impl(TypeChecker *checker, const char *nam
             size_t parameter_list_length = (size_t)(close - (name + 5));
             const char *tail = close + 1;
             const char *return_text = (strncmp(tail, "->", 2) == 0) ? tail + 2 : NULL;
-            char parameter_list[256];
-            char rebuilt[256];
-            if (parameter_list_length < sizeof(parameter_list)) {
-                memcpy(parameter_list, name + 5, parameter_list_length);
-                parameter_list[parameter_list_length] = '\0';
-                int parameters_changed =
-                    alias_resolve_type_list(checker, parameter_list, rebuilt, sizeof(rebuilt), keep_distinct);
-                const char *resolved_return_text = return_text ? resolve_type_alias_impl(checker, return_text, keep_distinct) : NULL;
-                bool was_return_changed = (return_text && resolved_return_text != return_text);
-                if (parameters_changed >= 0 && (parameters_changed == 1 || was_return_changed)) {
-                    size_t map_spelling_length = strlen(rebuilt) + (resolved_return_text ? strlen(resolved_return_text) : 0) + 10;
-                    char *buffer = arena_allocate(checker->arena, map_spelling_length);
-                    if (resolved_return_text) snprintf(buffer, map_spelling_length, "func(%s)->%s", rebuilt, resolved_return_text);
-                    else snprintf(buffer, map_spelling_length, "func(%s)", rebuilt);
-                    return buffer;
-                }
+            char *parameter_list = arena_copy_string_with_length(checker->arena, name + 5, parameter_list_length);
+            const char *rebuilt = "";
+            bool parameters_changed = alias_resolve_type_list(checker, parameter_list, &rebuilt, keep_distinct);
+            const char *resolved_return_text = return_text ? resolve_type_alias_impl(checker, return_text, keep_distinct) : NULL;
+            bool was_return_changed = (return_text && resolved_return_text != return_text);
+            if (parameters_changed || was_return_changed) {
+                if (resolved_return_text)
+                    return arena_format(checker->arena, "func(%s)->%s", rebuilt, resolved_return_text);
+                return arena_format(checker->arena, "func(%s)", rebuilt);
             }
         }
         return name;
@@ -995,14 +950,18 @@ static const char *spaced_type_spelling(TypeChecker *checker, const char *spelli
     return spaced;
 }
 
-/* Format a diagnostic message string into the arena (only called in error paths). */
+/* Format a string into the arena. */
 static char *typechecker_format(TypeChecker *checker, const char *format, ...) {
-    char buffer[MESSAGE_BUFFER_SIZE];
     va_list arguments;
     va_start(arguments, format);
-    vsnprintf(buffer, sizeof(buffer), format, arguments);
+    int length = vsnprintf(NULL, 0, format, arguments);
     va_end(arguments);
-    return arena_copy_string(checker->arena, buffer);
+    if (length < 0) length = 0;
+    char *formatted = arena_allocate(checker->arena, (size_t)length + 1);
+    va_start(arguments, format);
+    vsnprintf(formatted, (size_t)length + 1, format, arguments);
+    va_end(arguments);
+    return formatted;
 }
 
 /* The sized type that replaced a removed built-in type name, or NULL. */
@@ -3195,7 +3154,7 @@ static void warn_if_enum_deprecated(TypeChecker *checker, AstNode *node, int enu
         checker->enum_deprecated_messages[enum_index]);
 }
 
-static bool type_name_components(const char *written, char component[2][MESSAGE_BUFFER_SIZE],
+static bool type_name_components(TypeChecker *checker, const char *written, const char *component[2],
                                  int *out_count);
 
 /* Check a written type name (annotation, `new`/`size_of` argument, generic
@@ -3212,9 +3171,9 @@ static void warn_if_type_name_deprecated(TypeChecker *checker, AstNode *node, co
     const char *self_struct_name) {
     if (!type_name) return;
     if (self_struct_name && strcmp(type_name, self_struct_name) == 0) return;
-    char component[2][MESSAGE_BUFFER_SIZE];
+    const char *component[2];
     int component_count;
-    if (type_name_components(type_name, component, &component_count)) {
+    if (type_name_components(checker, type_name, component, &component_count)) {
         for (int i = 0; i < component_count; i++)
             warn_if_type_name_deprecated(checker, node, component[i], self_struct_name);
         return;
@@ -4069,9 +4028,7 @@ static GrayType *resolve_return_type(TypeChecker *checker, const StdlibFunctionM
     if (strcmp(return_type_name, "map[$elem0:i64]") == 0) {
         GrayType *element = array_element_type(checker, stdlib_result_array_type(checker, metadata, node));
         if (element->kind == TYPE_KIND_UNKNOWN) return element;
-        char map_name[TYPE_NAME_MAX];
-        snprintf(map_name, sizeof(map_name), "map[%s:i64]", type_name(element));
-        return type_from_name(map_name);
+        return type_from_name(typechecker_format(checker, "map[%s:i64]", type_name(element)));
     }
     if (strcmp(return_type_name, "$common") == 0) {
         GrayType *common = stdlib_common_number_type(checker, metadata, node);
@@ -4575,11 +4532,8 @@ static void typechecker_mark_type_module_used(TypeChecker *checker, const char *
  * larger type string rather than one of its own. */
 static void typechecker_mark_type_module_used_with_length(TypeChecker *checker,
                                                 const char *type_name, size_t length) {
-    char buffer[TYPE_NAME_MAX];
-    if (length == 0 || length >= sizeof(buffer)) return;
-    memcpy(buffer, type_name, length);
-    buffer[length] = '\0';
-    typechecker_mark_type_module_used(checker, buffer);
+    if (length == 0) return;
+    typechecker_mark_type_module_used(checker, arena_copy_string_with_length(checker->arena, type_name, length));
 }
 
 static void typechecker_mark_type_module_used(TypeChecker *checker, const char *type_name) {
@@ -5244,7 +5198,7 @@ static Symbol *checker_lookup_symbol(TypeChecker *checker, const char *name);
  *
  * The separator scans run at bracket depth zero, so a component that is
  * itself a container — [map[string:i64],3] — splits where it should. */
-static bool type_name_components(const char *written, char component[2][MESSAGE_BUFFER_SIZE],
+static bool type_name_components(TypeChecker *checker, const char *written, const char *component[2],
                                  int *out_count) {
     *out_count = 0;
     if (!written || !*written) return false;
@@ -5253,7 +5207,7 @@ static bool type_name_components(const char *written, char component[2][MESSAGE_
         const char *pointee = written;
         while (*pointee == '^') pointee++;
         if (*pointee) {
-            snprintf(component[0], MESSAGE_BUFFER_SIZE, "%s", pointee);
+            component[0] = pointee;
             *out_count = 1;
         }
         return true;
@@ -5262,11 +5216,7 @@ static bool type_name_components(const char *written, char component[2][MESSAGE_
     if (written[0] == '[') {
         size_t length = strlen(written);
         if (length > 2 && written[length - 1] == ']') {
-            char element_type_name[MESSAGE_BUFFER_SIZE];
-            size_t element_length = length - 2;
-            if (element_length >= MESSAGE_BUFFER_SIZE) element_length = MESSAGE_BUFFER_SIZE - 1;
-            memcpy(element_type_name, written + 1, element_length);
-            element_type_name[element_length] = '\0';
+            char *element_type_name = arena_copy_string_with_length(checker->arena, written + 1, length - 2);
             /* Drop the ,N of a fixed-size array; a comma nested inside the
              * element type is not that separator. */
             int depth = 0;
@@ -5275,7 +5225,7 @@ static bool type_name_components(const char *written, char component[2][MESSAGE_
                 else if (element_type_name[i] == ']') depth--;
                 else if (element_type_name[i] == ',' && depth == 0) { element_type_name[i] = '\0'; break; }
             }
-            snprintf(component[0], MESSAGE_BUFFER_SIZE, "%s", element_type_name);
+            component[0] = element_type_name;
             *out_count = 1;
         }
         return true;
@@ -5284,11 +5234,8 @@ static bool type_name_components(const char *written, char component[2][MESSAGE_
     if (strncmp(written, "map[", 4) == 0) {
         size_t length = strlen(written);
         if (length > 5 && written[length - 1] == ']') {
-            char inner[MESSAGE_BUFFER_SIZE];
-            size_t inner_length = length - 5;  /* skip "map[" and "]" */
-            if (inner_length >= MESSAGE_BUFFER_SIZE) inner_length = MESSAGE_BUFFER_SIZE - 1;
-            memcpy(inner, written + 4, inner_length);
-            inner[inner_length] = '\0';
+            /* skip "map[" and "]" */
+            char *inner = arena_copy_string_with_length(checker->arena, written + 4, length - 5);
             int depth = 0, colon_position = -1;
             for (int i = 0; inner[i]; i++) {
                 if (inner[i] == '[') depth++;
@@ -5297,8 +5244,8 @@ static bool type_name_components(const char *written, char component[2][MESSAGE_
             }
             if (colon_position >= 0) {
                 inner[colon_position] = '\0';
-                snprintf(component[0], MESSAGE_BUFFER_SIZE, "%s", inner);
-                snprintf(component[1], MESSAGE_BUFFER_SIZE, "%s", inner + colon_position + 1);
+                component[0] = inner;
+                component[1] = inner + colon_position + 1;
                 *out_count = 2;
             }
         }
@@ -5319,9 +5266,9 @@ static const char *undefined_type_leaf(TypeChecker *checker, const char *written
                                        char *buffer, size_t buffer_length) {
     if (!written || !*written) return NULL;
 
-    char parts[2][MESSAGE_BUFFER_SIZE];
+    const char *parts[2];
     int part_count = 0;
-    if (type_name_components(written, parts, &part_count)) {
+    if (type_name_components(checker, written, parts, &part_count)) {
         for (int i = 0; i < part_count; i++) {
             const char *bad_name = undefined_type_leaf(checker, parts[i], buffer, buffer_length);
             if (bad_name) return bad_name;
@@ -5380,9 +5327,9 @@ static const char *undefined_type_leaf(TypeChecker *checker, const char *written
 static DeclarationEntry *private_type_leaf(TypeChecker *checker, const char *written) {
     if (!written || !*written || !checker->modules) return NULL;
 
-    char parts[2][MESSAGE_BUFFER_SIZE];
+    const char *parts[2];
     int part_count = 0;
-    if (type_name_components(written, parts, &part_count)) {
+    if (type_name_components(checker, written, parts, &part_count)) {
         for (int i = 0; i < part_count; i++) {
             DeclarationEntry *bad_entry = private_type_leaf(checker, parts[i]);
             if (bad_entry) return bad_entry;
@@ -5402,9 +5349,9 @@ static DeclarationEntry *private_type_leaf(TypeChecker *checker, const char *wri
 static DeclarationEntry *private_target_leaf(TypeChecker *checker, const char *written) {
     if (!written || !*written || !checker->modules) return NULL;
 
-    char parts[2][MESSAGE_BUFFER_SIZE];
+    const char *parts[2];
     int part_count = 0;
-    if (type_name_components(written, parts, &part_count)) {
+    if (type_name_components(checker, written, parts, &part_count)) {
         for (int i = 0; i < part_count; i++) {
             DeclarationEntry *bad_entry = private_target_leaf(checker, parts[i]);
             if (bad_entry) return bad_entry;
@@ -5436,9 +5383,9 @@ static void reject_unimported_module(TypeChecker *checker, AstNode *node, const 
 static void reject_unimported_type_module(TypeChecker *checker, AstNode *node, const char *written) {
     if (!written || !*written || !checker->modules) return;
 
-    char parts[2][MESSAGE_BUFFER_SIZE];
+    const char *parts[2];
     int part_count = 0;
-    if (type_name_components(written, parts, &part_count)) {
+    if (type_name_components(checker, written, parts, &part_count)) {
         for (int i = 0; i < part_count; i++) reject_unimported_type_module(checker, node, parts[i]);
         return;
     }
@@ -5490,11 +5437,18 @@ static bool reject_private_qualified_type(TypeChecker *checker, AstNode *report_
  * container element type maps to it, so [Error] / map[string:Error] leak
  * a C type error from the constructor. `in_container` tracks whether the
  * recursion has passed through an array or map spelling. */
-static bool error_type_in_container(const char *written, bool in_container);
+static bool error_type_in_container(TypeChecker *checker, const char *written, bool in_container);
 
 /* The same check over each parameter and return type of a written
  * `func(...) -> ...` type; a bare Error there is fine, a container of it is not. */
-static bool error_type_in_func_signature(const char *written) {
+static char *strndup_checked(const char *source, size_t length) {
+    char *copy = xmalloc(length + 1);
+    memcpy(copy, source, length);
+    copy[length] = '\0';
+    return copy;
+}
+
+static bool error_type_in_func_signature(TypeChecker *checker, const char *written) {
     const char *cursor = written + 5;
     const char *piece_start = cursor;
     int depth = 1;
@@ -5503,39 +5457,40 @@ static bool error_type_in_func_signature(const char *written) {
         else if (*cursor == ')' || *cursor == ']') depth--;
         bool at_separator = (*cursor == ',' && depth == 1) || (*cursor == ')' && depth == 0);
         if (!at_separator) continue;
-        char piece[MESSAGE_BUFFER_SIZE];
-        size_t length = (size_t)(cursor - piece_start);
-        if (length >= sizeof(piece)) length = sizeof(piece) - 1;
-        memcpy(piece, piece_start, length);
-        piece[length] = '\0';
+        char *piece = strndup_checked(piece_start, (size_t)(cursor - piece_start));
         char *trimmed = piece;
         while (*trimmed == ' ') trimmed++;
-        if (error_type_in_container(trimmed, false)) return true;
+        bool found = error_type_in_container(checker, trimmed, false);
+        free(piece);
+        if (found) return true;
         piece_start = cursor + 1;
     }
     const char *arrow = strstr(cursor, "->");
     if (!arrow) return false;
     arrow += 2;
     while (*arrow == ' ') arrow++;
-    if (*arrow != '(') return error_type_in_container(arrow, false);
+    if (*arrow != '(') return error_type_in_container(checker, arrow, false);
     /* A multi-value return: check each value as a signature piece. */
-    char returns[MESSAGE_BUFFER_SIZE];
-    snprintf(returns, sizeof(returns), "func%s", arrow);
-    return error_type_in_func_signature(returns);
+    size_t returns_size = strlen(arrow) + sizeof("func");
+    char *returns = xmalloc(returns_size);
+    snprintf(returns, returns_size, "func%s", arrow);
+    bool found = error_type_in_func_signature(checker, returns);
+    free(returns);
+    return found;
 }
 
-static bool error_type_in_container(const char *written, bool in_container) {
+static bool error_type_in_container(TypeChecker *checker, const char *written, bool in_container) {
     if (!written || !*written) return false;
     if (in_container &&
         (strcmp(written, "Error") == 0 || strcmp(written, "error") == 0))
         return true;
-    if (strncmp(written, "func(", 5) == 0) return error_type_in_func_signature(written);
+    if (strncmp(written, "func(", 5) == 0) return error_type_in_func_signature(checker, written);
     bool is_array_or_map = written[0] == '[' || strncmp(written, "map[", 4) == 0;
-    char parts[2][MESSAGE_BUFFER_SIZE];
+    const char *parts[2];
     int part_count = 0;
-    if (type_name_components(written, parts, &part_count)) {
+    if (type_name_components(checker, written, parts, &part_count)) {
         for (int i = 0; i < part_count; i++)
-            if (error_type_in_container(parts[i], in_container || is_array_or_map))
+            if (error_type_in_container(checker, parts[i], in_container || is_array_or_map))
                 return true;
     }
     return false;
@@ -5547,7 +5502,7 @@ static bool error_type_in_container(const char *written, bool in_container) {
  * literal-string match in error_type_in_container. */
 static void reject_error_in_container(TypeChecker *checker, AstNode *node,
                                       const char *written) {
-    if (error_type_in_container(resolve_type_alias(checker, written), false)) {
+    if (error_type_in_container(checker, resolve_type_alias(checker, written), false)) {
         NODE_ERROR(checker, node, "E3153");
     }
 }
@@ -5636,15 +5591,13 @@ static void checker_leave_generics(TypeChecker *checker) {
 
 /* The active type parameters and what each is bound to, as "kind = i64, other = string". */
 static const char *describe_generic_bindings(TypeChecker *checker) {
-    char buffer[MESSAGE_BUFFER_SIZE];
-    size_t length = 0;
-    buffer[0] = '\0';
-    for (int i = 0; i < checker->generics.count && length < sizeof(buffer); i++) {
-        length += (size_t)snprintf(buffer + length, sizeof(buffer) - length, "%s%s = %s",
+    const char *description = "";
+    for (int i = 0; i < checker->generics.count; i++) {
+        description = typechecker_format(checker, "%s%s%s = %s", description,
             i > 0 ? ", " : "", checker->generics.names[i],
             checker->generics.types[i] ? checker->generics.types[i] : "unknown");
     }
-    return arena_copy_string(checker->arena, buffer);
+    return description;
 }
 
 /* `type_text` with the active type parameters replaced by what they stand for,
@@ -7900,20 +7853,18 @@ static void check_format_value_is_primitive(TypeChecker *checker, const char *me
     AstNode *value, GrayType *value_type)
 {
     if (!is_composite_format_value(value_type)) return;
-    char type_name_buffer[TYPE_NAME_MAX];
+    const char *type_text;
     if (value_type->kind == TYPE_KIND_ARRAY && value_type->element_type)
-        snprintf(type_name_buffer, sizeof(type_name_buffer), "[%s]", named_type_display_name(checker, value_type->element_type));
+        type_text = typechecker_format(checker, "[%s]", named_type_display_name(checker, value_type->element_type));
     else if (value_type->kind == TYPE_KIND_MAP)
-        snprintf(type_name_buffer, sizeof(type_name_buffer), "map[%s:%s]",
+        type_text = typechecker_format(checker, "map[%s:%s]",
             value_type->key_type ? named_type_display_name(checker, value_type->key_type) : "?",
             value_type->value_type ? named_type_display_name(checker, value_type->value_type) : "?");
     else if (value_type->kind == TYPE_KIND_POINTER && value_type->element_type)
-        snprintf(type_name_buffer, sizeof(type_name_buffer), "^%s", named_type_display_name(checker, value_type->element_type));
-    else {
-        strncpy(type_name_buffer, type_display_name(checker, value_type), sizeof(type_name_buffer) - 1);
-        type_name_buffer[sizeof(type_name_buffer) - 1] = '\0';
-    }
-    NODE_ERROR_FORMATTED(checker, value, "E3017", member_function_name, type_name_buffer);
+        type_text = typechecker_format(checker, "^%s", named_type_display_name(checker, value_type->element_type));
+    else
+        type_text = type_display_name(checker, value_type);
+    NODE_ERROR_FORMATTED(checker, value, "E3017", member_function_name, type_text);
 }
 
 /* printf family: fmt.printf(format string, args [T]). The format string must
@@ -9703,9 +9654,7 @@ static GrayType *resolve_builtin_call(TypeChecker *checker, AstNode *node, const
             GrayType *argument_type = resolve_expression(checker, argument);
             const char *pointee_name = type_name(argument_type);
             if (argument_type->kind == TYPE_KIND_ARRAY) {
-                char buffer[MESSAGE_BUFFER_SIZE];
-                snprintf(buffer, sizeof(buffer), "[%s]", argument_type->element_type);
-                pointee_name = strdup(buffer);
+                pointee_name = typechecker_format(checker, "[%s]", argument_type->element_type);
             } else if (argument_type->kind == TYPE_KIND_MAP) {
                 pointee_name = strdup(argument_type->name);
             }
@@ -12936,11 +12885,8 @@ static GrayType *resolve_function_reference(TypeChecker *checker, AstNode *node)
      * the function returns nothing; "func(...)->R" for a single return;
      * "func(...)->(R1,R2)" for multi-return. */
     if (reference_signature) {
-        char buffer[512];
-        size_t buffer_size = sizeof(buffer);
-        int buffer_length = snprintf(buffer, buffer_size, "func(");
-        if ((size_t)buffer_length >= buffer_size) buffer_length = (int)buffer_size - 1;
-        for (int i = 0; i < reference_signature->parameter_count && (size_t)buffer_length < buffer_size - 1; i++) {
+        const char *parameter_list = "";
+        for (int i = 0; i < reference_signature->parameter_count; i++) {
             bool is_mutable_parameter = (reference_signature->declaration && reference_signature->declaration->kind == NODE_FUNCTION_DECLARATION &&
                           i < reference_signature->declaration->data.function_declaration.parameter_count &&
                           reference_signature->declaration->data.function_declaration.parameters[i].is_mutable);
@@ -12952,43 +12898,24 @@ static GrayType *resolve_function_reference(TypeChecker *checker, AstNode *node)
              * check against the flattened type. */
             const char *parameter_type_name = reference_signature->parameter_types[i]
                 ? type_name(reference_signature->parameter_types[i]) : "i64";
-            int written = snprintf(buffer + buffer_length, buffer_size - (size_t)buffer_length, "%s%s%s",
+            parameter_list = typechecker_format(checker, "%s%s%s%s", parameter_list,
                 i ? "," : "", is_mutable_parameter ? "&" : "", parameter_type_name);
-            if (written > 0 && (size_t)written < buffer_size - (size_t)buffer_length) buffer_length += written;
-            else { buffer_length = (int)buffer_size - 1; break; }
         }
-        if ((size_t)buffer_length < buffer_size - 1) {
-            int written = snprintf(buffer + buffer_length, buffer_size - (size_t)buffer_length, ")");
-            if (written > 0 && (size_t)written < buffer_size - (size_t)buffer_length) buffer_length += written;
-            else buffer_length = (int)buffer_size - 1;
-        }
+        const char *spelling = typechecker_format(checker, "func(%s)", parameter_list);
         const char *first_return_type_name = (reference_signature->return_count == 1 && reference_signature->return_types[0])
             ? type_name(reference_signature->return_types[0]) : NULL;
-        if (first_return_type_name && strcmp(first_return_type_name, "void") != 0 &&
-            (size_t)buffer_length < buffer_size - 1) {
-            int written = snprintf(buffer + buffer_length, buffer_size - (size_t)buffer_length, "->%s",
-                first_return_type_name);
-            if (written > 0 && (size_t)written < buffer_size - (size_t)buffer_length) buffer_length += written;
-            else buffer_length = (int)buffer_size - 1;
-        } else if (reference_signature->return_count > 1 && (size_t)buffer_length < buffer_size - 1) {
-            int written = snprintf(buffer + buffer_length, buffer_size - (size_t)buffer_length, "->(");
-            if (written > 0 && (size_t)written < buffer_size - (size_t)buffer_length) buffer_length += written;
-            else buffer_length = (int)buffer_size - 1;
-            for (int i = 0; i < reference_signature->return_count && (size_t)buffer_length < buffer_size - 1; i++) {
+        if (first_return_type_name && strcmp(first_return_type_name, "void") != 0) {
+            spelling = typechecker_format(checker, "%s->%s", spelling, first_return_type_name);
+        } else if (reference_signature->return_count > 1) {
+            const char *return_list = "";
+            for (int i = 0; i < reference_signature->return_count; i++) {
                 const char *return_type_name = reference_signature->return_types[i]
                     ? type_name(reference_signature->return_types[i]) : "i64";
-                written = snprintf(buffer + buffer_length, buffer_size - (size_t)buffer_length, "%s%s",
-                    i ? "," : "", return_type_name);
-                if (written > 0 && (size_t)written < buffer_size - (size_t)buffer_length) buffer_length += written;
-                else { buffer_length = (int)buffer_size - 1; break; }
+                return_list = typechecker_format(checker, "%s%s%s", return_list, i ? "," : "", return_type_name);
             }
-            if ((size_t)buffer_length < buffer_size - 1) {
-                written = snprintf(buffer + buffer_length, buffer_size - (size_t)buffer_length, ")");
-                if (written > 0 && (size_t)written < buffer_size - (size_t)buffer_length) buffer_length += written;
-                else buffer_length = (int)buffer_size - 1;
-            }
+            spelling = typechecker_format(checker, "%s->(%s)", spelling, return_list);
         }
-        result = type_from_name(buffer);
+        result = type_from_name(spelling);
     } else {
         /* Unknown function: fall back to bare-func type
          * so downstream "is this callable" checks don't crash. */
@@ -13741,9 +13668,7 @@ static GrayType *resolve_expression_inner(TypeChecker *checker, AstNode *node) {
          * pointer cast bypasses every lifetime and type guarantee the pointer
          * checker relies on; there is no safe form of it in the language. */
         if (source_type && source_type->kind == TYPE_KIND_POINTER && destination_type && destination_type->kind == TYPE_KIND_POINTER) {
-            char source_name[TYPE_NAME_MAX];
-            strncpy(source_name, type_name(source_type), sizeof(source_name) - 1);
-            source_name[sizeof(source_name) - 1] = '\0';
+            const char *source_name = arena_copy_string(checker->arena, type_name(source_type));
             NODE_ERROR_FORMATTED(checker, node, "E3167", source_name, unqualified_display_name(written_target));
             result = destination_type;
             break;
@@ -13823,16 +13748,12 @@ static GrayType *resolve_expression_inner(TypeChecker *checker, AstNode *node) {
                 !(source_type->kind == destination_type->kind && strcmp(source_type->name, destination_type->name) == 0))
                 allowed = false;
             if (!allowed) {
-                char type_name_buffer[TYPE_NAME_MAX];
-                if (source_type->kind == TYPE_KIND_ARRAY && source_type->element_type)
-                    snprintf(type_name_buffer, sizeof(type_name_buffer), "[%s]", source_type->element_type);
-                else {
-                    strncpy(type_name_buffer, type_display_name(checker, source_type), sizeof(type_name_buffer) - 1);
-                    type_name_buffer[sizeof(type_name_buffer) - 1] = '\0';
-                }
+                const char *source_text = source_type->kind == TYPE_KIND_ARRAY && source_type->element_type
+                    ? typechecker_format(checker, "[%s]", source_type->element_type)
+                    : type_display_name(checker, source_type);
                 char *message = typechecker_format(checker,
                     "cannot cast '%s' to '%s'",
-                    type_name_buffer, unqualified_display_name(written_target));
+                    source_text, unqualified_display_name(written_target));
                 diagnostic_error_help(checker->diagnostics, "E3043", message,
                     NODE_FILE(checker, node), node->token.line, node->token.column, 0,
                     "only primitive-to-primitive casts are supported (e.g. cast(x, i64), cast(x, string))");
@@ -15432,7 +15353,7 @@ static GrayType *check_variable_declaration_initializer(TypeChecker *checker, As
             /* W3003/E3052: fixed-size array initialization count checks */
             if (type_name_text[0] == '[' && node->data.variable_declaration.value->kind == NODE_ARRAY_VALUE) {
                 /* Extract element type name from "[u8]", "[i8]", "[u8, 3]", etc. */
-                char element_type_name[TYPE_NAME_MAX] = {0};
+                const char *element_type_name = "";
                 const char *start = type_name_text + 1;
                 /* Find the matching ']' for the outermost array bracket,
                  * skipping nested brackets (e.g. map[K:V], [T]). */
@@ -15460,11 +15381,10 @@ static GrayType *check_variable_declaration_initializer(TypeChecker *checker, As
                 }
                 if (end_cursor) {
                     int element_length = (int)((comma && comma < end_cursor ? comma : end_cursor) - start);
-                    if (element_length > 0 && element_length < (int)sizeof(element_type_name)) {
+                    if (element_length > 0) {
                         /* trim whitespace */
                         while (element_length > 0 && start[element_length-1] == ' ') element_length--;
-                        memcpy(element_type_name, start, (size_t)element_length);
-                        element_type_name[element_length] = '\0';
+                        element_type_name = arena_copy_string_with_length(checker->arena, start, (size_t)element_length);
                     }
                 }
                 if (comma && comma < end_cursor) {
@@ -17003,16 +16923,11 @@ static const char *pointer_checker_arena_path_key(TypeChecker *checker, AstNode 
     if (expression->kind == NODE_MEMBER_EXPRESSION) {
         const char *base = pointer_checker_arena_path_key(checker, expression->data.member.object);
         if (!base || !expression->data.member.member) return NULL;
-        char message[MESSAGE_BUFFER_SIZE];
-        snprintf(message, sizeof(message), "%s.%s", base, expression->data.member.member);
+        const char *path = typechecker_format(checker, "%s.%s", base, expression->data.member.member);
         int generation = 0;
         for (int i = 0; i < checker->reassigned_arena_path_count; i++)
-            if (strcmp(checker->reassigned_arena_paths[i], message) == 0) generation++;
-        if (generation > 0) {
-            size_t length = strlen(message);
-            snprintf(message + length, sizeof(message) - length, "#%d", generation);
-        }
-        return arena_copy_string(checker->arena, message);
+            if (strcmp(checker->reassigned_arena_paths[i], path) == 0) generation++;
+        return generation > 0 ? typechecker_format(checker, "%s#%d", path, generation) : path;
     }
     return NULL;
 }
@@ -19616,9 +19531,9 @@ static void validate_field_type_recursive(TypeChecker *checker, AstNode *program
     /* Containers recurse on what they are built from: the element of an
      * array, both halves of a map, the pointee of a pointer. */
     {
-        char parts[2][MESSAGE_BUFFER_SIZE];
+        const char *parts[2];
         int part_count = 0;
-        if (type_name_components(type_name, parts, &part_count)) {
+        if (type_name_components(checker, type_name, parts, &part_count)) {
             for (int i = 0; i < part_count; i++)
                 validate_field_type_recursive(checker, program, parts[i], field_name, statement, true);
             return;

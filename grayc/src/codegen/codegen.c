@@ -33,6 +33,7 @@
 #define FUNCTION_ARENA_SIZE      65536
 #define OUTPUT_BUFFER_INITIAL_SIZE   4096
 #define MAX_MEMBER_CHAIN     32
+#define TYPE_NAME_RING_SIZE              32
 #define VARIABLE_NAME_BUFFER_SIZE         64
 #define SHORT_VARIABLE_BUFFER_SIZE        32
 #define C_HEADER_PATH_BUFFER_SIZE    2048
@@ -155,43 +156,29 @@ static const char *codegen_resolve_type(CodeGen *codegen, const char *written) {
  * declaration's own name. Mangling is how declarations are keyed across
  * modules and has no business reaching a program's output. Writes into `buf`
  * and returns it. */
-static const char *codegen_written_type_name(CodeGen *codegen, const char *name,
-                                             char *buffer, size_t buffer_length) {
-    if (!name || !*name) {
-        snprintf(buffer, buffer_length, "unknown");
-        return buffer;
-    }
+static const char *codegen_written_type_name(CodeGen *codegen, const char *name) {
+    if (!name || !*name) return "unknown";
+    Arena *arena = codegen->modules->arena;
     size_t length = strlen(name);
-    char inner[TYPE_NAME_MAX];
-    if (length > 1 && name[0] == '^') {
-        snprintf(buffer, buffer_length, "^%s",
-                 codegen_written_type_name(codegen, name + 1, inner, sizeof(inner)));
-        return buffer;
-    }
+    if (length > 1 && name[0] == '^')
+        return arena_format(arena, "^%s", codegen_written_type_name(codegen, name + 1));
     if (length > 2 && name[0] == '[' && name[length - 1] == ']') {
-        char element_type_name[MESSAGE_BUFFER_SIZE];
-        snprintf(element_type_name, sizeof(element_type_name), "%.*s", (int)(length - 2), name + 1);
-        snprintf(buffer, buffer_length, "[%s]",
-                 codegen_written_type_name(codegen, element_type_name, inner, sizeof(inner)));
-        return buffer;
+        const char *element_type_name = arena_copy_string_with_length(arena, name + 1, length - 2);
+        return arena_format(arena, "[%s]", codegen_written_type_name(codegen, element_type_name));
     }
     if (length > 5 && strncmp(name, "map[", 4) == 0 && name[length - 1] == ']') {
-        char pair[MESSAGE_BUFFER_SIZE];
-        snprintf(pair, sizeof(pair), "%.*s", (int)(length - 5), name + 4);
+        char *pair = arena_copy_string_with_length(arena, name + 4, length - 5);
         char *colon = strchr(pair, ':');
         if (colon) {
             *colon = '\0';
-            char lookup_key[TYPE_NAME_MAX];
-            codegen_written_type_name(codegen, pair, lookup_key, sizeof(lookup_key));
-            snprintf(buffer, buffer_length, "map[%s:%s]", lookup_key,
-                     codegen_written_type_name(codegen, colon + 1, inner, sizeof(inner)));
-            return buffer;
+            const char *key_name = codegen_written_type_name(codegen, pair);
+            return arena_format(arena, "map[%s:%s]", key_name,
+                                codegen_written_type_name(codegen, colon + 1));
         }
     }
     DeclarationEntry *entry = codegen->modules
         ? module_table_find_mangled(codegen->modules, name) : NULL;
-    snprintf(buffer, buffer_length, "%s", entry && entry->name ? entry->name : name);
-    return buffer;
+    return entry && entry->name ? entry->name : name;
 }
 
 static const char *codegen_resolve_declaration(CodeGen *codegen, const char *written) {
@@ -601,12 +588,12 @@ static bool statement_stores_into_module_storage(CodeGen *codegen, AstNode *stat
 /* Build a mangled name for a generic instantiation: `base__concrete`
  * with non-alphanumeric characters replaced by underscores so
  * array/map bindings stay legal C identifiers. */
-static void mangle_generic_name(char *buffer, size_t buffer_size, const char *base, const char *concrete) {
-    size_t position = (size_t)snprintf(buffer, buffer_size, "%s__", base);
-    for (const char *cursor = concrete; *cursor && position < buffer_size - 1; cursor++) {
-        buffer[position++] = (isalnum((unsigned char)*cursor) || *cursor == '_') ? *cursor : '_';
+static char *mangle_generic_name(CodeGen *codegen, const char *base, const char *concrete) {
+    char *mangled = arena_format(codegen->modules->arena, "%s__%s", base, concrete);
+    for (char *cursor = mangled + strlen(base) + 2; *cursor; cursor++) {
+        if (!isalnum((unsigned char)*cursor) && *cursor != '_') *cursor = '_';
     }
-    buffer[position] = '\0';
+    return mangled;
 }
 
 /* The instantiation a call to generic function `function` selects: the type
@@ -680,13 +667,9 @@ static const char *codegen_effective_type_string(CodeGen *codegen, const char *t
         free(substituted);
         return type_name;
     }
-    static char buffers[4][TYPE_NAME_MAX];
-    static int slot = 0;
-    char *output = buffers[slot];
-    slot = (slot + 1) & 3;
-    snprintf(output, TYPE_NAME_MAX, "%s", substituted);
+    const char *interned = arena_intern_string(codegen->modules->arena, substituted, strlen(substituted));
     free(substituted);
-    return output;
+    return interned;
 }
 
 /* The type an expression has in the instantiation being emitted. The type
@@ -1230,11 +1213,8 @@ static void emit_array_deep_copy(CodeGen *codegen, const char *gray_type_name, c
     }
 
     /* Extract element type name from "[T]" (dropping any ",N" sized tail). */
-    char element_type_name[MESSAGE_BUFFER_SIZE];
-    size_t element_length = length - 2;
-    if (element_length >= sizeof(element_type_name)) element_length = sizeof(element_type_name) - 1;
-    memcpy(element_type_name, gray_type_name + 1, element_length);
-    element_type_name[element_length] = '\0';
+    char *element_type_name = arena_copy_string_with_length(codegen->modules->arena,
+        gray_type_name + 1, length - 2);
     char *comma = (char *)type_top_level_comma(element_type_name);
     if (comma) *comma = '\0';
 
@@ -1300,16 +1280,10 @@ static void emit_map_deep_copy(CodeGen *codegen, const char *gray_type_name, con
         emit_formatted(codegen, "gray_map_copy(gray_default_arena, &%s)", source_variable);
         return;
     }
-    char key_type_name[TYPE_NAME_MAX];
-    char value_type_name[MESSAGE_BUFFER_SIZE];
     size_t key_length = (size_t)(colon - start);
-    if (key_length >= sizeof(key_type_name)) key_length = sizeof(key_type_name) - 1;
-    memcpy(key_type_name, start, key_length);
-    key_type_name[key_length] = '\0';
+    const char *key_type_name = arena_copy_string_with_length(codegen->modules->arena, start, key_length);
     size_t value_length = length - 4 - key_length - 1 - 1; /* drop "map[", K, ":", "]" */
-    if (value_length >= sizeof(value_type_name)) value_length = sizeof(value_type_name) - 1;
-    memcpy(value_type_name, colon + 1, value_length);
-    value_type_name[value_length] = '\0';
+    const char *value_type_name = arena_copy_string_with_length(codegen->modules->arena, colon + 1, value_length);
 
     if (!type_needs_deep_copy(codegen, value_type_name)) {
         /* Value type is flat; gray_map_copy handles string key deep-copy
@@ -1501,8 +1475,7 @@ static void emit_deep_array_copy(CodeGen *codegen, AstNode *source_node, const c
     emit(codegen, "; ");
     char source_variable[SHORT_VARIABLE_BUFFER_SIZE];
     snprintf(source_variable, sizeof(source_variable), "_dtop%d", unique_id);
-    char full_type_name[MESSAGE_BUFFER_SIZE];
-    snprintf(full_type_name, sizeof(full_type_name), "[%s]", element_type_name ? element_type_name : "");
+    const char *full_type_name = arena_format(codegen->modules->arena, "[%s]", element_type_name ? element_type_name : "");
     emit_value_deep_copy(codegen, full_type_name, source_variable);
     emit(codegen, "; })");
 }
@@ -1850,9 +1823,9 @@ static void emit_zero_value_slots(CodeGen *codegen, const char *element_type_nam
 static void emit_element_zero_value(CodeGen *codegen, const char *element_type_name, const char *arena) {
     int fixed_size = extract_array_size(element_type_name);
     if (fixed_size > 0) {
-        char inner_element_type[TYPE_NAME_MAX], c_element_type[TYPE_NAME_MAX];
+        char c_element_type[TYPE_NAME_MAX];
         const char *inner = extract_array_element_type(element_type_name);
-        snprintf(inner_element_type, sizeof(inner_element_type), "%s", inner ? inner : "i64");
+        const char *inner_element_type = arena_copy_string(codegen->modules->arena, inner ? inner : "i64");
         snprintf(c_element_type, sizeof(c_element_type), "%s", array_slot_c_type(codegen, inner_element_type));
         emit_formatted(codegen, "gray_array_from(%s, (%s[%d]){", arena, c_element_type, fixed_size);
         emit_zero_value_slots(codegen, inner_element_type, fixed_size, false, arena);
@@ -1883,8 +1856,7 @@ static void emit_zero_value_slots(CodeGen *codegen, const char *element_type_nam
     if (!element_needs_zero_value(codegen, element_type_name)) return;
     /* Copied because the name may be extract_array_element_type's static
      * buffer, which emitting a fixed-size array element reuses. */
-    char element_type[TYPE_NAME_MAX];
-    snprintf(element_type, sizeof(element_type), "%s", element_type_name);
+    const char *element_type = arena_copy_string(codegen->modules->arena, element_type_name);
     for (int i = 0; i < count; i++) {
         if (after_element || i > 0) emit(codegen, ", ");
         emit_element_zero_value(codegen, element_type, arena);
@@ -2695,8 +2667,7 @@ static void emit_array_value(CodeGen *codegen, AstNode *node) {
     const char *saved_variable_type = codegen->current_variable_type;
     if (literal_type && literal_type->kind == TYPE_KIND_ARRAY && literal_type->element_type &&
         !strchr(literal_type->element_type, '?')) {
-        char resolved[TYPE_NAME_MAX];
-        snprintf(resolved, sizeof(resolved), "[%s]", literal_type->element_type);
+        const char *resolved = arena_format(codegen->modules->arena, "[%s]", literal_type->element_type);
         codegen->current_variable_type = arena_intern_string(codegen->modules->arena,
             resolved, strlen(resolved));
     }
@@ -2740,11 +2711,9 @@ static void emit_array_value_as_declared(CodeGen *codegen, AstNode *node) {
          * emitted at the element type the declaration gives it, so a
          * [[i32]] holds 4-byte rows and a [[f32]] holds floats. */
         const char *saved_variable_type = codegen->current_variable_type;
-        char inner_variable_type[TYPE_NAME_MAX];
         const char *element_type_name = extract_array_element_type(saved_variable_type);
         if (element_type_name && element_type_name[0] == '[') {
-            snprintf(inner_variable_type, sizeof(inner_variable_type), "%s", element_type_name);
-            codegen->current_variable_type = inner_variable_type;
+            codegen->current_variable_type = arena_copy_string(codegen->modules->arena, element_type_name);
         }
         emit_formatted(codegen, "gray_array_from(gray_default_arena, (GrayArray[%d]){", count);
         for (int i = 0; i < count; i++) {
@@ -2783,11 +2752,9 @@ static void emit_array_value_as_declared(CodeGen *codegen, AstNode *node) {
         const char *current_type_spelling = codegen->current_variable_type;
         size_t current_type_spelling_length = strlen(current_type_spelling);
         if (current_type_spelling_length >= 3 && current_type_spelling[0] == '[' && current_type_spelling[current_type_spelling_length - 1] == ']') {
-            char inner[TYPE_NAME_MAX];
-            size_t inner_length = current_type_spelling_length - 2;
-            if (inner_length < sizeof(inner)) {
-                memcpy(inner, current_type_spelling + 1, inner_length);
-                inner[inner_length] = '\0';
+            {
+                char *inner = arena_copy_string_with_length(codegen->modules->arena,
+                    current_type_spelling + 1, current_type_spelling_length - 2);
                 char *comma = (char *)type_top_level_comma(inner);
                 if (comma) *comma = '\0';
                 if (is_wide_integer_type_name(inner)) wide_integer_element = type_from_name(inner)->name;
@@ -2805,11 +2772,8 @@ static void emit_array_value_as_declared(CodeGen *codegen, AstNode *node) {
         strncmp(codegen->current_variable_type, "[func", 5) != 0) {
         size_t current_type_spelling_length = strlen(codegen->current_variable_type);
         if (current_type_spelling_length >= 3 && codegen->current_variable_type[current_type_spelling_length - 1] == ']') {
-            char inferred[MESSAGE_BUFFER_SIZE];
-            size_t copy_length = current_type_spelling_length - 2;
-            if (copy_length >= sizeof(inferred)) copy_length = sizeof(inferred) - 1;
-            memcpy(inferred, codegen->current_variable_type + 1, copy_length);
-            inferred[copy_length] = '\0';
+            char *inferred = arena_copy_string_with_length(codegen->modules->arena,
+                codegen->current_variable_type + 1, current_type_spelling_length - 2);
             /* Strip fixed-size ",N" suffix if present */
             char *comma = (char *)type_top_level_comma(inferred);
             if (comma) *comma = '\0';
@@ -2900,11 +2864,9 @@ static void emit_array_value_as_declared(CodeGen *codegen, AstNode *node) {
         const char *current_type_spelling = codegen->current_variable_type;
         size_t current_type_spelling_length = strlen(current_type_spelling);
         if (current_type_spelling_length >= 3 && current_type_spelling[current_type_spelling_length - 1] == ']') {
-            char inner[TYPE_NAME_MAX];
-            size_t inner_length = current_type_spelling_length - 2;
-            if (inner_length < sizeof(inner)) {
-                memcpy(inner, current_type_spelling + 1, inner_length);
-                inner[inner_length] = '\0';
+            {
+                char *inner = arena_copy_string_with_length(codegen->modules->arena,
+                    current_type_spelling + 1, current_type_spelling_length - 2);
                 char *comma = (char *)type_top_level_comma(inner);
                 if (comma) *comma = '\0';
                 GrayType *inferred_element_type = type_from_name(inner);
@@ -5062,8 +5024,7 @@ static void emit_new_struct_initializer(CodeGen *codegen, AstNode *struct_declar
             if (field_gray_type && field_gray_type->kind == TYPE_KIND_STRUCT) {
                 AstNode *nested = find_struct_declaration(codegen, field_type);
                 if (nested && struct_needs_new_initializer(codegen, nested, depth + 1)) {
-                    char inner_access[MESSAGE_BUFFER_SIZE];
-                    snprintf(inner_access, sizeof(inner_access), "%s%s.",
+                    const char *inner_access = arena_format(codegen->modules->arena, "%s%s.",
                         access, sanitize_name(field_name));
                     emit_new_struct_initializer(codegen, nested, inner_access, depth + 1);
                 }
@@ -6239,8 +6200,7 @@ static void emit_value_print(CodeGen *codegen, const char *c_expression, GrayTyp
             }
         }
         /* A module declaration is keyed by its mangled name; print the name it was declared with. */
-        char display_buffer[TYPE_NAME_MAX];
-        display_name = codegen_written_type_name(codegen, display_name, display_buffer, sizeof(display_buffer));
+        display_name = codegen_written_type_name(codegen, display_name);
 
         /* Cycle detection: if already printing this struct type, emit a
          * placeholder to avoid infinite recursion on circular references. */
@@ -6582,23 +6542,22 @@ static bool emit_builtin_call(CodeGen *codegen, AstNode *node, const char *funct
                 return true;
             }
         }
-        char written[MESSAGE_BUFFER_SIZE], second_written[MESSAGE_BUFFER_SIZE];
         if (type && type->kind == TYPE_KIND_ARRAY && type->element_type) {
             emit_formatted(codegen, "gray_string_lit(\"[%s]\")",
-                codegen_written_type_name(codegen, type->element_type, written, sizeof(written)));
+                codegen_written_type_name(codegen, type->element_type));
         } else if (type && type->kind == TYPE_KIND_MAP) {
             const char *key_type_name = type->key_type ? type->key_type : "unknown";
             const char *value_type_text = type->value_type ? type->value_type : "unknown";
             emit_formatted(codegen, "gray_string_lit(\"map[%s:%s]\")",
-                codegen_written_type_name(codegen, key_type_name, written, sizeof(written)),
-                codegen_written_type_name(codegen, value_type_text, second_written, sizeof(second_written)));
+                codegen_written_type_name(codegen, key_type_name),
+                codegen_written_type_name(codegen, value_type_text));
         } else if (type && type->kind == TYPE_KIND_POINTER && type->element_type) {
             emit_formatted(codegen, "gray_string_lit(\"^%s\")",
-                codegen_written_type_name(codegen, type->element_type, written, sizeof(written)));
+                codegen_written_type_name(codegen, type->element_type));
         } else {
             const char *type_spelling = type ? type_name(type) : "unknown";
             emit_formatted(codegen, "gray_string_lit(\"%s\")",
-                codegen_written_type_name(codegen, type_spelling, written, sizeof(written)));
+                codegen_written_type_name(codegen, type_spelling));
         }
         if (wrapped) emit(codegen, "; })");
         return true;
@@ -6707,9 +6666,8 @@ static bool emit_builtin_call(CodeGen *codegen, AstNode *node, const char *funct
         const char *raw_cast = NULL;
         GrayType *raw_type = codegen_type_of(codegen, node);
         if (raw_type && raw_type->kind == TYPE_KIND_POINTER && raw_type->name) {
-            char pointer_name_buffer[MESSAGE_BUFFER_SIZE];
-            snprintf(pointer_name_buffer, sizeof(pointer_name_buffer), "^%s", raw_type->name);
-            raw_cast = gray_type_to_c_codegen(codegen, pointer_name_buffer);
+            raw_cast = gray_type_to_c_codegen(codegen,
+                arena_format(codegen->modules->arena, "^%s", raw_type->name));
         }
         /* Handle raw(p^.field) / raw(p.field) where p is a pointer —
          * same pattern as addr() but without the nil check. */
@@ -6986,18 +6944,17 @@ static bool emit_builtin_call(CodeGen *codegen, AstNode *node, const char *funct
             emit(codegen, "; ");
             char source_variable[SHORT_VARIABLE_BUFFER_SIZE];
             snprintf(source_variable, sizeof(source_variable), "_cpy%d", unique_id);
-            char full_type_name[MESSAGE_BUFFER_SIZE];
+            const char *full_type_name;
             if (argument_type->kind == TYPE_KIND_ARRAY) {
-                snprintf(full_type_name, sizeof(full_type_name), "[%s]",
+                full_type_name = arena_format(codegen->modules->arena, "[%s]",
                     argument_type->element_type ? argument_type->element_type : "");
             } else if (argument_type->kind == TYPE_KIND_MAP) {
-                snprintf(full_type_name, sizeof(full_type_name), "map[%s:%s]",
+                full_type_name = arena_format(codegen->modules->arena, "map[%s:%s]",
                     argument_type->key_type ? argument_type->key_type : "",
                     argument_type->value_type ? argument_type->value_type : "");
             } else {
-                const char *_name = argument_type->name ? argument_type->name : "";
-                strncpy(full_type_name, _name, sizeof(full_type_name) - 1);
-                full_type_name[sizeof(full_type_name) - 1] = '\0';
+                full_type_name = arena_copy_string(codegen->modules->arena,
+                    argument_type->name ? argument_type->name : "");
             }
             emit_value_deep_copy(codegen, full_type_name, source_variable);
             emit(codegen, "; })");
@@ -7473,9 +7430,9 @@ static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function
         emit(codegen, ")");
         if (should_copy_map_value) {
             /* The values are composites: copy them out of the map's slots. */
-            char source_variable[SHORT_VARIABLE_BUFFER_SIZE], full_type_name[MESSAGE_BUFFER_SIZE];
+            char source_variable[SHORT_VARIABLE_BUFFER_SIZE];
             snprintf(source_variable, sizeof(source_variable), "_gv%d", unique_id);
-            snprintf(full_type_name, sizeof(full_type_name), "[%s]", map_value_type->value_type);
+            const char *full_type_name = arena_format(codegen->modules->arena, "[%s]", map_value_type->value_type);
             emit(codegen, "; ");
             emit_value_deep_copy(codegen, full_type_name, source_variable);
             emit(codegen, "; })");
@@ -8453,9 +8410,8 @@ static const char *array_value_c_type(CodeGen *codegen, GrayType *value_type) {
     case TYPE_KIND_POINTER:
         if (value_type->name) {
             /* value_type->name is the pointee (e.g. "i64"); prepend ^ for gray_type_to_c_codegen */
-            static char pointer_type_name[TYPE_NAME_MAX];
-            snprintf(pointer_type_name, sizeof(pointer_type_name), "^%s", value_type->name);
-            return gray_type_to_c_codegen(codegen, pointer_type_name);
+            return gray_type_to_c_codegen(codegen,
+                arena_format(codegen->modules->arena, "^%s", value_type->name));
         }
         return "__auto_type";
     default: return "__auto_type";
@@ -8894,10 +8850,9 @@ static bool emit_arrays_call(CodeGen *codegen, AstNode *node, const char *functi
         const char *source_element = codegen_array_element_type(codegen, node->data.call.arguments[0]);
         if (source_element && type_shares_storage(codegen, source_element)) copied_element = source_element;
     }
-    char copied_type_name[MESSAGE_BUFFER_SIZE];
-    copied_type_name[0] = '\0';
+    const char *copied_type_name = "";
     if (copied_element) {
-        snprintf(copied_type_name, sizeof(copied_type_name), "[%s]", copied_element);
+        copied_type_name = arena_format(codegen->modules->arena, "[%s]", copied_element);
     } else if (strcmp(function_name, "split_every") == 0 || strcmp(function_name, "pair") == 0 ||
                strcmp(function_name, "flatten") == 0) {
         /* split_every and pair nest the source's elements one array deeper,
@@ -8909,11 +8864,11 @@ static bool emit_arrays_call(CodeGen *codegen, AstNode *node, const char *functi
         if (is_flatten) inner_element = source_element && source_element[0] == '[' ? source_element + 1 : NULL;
         size_t inner_length = inner_element ? strlen(inner_element) : 0;
         if (is_flatten && inner_length > 0) inner_length--;
-        char element_name[MESSAGE_BUFFER_SIZE];
-        if (inner_element) snprintf(element_name, sizeof(element_name), "%.*s", (int)inner_length, inner_element);
+        const char *element_name = inner_element
+            ? arena_copy_string_with_length(codegen->modules->arena, inner_element, inner_length) : NULL;
         if (inner_element && type_shares_storage(codegen, element_name)) {
-            if (is_flatten) snprintf(copied_type_name, sizeof(copied_type_name), "[%s]", element_name);
-            else snprintf(copied_type_name, sizeof(copied_type_name), "[[%s]]", element_name);
+            copied_type_name = arena_format(codegen->modules->arena,
+                is_flatten ? "[%s]" : "[[%s]]", element_name);
         }
     }
     int copied_id = codegen_next_id(codegen);
@@ -9906,13 +9861,7 @@ static bool emit_namespaced_call(CodeGen *codegen, AstNode *node) {
                     /* The per-instantiation name, as every other spelling of a
                      * generic struct function call emits it. */
                     char *binding = codegen_call_binding(codegen, namespaced_function, node, 0);
-                    char mangled[MESSAGE_BUFFER_SIZE];
-                    size_t position = (size_t)snprintf(mangled, sizeof(mangled), "gray_fn_%s__", full_name);
-                    for (const char *cursor = binding; *cursor && position < sizeof(mangled) - 1; cursor++) {
-                        mangled[position++] = (isalnum((unsigned char)*cursor) || *cursor == '_') ? *cursor : '_';
-                    }
-                    mangled[position] = '\0';
-                    emit_formatted(codegen, "%s(", mangled);
+                    emit_formatted(codegen, "gray_fn_%s(", mangle_generic_name(codegen, full_name, binding));
                     free(binding);
                 } else if (call_fills_default_by_binding(namespaced_function, node->data.call.argument_count)) {
                     char callee[MESSAGE_BUFFER_SIZE];
@@ -10128,14 +10077,8 @@ static bool emit_namespaced_call(CodeGen *codegen, AstNode *node) {
                     bool is_self_injected = instance_dispatch &&
                         namespaced_function->data.function_declaration.parameter_count > node->data.call.argument_count;
                     char *binding = codegen_call_binding(codegen, namespaced_function, node, is_self_injected ? 1 : 0);
-                    char mangled[MESSAGE_BUFFER_SIZE];
-                    size_t position = (size_t)snprintf(mangled, sizeof(mangled),
-                        "gray_fn_%s_%s__", resolved_name, member);
-                    for (const char *cursor = binding; *cursor && position < sizeof(mangled) - 1; cursor++) {
-                        mangled[position++] = (isalnum((unsigned char)*cursor) || *cursor == '_') ? *cursor : '_';
-                    }
-                    mangled[position] = '\0';
-                    emit_formatted(codegen, "%s(", mangled);
+                    const char *base = arena_format(codegen->modules->arena, "%s_%s", resolved_name, member);
+                    emit_formatted(codegen, "gray_fn_%s(", mangle_generic_name(codegen, base, binding));
                     free(binding);
                 } else {
                     bool is_instance_injected = instance_dispatch &&
@@ -10369,18 +10312,7 @@ static void emit_call_expression_body(CodeGen *codegen, AstNode *node) {
         bool is_target_function_generic = function_is_generic(target_function);
         if (is_target_function_generic) {
             char *binding = codegen_call_binding(codegen, target_function, node, 0);
-            size_t resolved_function_name_length = strlen(resolved_function_name);
-            size_t mangled_name_size = 8 + resolved_function_name_length + 2 + strlen(binding) + 1; /* 8 = strlen("gray_fn_") */
-            char *mangled = malloc(mangled_name_size);
-            if (!mangled) { free(binding); return; }
-            size_t mangled_position = (size_t)snprintf(mangled, mangled_name_size, "gray_fn_%s__",
-                resolved_function_name);
-            for (const char *cursor = binding; *cursor && mangled_position < mangled_name_size - 1; cursor++) {
-                mangled[mangled_position++] = (isalnum((unsigned char)*cursor) || *cursor == '_') ? *cursor : '_';
-            }
-            mangled[mangled_position] = '\0';
-            emit(codegen, mangled);
-            free(mangled);
+            emit_formatted(codegen, "gray_fn_%s", mangle_generic_name(codegen, resolved_function_name, binding));
             free(binding);
         } else {
             emit(codegen, "gray_fn_");
@@ -10437,7 +10369,6 @@ static void emit_call_expression_body(CodeGen *codegen, AstNode *node) {
          * is layout-identical to whatever real function's GrayMulti_ struct
          * actually comes back, and the destructuring .v0/.v1 access below
          * reads it the same way either way. */
-        char multi_return_buffer[MESSAGE_BUFFER_SIZE];
         const char *c_return_type = "int64_t";
         if (typed_signature) {
             if (typed_signature->return_count == 0) {
@@ -10445,16 +10376,12 @@ static void emit_call_expression_body(CodeGen *codegen, AstNode *node) {
             } else if (typed_signature->return_count == 1) {
                 c_return_type = gray_type_to_c_codegen(codegen, typed_signature->return_types[0]);
             } else {
-                int mangled_position = snprintf(multi_return_buffer, sizeof(multi_return_buffer), "struct {");
-                for (int i = 0; i < typed_signature->return_count && mangled_position > 0 &&
-                     (size_t)mangled_position < sizeof(multi_return_buffer); i++) {
-                    int written = snprintf(multi_return_buffer + mangled_position, sizeof(multi_return_buffer) - (size_t)mangled_position,
-                        " %s v%d;", gray_type_to_c_codegen(codegen, typed_signature->return_types[i]), i);
-                    mangled_position = (written > 0) ? mangled_position + written : -1;
+                const char *fields = "";
+                for (int i = 0; i < typed_signature->return_count; i++) {
+                    fields = arena_format(codegen->modules->arena, "%s %s v%d;", fields,
+                        gray_type_to_c_codegen(codegen, typed_signature->return_types[i]), i);
                 }
-                if (mangled_position > 0 && (size_t)mangled_position < sizeof(multi_return_buffer))
-                    snprintf(multi_return_buffer + mangled_position, sizeof(multi_return_buffer) - (size_t)mangled_position, " }");
-                c_return_type = multi_return_buffer;
+                c_return_type = arena_format(codegen->modules->arena, "struct {%s }", fields);
             }
         } else {
             GrayType *return_type = codegen_type_of(codegen, node);
@@ -10513,7 +10440,7 @@ static void emit_call_expression_body(CodeGen *codegen, AstNode *node) {
                 module_name = resolve_alias(codegen, object->data.label.value);
             emit_formatted(codegen, "gray_%s_%s", module_name, member);
             /* Look up target_func for default params / mutable ref handling */
-            char prefixed[256];
+            char prefixed[NAME_BUFFER_SIZE];
             snprintf(prefixed, sizeof(prefixed), "%s_%s", module_name, member);
             for (int field_index = 0; field_index < codegen->function_count; field_index++) {
                 if (strcmp(codegen->all_functions[field_index]->data.function_declaration.name, prefixed) == 0) {
@@ -10973,11 +10900,9 @@ static void emit_call_expression(CodeGen *codegen, AstNode *node) {
         AstNode *argument = node->data.call.arguments[slot];
         GrayType *argument_type = codegen_type_of(codegen, argument);
         if (!argument_type || argument_type->kind == TYPE_KIND_UNKNOWN) continue;
-        char spelling[MESSAGE_BUFFER_SIZE];
-        if (argument_type->kind == TYPE_KIND_ARRAY)
-            snprintf(spelling, sizeof(spelling), "[%s]", argument_type->element_type ? argument_type->element_type : "");
-        else
-            snprintf(spelling, sizeof(spelling), "%s", type_name(argument_type));
+        const char *spelling = argument_type->kind == TYPE_KIND_ARRAY
+            ? arena_format(codegen->modules->arena, "[%s]", argument_type->element_type ? argument_type->element_type : "")
+            : arena_copy_string(codegen->modules->arena, type_name(argument_type));
         if (!type_needs_deep_copy(codegen, spelling)) continue;
         const char *c_type = spelling[0] == '[' ? "GrayArray"
                            : strncmp(spelling, "map[", 4) == 0 ? "GrayMap"
@@ -11013,7 +10938,8 @@ static void emit_call_expression(CodeGen *codegen, AstNode *node) {
 
 static const char *extract_array_element_type(const char *type_name) {
     if (!type_name || type_name[0] != '[') return NULL;
-    static char buffer[TYPE_NAME_MAX];
+    static char *ring[TYPE_NAME_RING_SIZE];
+    static int slot = 0;
     size_t length = strlen(type_name);
     if (length < 3) return NULL;
     /* Dynamic array "[i64]" -> "i64" */
@@ -11025,9 +10951,14 @@ static const char *extract_array_element_type(const char *type_name) {
     const char *comma = type_top_level_comma(start);
     if (comma) end_cursor = comma;
     size_t element_length = (size_t)(end_cursor - start);
-    memcpy(buffer, start, element_length);
-    buffer[element_length] = '\0';
-    return buffer;
+    char *element = xmalloc(element_length + 1);
+    memcpy(element, start, element_length);
+    element[element_length] = '\0';
+    /* Freed after copying: type_name may be the name this slot held. */
+    free(ring[slot]);
+    ring[slot] = element;
+    slot = (slot + 1) % TYPE_NAME_RING_SIZE;
+    return element;
 }
 
 /* Extract size from fixed-size array type "[i64,3]" -> 3, returns 0 if dynamic */
@@ -11146,8 +11077,8 @@ static void emit_fixed_size_array_initializer(CodeGen *codegen, AstNode *value,
         value->data.array_value.count < fixed_size) {
         /* Both names are copied: emitting the elements reuses the static
          * buffers they may point into. */
-        char element_type[TYPE_NAME_MAX], c_element_type[TYPE_NAME_MAX];
-        snprintf(element_type, sizeof(element_type), "%s", element_type_name);
+        char c_element_type[TYPE_NAME_MAX];
+        const char *element_type = arena_copy_string(codegen->modules->arena, element_type_name);
         snprintf(c_element_type, sizeof(c_element_type), "%s", gray_type_to_c_codegen(codegen, element_type));
         int count = value->data.array_value.count;
         emit_formatted(codegen, "gray_array_from(gray_default_arena, (%s[%d]){", c_element_type, fixed_size);
@@ -11495,12 +11426,12 @@ static void emit_variable_declaration_initializer(CodeGen *codegen, AstNode *nod
  * gray_g_-prefixed C name by the time this runs. */
 /* An inferred declaration bound to existing composite storage copies like an
  * annotated one: name its type from the typetable so the copy path applies. */
-static bool inferred_composite_type(CodeGen *codegen, AstNode *value, char *output, size_t capacity) {
-    if (!names_existing_storage(value) || !codegen->type_table) return false;
+static const char *inferred_composite_type(CodeGen *codegen, AstNode *value) {
+    if (!names_existing_storage(value) || !codegen->type_table) return NULL;
     GrayType *type = codegen_type_of(codegen, value);
-    if (!type || (type->kind != TYPE_KIND_ARRAY && type->kind != TYPE_KIND_MAP && type->kind != TYPE_KIND_STRUCT)) return false;
-    snprintf(output, capacity, "%s", type_name(type));
-    return type_shares_storage(codegen, output);
+    if (!type || (type->kind != TYPE_KIND_ARRAY && type->kind != TYPE_KIND_MAP && type->kind != TYPE_KIND_STRUCT)) return NULL;
+    const char *spelling = arena_copy_string(codegen->modules->arena, type_name(type));
+    return type_shares_storage(codegen, spelling) ? spelling : NULL;
 }
 
 static void emit_variable_declaration(CodeGen *codegen, AstNode *node,
@@ -11537,12 +11468,8 @@ static void emit_variable_declaration(CodeGen *codegen, AstNode *node,
 
     emit_indent(codegen);
 
-    char inferred_type_name[TYPE_NAME_MAX];
     const char *type_name = codegen_effective_type_string(codegen, node->data.variable_declaration.type_name);
-    if (!type_name && inferred_composite_type(codegen, node->data.variable_declaration.value,
-                                              inferred_type_name, sizeof(inferred_type_name))) {
-        type_name = inferred_type_name;
-    }
+    if (!type_name) type_name = inferred_composite_type(codegen, node->data.variable_declaration.value);
     const char *element_type_spelling = extract_array_element_type(type_name);
 
     if (element_type_spelling) {
@@ -11772,11 +11699,9 @@ static void emit_variable_declaration(CodeGen *codegen, AstNode *node,
  * gray_heap_arena instead of staying in the scope arena that is freed or
  * reused when the scope ends. */
 static void emit_pointer_store_value(CodeGen *codegen, GrayType *value_type, AstNode *value) {
-    char spelling[MESSAGE_BUFFER_SIZE];
-    if (value_type && value_type->kind == TYPE_KIND_ARRAY)
-        snprintf(spelling, sizeof(spelling), "[%s]", value_type->element_type ? value_type->element_type : "");
-    else
-        snprintf(spelling, sizeof(spelling), "%s", value_type ? type_name(value_type) : "");
+    const char *spelling = value_type && value_type->kind == TYPE_KIND_ARRAY
+        ? arena_format(codegen->modules->arena, "[%s]", value_type->element_type ? value_type->element_type : "")
+        : arena_copy_string(codegen->modules->arena, value_type ? type_name(value_type) : "");
     if (!value_type || !type_needs_deep_copy(codegen, spelling)) {
         emit_expression(codegen, value);
         return;
@@ -12230,8 +12155,7 @@ static void emit_struct_map_iteration_checks(CodeGen *codegen, AstNode *node, As
     for (int i = 0; i < struct_declaration->data.struct_declaration.field_count; i++) {
         StructField *field = &struct_declaration->data.struct_declaration.fields[i];
         if (!field->type_name || !field->name) continue;
-        char field_path[MESSAGE_BUFFER_SIZE];
-        snprintf(field_path, sizeof(field_path), "%s.%s", path, sanitize_name(field->name));
+        const char *field_path = arena_format(codegen->modules->arena, "%s.%s", path, sanitize_name(field->name));
         if (strncmp(field->type_name, "map[", 4) == 0) {
             emit_indent(codegen);
             emit(codegen, "if (gray_map_iterating(&((");
@@ -12460,11 +12384,10 @@ static void emit_assign_statement(CodeGen *codegen, AstNode *node) {
         if (pointer_root && depth > 1) {
             emit_pointer_capture(codegen, node, pointer_root);
             /* Build the field reference string for the chain */
-            char index_reference[MESSAGE_BUFFER_SIZE];
-            int position = snprintf(index_reference, sizeof(index_reference), "_dp->");
-            for (int i = depth - 1; i >= 0 && position < (int)sizeof(index_reference); i--) {
-                position += snprintf(index_reference + position, sizeof(index_reference) - position, "%s%s",
-                                 sanitize_name(chain[i]), i > 0 ? "." : "");
+            const char *index_reference = "_dp->";
+            for (int i = depth - 1; i >= 0; i--) {
+                index_reference = arena_format(codegen->modules->arena, "%s%s%s", index_reference,
+                    sanitize_name(chain[i]), i > 0 ? "." : "");
             }
             if (emit_string_append_through(codegen, node, index_reference)) {
                 emit(codegen, "; }\n");
@@ -12502,8 +12425,8 @@ static void emit_assign_statement(CodeGen *codegen, AstNode *node) {
             if (node->data.assign.operator == TOKEN_ASSIGN && codegen->loop_scope_depth > 0) {
                 GrayType *field_type = codegen_type_of(codegen, node->data.assign.target);
                 if (field_type && field_type->kind == TYPE_KIND_ARRAY) {
-                    char type_spelling_buffer[MESSAGE_BUFFER_SIZE];
-                    snprintf(type_spelling_buffer, sizeof(type_spelling_buffer), "[%s]", field_type->element_type ? field_type->element_type : "");
+                    const char *type_spelling_buffer = arena_format(codegen->modules->arena, "[%s]",
+                        field_type->element_type ? field_type->element_type : "");
                     emit_pointer_capture(codegen, node, object);
                     emit_formatted(codegen, "{ GrayArray _esc_v = ");
                     emit_expression(codegen, node->data.assign.value);
@@ -12568,8 +12491,8 @@ static void emit_assign_statement(CodeGen *codegen, AstNode *node) {
             int unique_id = codegen_next_id(codegen);
             char source_variable[VARIABLE_NAME_BUFFER_SIZE];
             snprintf(source_variable, sizeof(source_variable), "_dtop%d", unique_id);
-            char full_type_name[MESSAGE_BUFFER_SIZE];
-            snprintf(full_type_name, sizeof(full_type_name), "[%s]", target_type->element_type ? target_type->element_type : "");
+            const char *full_type_name = arena_format(codegen->modules->arena, "[%s]",
+                target_type->element_type ? target_type->element_type : "");
             emit(codegen, "{ GrayArray ");
             emit_formatted(codegen, "%s = ", source_variable);
             /* An array literal takes the target's element type, as in a
@@ -12963,7 +12886,7 @@ static char *iteration_guard_expression(CodeGen *codegen, bool needs_temporary,
         const char *resolved = codegen_resolve_label(codegen, coll, raw_expression);
         sanitized = sanitize_name(resolved != raw_expression ? resolved : raw_expression);
     }
-    char message[128];
+    char message[NAME_BUFFER_SIZE];
     if (is_mutable_parameter(codegen, raw_expression) || is_reference_variable(codegen, raw_expression))
         snprintf(message, sizeof(message), "(*%s)", sanitized);
     else
@@ -14045,19 +13968,15 @@ static const char *function_return_type(CodeGen *codegen, AstNode *node) {
      * names a generic parameter, all instantiations share one struct → use the
      * base name. When one does, each instantiation gets its own struct → use
      * the full mangled name. */
-    static char buffer[MESSAGE_BUFFER_SIZE];
     const char *function_name = node->data.function_declaration.name;
     if (!function_return_depends_on_generic(node)) {
         /* strip __<binding> suffix; shared struct. */
-        snprintf(buffer, sizeof(buffer), "GrayMulti_%s", multi_return_base_name(function_name));
-    } else {
-        /* use the full (possibly mangled) name; per-instantiation
-         * struct. The instantiation's bindings are active so
-         * gray_type_to_c_codegen will substitute the type parameters in the
-         * struct fields. */
-        snprintf(buffer, sizeof(buffer), "GrayMulti_%s", function_name);
+        return arena_format(codegen->modules->arena, "GrayMulti_%s", multi_return_base_name(function_name));
     }
-    return buffer;
+    /* use the full (possibly mangled) name; per-instantiation struct. The
+     * instantiation's bindings are active so gray_type_to_c_codegen will
+     * substitute the type parameters in the struct fields. */
+    return arena_format(codegen->modules->arena, "GrayMulti_%s", function_name);
 }
 
 /* The name function_name() and caller_name() report: `Type.func` for a struct
@@ -14988,8 +14907,7 @@ static void emit_statement(CodeGen *codegen, AstNode *node) {
             const char *original_name = node->data.function_declaration.name;
             for (int instantiation_index = 0; instantiation_index < node->data.function_declaration.instantiation_count; instantiation_index++) {
                 const char *concrete = node->data.function_declaration.instantiations[instantiation_index];
-                char mangled[MESSAGE_BUFFER_SIZE];
-                mangle_generic_name(mangled, sizeof(mangled), original_name, concrete);
+                char *mangled = mangle_generic_name(codegen, original_name, concrete);
 
                 node->data.function_declaration.name = mangled;
                 codegen->renamed_function = node;
@@ -16263,15 +16181,11 @@ static void codegen_emit_forward_declarations(CodeGen *codegen, const TopLevelSt
         const char *original_name = statement->data.function_declaration.name;
         for (int round = 0; round < emit_rounds; round++) {
             GenericBindings saved_bindings = codegen->generics;
-            /* mangled is heap-allocated so the AST temporarily points at
-             * stable memory while emit_multi_return_typedef / function_return_type
-             * read statement->data.function_declaration.name. */
             char *mangled = NULL;
             if (is_generic_function) {
-                mangled = xmalloc(MESSAGE_BUFFER_SIZE);
                 const char *concrete = statement->data.function_declaration.instantiations[round];
                 generic_bindings_init(&codegen->generics, statement, concrete);
-                mangle_generic_name(mangled, MESSAGE_BUFFER_SIZE, original_name, concrete);
+                mangled = mangle_generic_name(codegen, original_name, concrete);
             }
             const char *emit_name = is_generic_function ? mangled : original_name;
             /* Temporarily set the func name to the mangled version so
@@ -16307,7 +16221,6 @@ static void codegen_emit_forward_declarations(CodeGen *codegen, const TopLevelSt
             emit(codegen, ");\n");
             if (is_generic_function) generic_bindings_clear(&codegen->generics);
             codegen->generics = saved_bindings;
-            free(mangled);
         }
     }
     emit(codegen, "\n");

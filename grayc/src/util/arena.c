@@ -12,6 +12,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdarg.h>
 
 #define ALIGN_UP(value, alignment) (((value) + (alignment) - 1) & ~((alignment) - 1))
 #define ARENA_INTERN_INITIAL_CAPACITY 256
@@ -73,6 +74,19 @@ char *arena_copy_string_with_length(Arena *arena, const char *source, size_t len
     memcpy(duplicated, source, length);
     duplicated[length] = '\0';
     return duplicated;
+}
+
+char *arena_format(Arena *arena, const char *format, ...) {
+    va_list arguments;
+    va_start(arguments, format);
+    int length = vsnprintf(NULL, 0, format, arguments);
+    va_end(arguments);
+    if (length < 0) length = 0;
+    char *formatted = arena_allocate(arena, (size_t)length + 1);
+    va_start(arguments, format);
+    vsnprintf(formatted, (size_t)length + 1, format, arguments);
+    va_end(arguments);
+    return formatted;
 }
 
 static uint32_t intern_hash(const char *source, size_t length) {
