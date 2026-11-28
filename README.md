@@ -227,6 +227,12 @@ Grayscale is in active development. The language is usable for personal projects
 
 ---
 
+## Security
+
+Found a vulnerability? Do not open a public issue. See [SECURITY.md](SECURITY.md) for how to report it privately.
+
+---
+
 ## License
 
 MIT License - Copyright (c) 2025-Present Marshall A Burns
