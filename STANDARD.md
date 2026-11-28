@@ -4462,7 +4462,7 @@ Every handler receives an `HttpRequest` struct:
 | `params` | `map[string:string]` | Path parameters (from `:param` segments), percent-decoded |
 | `body` | `string` | Raw request body |
 
-The path and path parameters are percent-decoded, and a `+` in them stays a `+`. Routes are matched segment by segment on the encoded path, so `%2F` is part of a segment and never separates two. A path with a malformed escape or `%00` is answered `400 Bad Request`, and no handler or middleware runs.
+The path and path parameters are percent-decoded, and a `+` in them stays a `+`. Routes are matched segment by segment on the encoded path, so `%2F` is part of a segment and never separates two. A path with a malformed escape or `%00` is answered `400 Bad Request`, and no handler or middleware runs. `req.params` holds only the parameters of the route whose handler runs, and is empty when no route runs.
 
 The query is split on `&`, then each parameter at its first `=`. Keys and values are percent-decoded, with `+` read as a space. A parameter without `=` has an empty value, the first value of a repeated key is kept, and a parameter with a malformed escape is left out.
 

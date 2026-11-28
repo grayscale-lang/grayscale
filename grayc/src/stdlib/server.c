@@ -219,13 +219,15 @@ static bool match_route(const char *pattern, const char *path,
     return false;
 }
 
-/* The first route for `method` that matches `path`, or NULL. */
+/* The first route for `method` that matches `path`, or NULL. `parameters` is
+ * left holding that route's path parameters only, and none without a match. */
 static GrayRoute *find_route(GrayRouter *router, const char *method, const char *path,
                              GrayArena *arena, GrayMap *parameters) {
     for (int i = 0; i < router->count; i++) {
         GrayRoute *route = &router->routes[i];
-        if (strcmp(route->method, method) == 0 && match_route(route->pattern, path, arena, parameters))
-            return route;
+        if (strcmp(route->method, method) != 0) continue;
+        if (match_route(route->pattern, path, arena, parameters)) return route;
+        gray_map_clear(parameters, __FILE__, __LINE__);
     }
     return NULL;
 }

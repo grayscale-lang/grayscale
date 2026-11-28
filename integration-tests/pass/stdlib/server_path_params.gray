@@ -1,0 +1,69 @@
+/*
+ * Test: req.params holds only the parameters of the route whose handler runs,
+ * and none when no route runs, in middleware as well
+ */
+
+import @net
+import @server
+import @strings
+import @threads
+
+const TEST_PORT i64 = 47249
+
+do posts_route(req HttpRequest) -> HttpResponse {
+    return server.text(200, "posts=${req.params}")
+}
+
+do edit_route(req HttpRequest) -> HttpResponse {
+    return server.text(200, "edit=${req.params}")
+}
+
+do report_params(req ^HttpRequest, resp ^HttpResponse) {
+    resp^.headers["X-Params"] = "${req^.params}"
+}
+
+do serve() {
+    mut router = server.add_router()
+    server.add_route(router, "GET", "/users/:id/posts", ()posts_route)
+    server.add_route(router, "GET", "/users/:name/edit", ()edit_route)
+    server.add_middleware(router, ()report_params)
+    server.listen(router, TEST_PORT, "127.0.0.1")
+}
+
+do check(method string, target string, expected string, &passed i64, &failed i64) {
+    mut conn, _ = net.connect("127.0.0.1", TEST_PORT)
+    mut _, _ = net.send(conn, "${method} ${target} HTTP/1.1\r\nHost: x\r\n\r\n")
+    mut head, _ = net.receive(conn, 65536)
+    mut rest, _ = net.receive(conn, 65536)
+    net.close(conn)
+    mut reply string = "${head}${rest}"
+    if strings.contains(reply, expected) {
+        println("  [PASS] ${method} ${target} ${expected}")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${method} ${target} reply: ${reply}")
+        failed += 1
+    }
+}
+
+unsafe do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut listener = threads.spawn(()serve)
+    sleep_ms(300)
+
+    check("GET", "/users/42/edit", "edit={\"name\": \"42\"}", passed, failed)
+    check("GET", "/users/42/edit", "X-Params: {\"name\": \"42\"}", passed, failed)
+    check("HEAD", "/users/42/edit", "X-Params: {\"name\": \"42\"}", passed, failed)
+    check("GET", "/users/7/posts", "posts={\"id\": \"7\"}", passed, failed)
+    check("GET", "/users/42/other", "X-Params: {:}", passed, failed)
+    check("DELETE", "/users/42/edit", "X-Params: {:}", passed, failed)
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}
