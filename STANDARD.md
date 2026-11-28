@@ -4454,11 +4454,15 @@ Every handler receives an `HttpRequest` struct:
 | Field | Type | Description |
 |-------|------|-------------|
 | `method` | `string` | HTTP method (GET, POST, etc.) |
-| `path` | `string` | Request path |
-| `query` | `map[string:string]` | Query parameters |
+| `path` | `string` | Request path, percent-decoded |
+| `query` | `map[string:string]` | Query parameters, percent-decoded |
 | `headers` | `map[string:string]` | Request headers |
-| `params` | `map[string:string]` | Path parameters (from `:param` segments) |
+| `params` | `map[string:string]` | Path parameters (from `:param` segments), percent-decoded |
 | `body` | `string` | Raw request body |
+
+The path and path parameters are percent-decoded, and a `+` in them stays a `+`. Routes are matched segment by segment on the encoded path, so `%2F` is part of a segment and never separates two. A path with a malformed escape or `%00` is answered `400 Bad Request`, and no handler or middleware runs.
+
+The query is split on `&`, then each parameter at its first `=`. Keys and values are percent-decoded, with `+` read as a space. A parameter without `=` has an empty value, the first value of a repeated key is kept, and a parameter with a malformed escape is left out.
 
 ```gray
 import @server

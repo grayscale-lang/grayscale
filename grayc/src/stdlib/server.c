@@ -133,7 +133,47 @@ void gray_server_add_middleware(GrayRouter *router, GrayMiddleware middleware) {
     router->middlewares[router->middleware_count++] = middleware;
 }
 
-/* Check if a route pattern matches a path, extracting params */
+/* The byte the two hex digits after a '%' name, or -1 if they are not two hex
+ * digits within the text. */
+static int escaped_byte(const char *percent, const char *end) {
+    if (end - percent < 3) return -1;
+    int value = 0;
+    for (int i = 1; i <= 2; i++) {
+        char digit = percent[i];
+        if (digit >= '0' && digit <= '9') value = value * 16 + (digit - '0');
+        else if (digit >= 'a' && digit <= 'f') value = value * 16 + (digit - 'a' + 10);
+        else if (digit >= 'A' && digit <= 'F') value = value * 16 + (digit - 'A' + 10);
+        else return -1;
+    }
+    return value;
+}
+
+/* Percent-decodes `length` bytes of `data` into *decoded. In a query, '+' is
+ * also a space. Returns false on a malformed escape. */
+static bool percent_decode(GrayArena *arena, const char *data, int32_t length, bool plus_is_space,
+                           GrayString *decoded) {
+    char *output = gray_arena_alloc_uninitialized(arena, (size_t)length + 1);
+    int32_t output_length = 0;
+    for (int32_t i = 0; i < length; i++) {
+        char character = data[i];
+        if (character == '%') {
+            int value = escaped_byte(data + i, data + length);
+            if (value < 0) return false;
+            character = (char)value;
+            i += 2;
+        } else if (character == '+' && plus_is_space) {
+            character = ' ';
+        }
+        output[output_length++] = character;
+    }
+    output[output_length] = '\0';
+    *decoded = (GrayString){output, output_length};
+    return true;
+}
+
+/* Check if a route pattern matches a path, extracting params. The path is still
+ * encoded, with every escape well formed, so that an escaped '/' stays inside
+ * its segment. */
 static bool match_route(const char *pattern, const char *path,
                         GrayArena *arena, GrayMap *parameters) {
     const char *pattern_cursor = pattern;
@@ -152,12 +192,22 @@ static bool match_route(const char *pattern, const char *path,
             int32_t value_length = (int32_t)(path_cursor - value_start);
 
             GrayString key = gray_string_new(arena, name_start, name_length);
-            GrayString value = gray_string_new(arena, value_start, value_length);
+            GrayString value;
+            if (!percent_decode(arena, value_start, value_length, false, &value)) return false;
             GRAY_MAP_SET(arena, parameters, &key, &value);
         } else {
-            if (*pattern_cursor != *path_cursor) return false;
+            char path_character = *path_cursor;
+            int consumed = 1;
+            if (path_character == '%') {
+                int escaped = escaped_byte(path_cursor, path_cursor + strlen(path_cursor));
+                /* An escaped '/' is data, never a segment separator. */
+                if (escaped < 0 || escaped == '/') return false;
+                path_character = (char)escaped;
+                consumed = 3;
+            }
+            if (*pattern_cursor != path_character) return false;
             pattern_cursor++;
-            path_cursor++;
+            path_cursor += consumed;
         }
     }
 
@@ -189,18 +239,25 @@ static bool parse_request(GrayArena *arena, const char *data, int data_length,
         /* Parse query params */
         const char *query_string = qmark + 1;
         int32_t query_string_length = (int32_t)(second_space - query_string);
-        /* Simple key=value&key2=value2 parser */
+        /* key=value&key2=value2; a parameter with no '=' has an empty value,
+         * and the first of a repeated key is kept. One that does not decode is
+         * left out. */
         const char *cursor = query_string;
         const char *end_cursor = query_string + query_string_length;
         while (cursor < end_cursor) {
-            const char *equals_sign = memchr(cursor, '=', end_cursor - cursor);
-            if (!equals_sign) break;
-            const char *ampersand = memchr(equals_sign, '&', end_cursor - equals_sign);
+            const char *ampersand = memchr(cursor, '&', end_cursor - cursor);
             if (!ampersand) ampersand = end_cursor;
+            const char *equals_sign = memchr(cursor, '=', ampersand - cursor);
+            const char *key_end = equals_sign ? equals_sign : ampersand;
+            const char *value_start = equals_sign ? equals_sign + 1 : ampersand;
 
-            GrayString key = gray_string_new(arena, cursor, (int32_t)(equals_sign - cursor));
-            GrayString value = gray_string_new(arena, equals_sign + 1, (int32_t)(ampersand - equals_sign - 1));
-            GRAY_MAP_SET(arena, &request->query, &key, &value);
+            GrayString key, value;
+            if (ampersand > cursor &&
+                percent_decode(arena, cursor, (int32_t)(key_end - cursor), true, &key) &&
+                percent_decode(arena, value_start, (int32_t)(ampersand - value_start), true, &value) &&
+                !gray_map_has(&request->query, &key)) {
+                GRAY_MAP_SET(arena, &request->query, &key, &value);
+            }
 
             cursor = ampersand + 1;
         }
@@ -450,8 +507,13 @@ static void serve_request(ConnCtx *connection_context) {
         /* Reject oversized method or path before copying into fixed stack buffers,
          * and a NUL in either: routing compares C strings, which stop there, while
          * middleware and handlers see the full length. */
-        if (request.method.len >= GRAY_HTTP_METHOD_BUFFER_SIZE || request.path.len >= GRAY_HTTP_PATH_BUFFER_SIZE_SERVER ||
-            memchr(request.method.data, '\0', request.method.len) || memchr(request.path.data, '\0', request.path.len)) {
+        /* Routing matches the encoded path; middleware and handlers see it
+         * decoded, which must succeed and hold no NUL either. */
+        GrayString encoded_path = request.path;
+        if (request.method.len >= GRAY_HTTP_METHOD_BUFFER_SIZE || encoded_path.len >= GRAY_HTTP_PATH_BUFFER_SIZE_SERVER ||
+            memchr(request.method.data, '\0', request.method.len) || memchr(encoded_path.data, '\0', encoded_path.len) ||
+            !percent_decode(arena, encoded_path.data, encoded_path.len, false, &request.path) ||
+            memchr(request.path.data, '\0', request.path.len)) {
             const char *error_text = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             send_all(connection_context->client_descriptor, error_text, strlen(error_text));
             return;
@@ -461,8 +523,8 @@ static void serve_request(ConnCtx *connection_context) {
         char method_buffer[GRAY_HTTP_METHOD_BUFFER_SIZE], path_buffer[GRAY_HTTP_PATH_BUFFER_SIZE_SERVER];
         memcpy(method_buffer, request.method.data, request.method.len);
         method_buffer[request.method.len] = '\0';
-        memcpy(path_buffer, request.path.data, request.path.len);
-        path_buffer[request.path.len] = '\0';
+        memcpy(path_buffer, encoded_path.data, encoded_path.len);
+        path_buffer[encoded_path.len] = '\0';
 
         for (int i = 0; i < connection_context->router->count; i++) {
             GrayRoute *route = &connection_context->router->routes[i];

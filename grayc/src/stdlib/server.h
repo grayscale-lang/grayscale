@@ -25,7 +25,7 @@
  *@field query map[string:string]
  *@field headers map[string:string]
  *@field params map[string:string]
- *@desc The request object passed to every handler function.
+ *@desc The request object passed to every handler function. path, query and params are percent-decoded.
  *@example
  *   import @server
  *   do handler(req HttpRequest) -> HttpResponse {
