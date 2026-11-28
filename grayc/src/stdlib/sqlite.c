@@ -53,6 +53,40 @@ static int bind_string_parameters(sqlite3_stmt *statement, GrayArray parameters)
     return SQLITE_OK;
 }
 
+/* Skip the whitespace, comments and empty statements that start at text. */
+static const char *skip_blank_sql(const char *text) {
+    for (;;) {
+        if (*text && strchr(" \t\n\f\r;", *text)) {
+            text++;
+        } else if (text[0] == '-' && text[1] == '-') {
+            text += strcspn(text, "\n");
+        } else if (text[0] == '/' && text[1] == '*') {
+            const char *comment_end = strstr(text + 2, "*/");
+            text = comment_end ? comment_end + 2 : text + strlen(text);
+        } else {
+            return text;
+        }
+    }
+}
+
+/* Report whether anything follows the first statement. This reads the text only:
+ * preparing a statement is enough to apply some PRAGMAs. */
+static bool sql_has_multiple_statements(GrayArena *arena, GrayString sql_text) {
+    char *prefix = gray_arena_alloc(arena, (size_t)sql_text.len + 1);
+    memcpy(prefix, sql_text.data, (size_t)sql_text.len);
+    prefix[sql_text.len] = '\0';
+    char *semicolon = strchr(skip_blank_sql(prefix), ';');
+    while (semicolon) {
+        char following = semicolon[1];
+        semicolon[1] = '\0';
+        int complete = sqlite3_complete(prefix);
+        semicolon[1] = following;
+        if (complete) return *skip_blank_sql(semicolon + 1) != '\0';
+        semicolon = strchr(semicolon + 1, ';');
+    }
+    return false;
+}
+
 /* Step through a prepared statement and collect all result rows into a GrayArray
  * of GrayMap. Caller is responsible for sqlite3_finalize. */
 static GrayArray sqlite_collect_rows(GrayArena *arena, sqlite3_stmt *statement, int *step_code) {
@@ -125,6 +159,11 @@ GrayResult_bool gray_sqlite_exec_params_result(GrayArena *arena, GraySqlite *dat
         result.v1 = gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_format(arena, "database handle is nil"));
         return result;
     }
+    if (sql_has_multiple_statements(arena, sql_text)) {
+        result.v0 = false;
+        result.v1 = gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_lit("exec_params accepts only one SQL statement"));
+        return result;
+    }
     sqlite3_stmt *statement = NULL;
     int result_code = sqlite3_prepare_v2((sqlite3 *)database->handle, sql_text.data, sql_text.len, &statement, NULL);
     if (result_code != SQLITE_OK || !statement) {
@@ -188,6 +227,11 @@ GrayResult_array gray_sqlite_query_params_result(GrayArena *arena, GraySqlite *d
     if (!database || !database->handle) {
         result.v0 = gray_array_new(arena, sizeof(GrayMap), 0, GRAY_ELEM_MAP);
         result.v1 = gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_format(arena, "database handle is nil"));
+        return result;
+    }
+    if (sql_has_multiple_statements(arena, sql_text)) {
+        result.v0 = gray_array_new(arena, sizeof(GrayMap), 0, GRAY_ELEM_MAP);
+        result.v1 = gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_lit("query_params accepts only one SQL statement"));
         return result;
     }
     sqlite3_stmt *statement = NULL;

@@ -4390,6 +4390,8 @@ SQLite database access for persistent storage.
 
 `open`, `exec`, `exec_params`, `query`, and `query_params` are fallible: destructure the result (`mut v, err = ...` or `mut v, _ = ...`).
 
+`exec_params` and `query_params` accept a single SQL statement. Anything but whitespace, comments or semicolons after it returns an `Error` with code `InvalidInput`, and no statement runs.
+
 > 💡 **Tip:** For any user-supplied value, use `exec_params` / `query_params` with `?` placeholders rather than interpolating into the SQL string — parameter binding prevents SQL injection.
 
 ```gray

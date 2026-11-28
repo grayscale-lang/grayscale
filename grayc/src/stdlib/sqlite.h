@@ -58,7 +58,7 @@
  *@module sqlite
  *@group Queries
  *@sig exec_params(db Database, sql string, params [string]) -> (bool, Error)
- *@desc Executes a parameterized SQL statement that does not return rows. Use ? placeholders in the SQL string and pass values in the params array. Prevents SQL injection by binding parameters safely. Always use destructuring — single-variable assignment is a compile error.
+ *@desc Executes a parameterized SQL statement that does not return rows. Use ? placeholders in the SQL string and pass values in the params array. Prevents SQL injection by binding parameters safely. The SQL must hold a single statement; anything but whitespace, comments or semicolons after it returns an InvalidInput error and runs nothing. Always use destructuring — single-variable assignment is a compile error.
  *@example
  *   import @sqlite
  *   mut db, _ = sqlite.open("myapp.db")
@@ -87,7 +87,7 @@
  *@module sqlite
  *@group Queries
  *@sig query_params(db Database, sql string, params [string]) -> ([map[string:string]], Error)
- *@desc Executes a parameterized SQL SELECT statement and returns the result rows. Use ? placeholders in the SQL string and pass values in the params array. Prevents SQL injection by binding parameters safely. Always use destructuring — single-variable assignment is a compile error.
+ *@desc Executes a parameterized SQL SELECT statement and returns the result rows. Use ? placeholders in the SQL string and pass values in the params array. Prevents SQL injection by binding parameters safely. The SQL must hold a single statement; anything but whitespace, comments or semicolons after it returns an InvalidInput error and runs nothing. Always use destructuring — single-variable assignment is a compile error.
  *@example
  *   import @sqlite
  *   mut db, _ = sqlite.open("myapp.db")
