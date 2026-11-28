@@ -1,0 +1,78 @@
+/*
+ * sqlite_params_count.gray - Parameterized calls require one value per placeholder
+ */
+
+import @sqlite
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut db, _ = sqlite.open(":memory:")
+    mut _, _ = sqlite.exec(db, "CREATE TABLE audit (note TEXT)")
+
+    mut ok, err = sqlite.exec_params(db, "INSERT INTO audit VALUES (?), (?)", {"only-one"})
+    if !ok && err != nil && err.code == ErrorCode.InvalidInput {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("FAIL: exec_params accepted too few parameters")
+    }
+
+    mut extra_ok, extra_err = sqlite.exec_params(db, "INSERT INTO audit VALUES (?)", {"one", "two"})
+    if !extra_ok && extra_err != nil && extra_err.code == ErrorCode.InvalidInput {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("FAIL: exec_params accepted too many parameters")
+    }
+
+    mut few_rows, few_err = sqlite.query_params(db, "SELECT 1 WHERE ? IS NULL", {})
+    if len(few_rows) == 0 && few_err != nil && few_err.code == ErrorCode.InvalidInput {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("FAIL: query_params accepted too few parameters")
+    }
+
+    mut many_rows, many_err = sqlite.query_params(db, "SELECT 1", {"extra"})
+    if len(many_rows) == 0 && many_err != nil && many_err.code == ErrorCode.InvalidInput {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("FAIL: query_params accepted too many parameters")
+    }
+
+    mut _, pragma_err = sqlite.exec_params(db, " -- note\n pragma foreign_keys = ON", {"extra"})
+    mut pragma_rows, _ = sqlite.query(db, "PRAGMA foreign_keys")
+    if pragma_err != nil && pragma_err.code == ErrorCode.InvalidInput && pragma_rows[0]["foreign_keys"] == "0" {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("FAIL: a rejected PRAGMA still applied")
+    }
+
+    mut rows, _ = sqlite.query(db, "SELECT note FROM audit")
+    if len(rows) == 0 {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("FAIL: a rejected call ran its statement")
+    }
+
+    mut repeated_rows, repeated_err = sqlite.query_params(db, "SELECT ?1 AS first, ?1 AS again", {"same"})
+    if repeated_err == nil && len(repeated_rows) == 1 && repeated_rows[0]["again"] == "same" {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("FAIL: a repeated placeholder was counted twice: ${repeated_err}")
+    }
+
+    sqlite.close(db)
+
+    println("passed: ${passed}, failed: ${failed}")
+    if failed > 0 {
+        panic("Some tests failed!")
+    }
+    println("ALL TESTS PASSED")
+}

@@ -87,6 +87,12 @@ static bool sql_has_multiple_statements(GrayArena *arena, GrayString sql_text) {
     return false;
 }
 
+/* A PRAGMA takes no placeholders, and preparing one can apply it, so one that is
+ * given parameters has to be recognized from its text. */
+static bool is_pragma_with_parameters(GrayString sql_text, GrayArray parameters) {
+    return parameters.len > 0 && sqlite3_strnicmp(skip_blank_sql(sql_text.data), "pragma", 6) == 0;
+}
+
 /* Step through a prepared statement and collect all result rows into a GrayArray
  * of GrayMap. Caller is responsible for sqlite3_finalize. */
 static GrayArray sqlite_collect_rows(GrayArena *arena, sqlite3_stmt *statement, int *step_code) {
@@ -164,12 +170,23 @@ GrayResult_bool gray_sqlite_exec_params_result(GrayArena *arena, GraySqlite *dat
         result.v1 = gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_lit("exec_params accepts only one SQL statement"));
         return result;
     }
+    if (is_pragma_with_parameters(sql_text, parameters)) {
+        result.v0 = false;
+        result.v1 = gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_lit("exec_params parameter count does not match the placeholder count"));
+        return result;
+    }
     sqlite3_stmt *statement = NULL;
     int result_code = sqlite3_prepare_v2((sqlite3 *)database->handle, sql_text.data, sql_text.len, &statement, NULL);
     if (result_code != SQLITE_OK || !statement) {
         const char *errmsg = sqlite3_errmsg((sqlite3 *)database->handle);
         result.v0 = false;
         result.v1 = gray_error_new(arena, GRAY_ERR_ParseFailure, gray_string_format(arena, "exec_params failed: %s", errmsg ? errmsg : "unknown error"));
+        return result;
+    }
+    if (parameters.len != sqlite3_bind_parameter_count(statement)) {
+        sqlite3_finalize(statement);
+        result.v0 = false;
+        result.v1 = gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_lit("exec_params parameter count does not match the placeholder count"));
         return result;
     }
     result_code = bind_string_parameters(statement, parameters);
@@ -239,12 +256,23 @@ GrayResult_array gray_sqlite_query_params_result(GrayArena *arena, GraySqlite *d
         result.v1 = gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_lit("query_params accepts only one SQL statement"));
         return result;
     }
+    if (is_pragma_with_parameters(sql_text, parameters)) {
+        result.v0 = gray_array_new(arena, sizeof(GrayMap), 0, GRAY_ELEM_MAP);
+        result.v1 = gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_lit("query_params parameter count does not match the placeholder count"));
+        return result;
+    }
     sqlite3_stmt *statement = NULL;
     int result_code = sqlite3_prepare_v2((sqlite3 *)database->handle, sql_text.data, sql_text.len, &statement, NULL);
     if (result_code != SQLITE_OK || !statement) {
         result.v0 = gray_array_new(arena, sizeof(GrayMap), 0, GRAY_ELEM_MAP);
         const char *errmsg = sqlite3_errmsg((sqlite3 *)database->handle);
         result.v1 = gray_error_new(arena, GRAY_ERR_ParseFailure, gray_string_format(arena, "query_params failed: %s", errmsg ? errmsg : "unknown error"));
+        return result;
+    }
+    if (parameters.len != sqlite3_bind_parameter_count(statement)) {
+        sqlite3_finalize(statement);
+        result.v0 = gray_array_new(arena, sizeof(GrayMap), 0, GRAY_ELEM_MAP);
+        result.v1 = gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_lit("query_params parameter count does not match the placeholder count"));
         return result;
     }
     result_code = bind_string_parameters(statement, parameters);
