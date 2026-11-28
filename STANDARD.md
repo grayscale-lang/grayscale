@@ -5613,6 +5613,9 @@ Supported path patterns:
 | `dir` | All `.gray/.grayscale` files in directory (non-recursive) |
 | `...`, `./...`, or `dir/...` | Recursive walk for all `.gray/.grayscale` files |
 
+Symlinks found inside a directory are skipped. A symlink named as an argument
+is processed.
+
 A file named more than once is processed once. A path that does not exist, or
 is neither a `.gray/.grayscale` file nor a directory, is reported and skipped; the command
 still processes the remaining paths and then exits non-zero. `gray doc` and

@@ -503,6 +503,54 @@ do check_doc_output(tally ^Tally, runner Runner, source_dir string) {
     mut _, _ = io.delete_file(output_path)
 }
 
+// check_fmt_symlinks pins that gray fmt leaves the target of a symlink found in
+// a directory unchanged, and formats one named as an argument.
+do check_fmt_symlinks(tally ^Tally, runner Runner) {
+    // Creating a symlink on Windows needs a privilege the runner may not have.
+    if os.current_os() == os.WINDOWS {
+        return
+    }
+    mut temp_directory, temp_err = io.temp_dir()
+    if temp_err != nil {
+        fail(tally, "fmt/symlinks", "(no temp directory)")
+        return
+    }
+    mut project_dir string = "${temp_directory}/project"
+    mut victim_path string = "${temp_directory}/victim.gray"
+    mut link_path string = "${project_dir}/linked.gray"
+    mut unformatted string = "do helper() {\n\tprintln(\"outside\")\n}\n"
+
+    mut _, mkdir_err = io.make_dir(project_dir)
+    mut _, write_err = io.write_file(victim_path, unformatted)
+    mut linked, link_err = os.exec("ln", {"-s", victim_path, link_path})
+    if mkdir_err != nil || write_err != nil || link_err != nil || linked.exit_code != 0 {
+        fail(tally, "fmt/symlinks", "(could not set up the project)")
+        return
+    }
+
+    directory_arguments [string] = {project_dir, "${project_dir}/..."}
+    for_each argument in directory_arguments {
+        mut _, succeeded = run_gray(runner, {"fmt", argument})
+        mut kept, read_err = io.read_file(victim_path)
+        mut label string = "fmt/skips-symlink${strings.remove_prefix(argument, project_dir)}"
+        if succeeded && read_err == nil && kept == unformatted {
+            pass(tally, label)
+        } otherwise {
+            fail(tally, label, "(expected the link target to be unchanged)")
+        }
+    }
+
+    mut _, named_ok = run_gray(runner, {"fmt", link_path})
+    mut formatted, read_err = io.read_file(victim_path)
+    if named_ok && read_err == nil && formatted != unformatted {
+        pass(tally, "fmt/formats-named-symlink")
+    } otherwise {
+        fail(tally, "fmt/formats-named-symlink", "(expected the link target to be formatted)")
+    }
+    mut _, _ = io.delete_file(link_path)
+    mut _, _ = io.delete_file(victim_path)
+}
+
 // check_verbose_flag pins that the compiler shows the C compiler command under
 // both spellings of the flag. source_dir holds a program to build.
 do check_verbose_flag(tally ^Tally, source_dir string) {
@@ -689,6 +737,7 @@ do main() {
     }
 
     check_doc_output(addr(tally), runner, "${test_dir}/pass/core")
+    check_fmt_symlinks(addr(tally), runner)
     check_verbose_flag(addr(tally), "${test_dir}/pass/core")
     check_debug_flag(addr(tally), "${test_dir}/pass/core")
     check_quiet_all_flag(addr(tally), "${test_dir}/pass/warnings")
