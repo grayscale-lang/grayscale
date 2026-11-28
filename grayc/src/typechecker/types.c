@@ -726,6 +726,12 @@ GrayType *type_from_name(const char *name) {
         }
     }
 
+    /* A declared type the spelling tests above miss (lib_My_type): the
+     * typechecker pools every struct and enum before resolving any name. */
+    GrayType *declared = pool_find(TYPE_KIND_ENUM, name);
+    if (!declared) declared = pool_find(TYPE_KIND_STRUCT, name);
+    if (declared) return declared;
+
     return &TYPE_UNKNOWN;
 }
 

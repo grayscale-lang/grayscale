@@ -559,6 +559,12 @@ fn type_from_name(pool ^TypePool, name string) -> ^GrayType {
         }
     }
 
+    // A declared type the spelling tests above miss (lib_My_type): the typechecker
+    // pools every struct and enum before resolving any name
+    mut declared = pool_find(pool, "e", name)
+    if declared == nil { declared = pool_find(pool, "s", name) }
+    if declared != nil { return declared }
+
     // An unbound type parameter ("?kind") keeps its spelling so codegen can
     // resolve it per instantiation
     if strings.starts_with(name, "?") {

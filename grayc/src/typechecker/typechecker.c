@@ -20946,16 +20946,20 @@ static void register_declaration_symbols(TypeChecker *checker, AstNode *program)
                 module_register(checker, statement, DECLARATION_ALIAS, statement->data.alias_declaration.name,
                                statement->data.alias_declaration.is_private));
             break;
-        case NODE_ENUM_DECLARATION:
-            report_declaration_collision(checker, statement, DECLARATION_ENUM, ENUM_DISPLAY_NAME(statement),
-                module_register(checker, statement, DECLARATION_ENUM, ENUM_DISPLAY_NAME(statement),
-                               statement->data.enum_declaration.is_private));
+        case NODE_ENUM_DECLARATION: {
+            DeclarationEntry *entry = module_register(checker, statement, DECLARATION_ENUM,
+                ENUM_DISPLAY_NAME(statement), statement->data.enum_declaration.is_private);
+            report_declaration_collision(checker, statement, DECLARATION_ENUM, ENUM_DISPLAY_NAME(statement), entry);
+            type_enum(declaration_registry_key(checker, entry, statement->data.enum_declaration.name));
             break;
-        case NODE_STRUCT_DECLARATION:
-            report_declaration_collision(checker, statement, DECLARATION_STRUCT, STRUCT_DISPLAY_NAME(statement),
-                module_register(checker, statement, DECLARATION_STRUCT, STRUCT_DISPLAY_NAME(statement),
-                               statement->data.struct_declaration.is_private));
+        }
+        case NODE_STRUCT_DECLARATION: {
+            DeclarationEntry *entry = module_register(checker, statement, DECLARATION_STRUCT,
+                STRUCT_DISPLAY_NAME(statement), statement->data.struct_declaration.is_private);
+            report_declaration_collision(checker, statement, DECLARATION_STRUCT, STRUCT_DISPLAY_NAME(statement), entry);
+            type_struct(declaration_registry_key(checker, entry, statement->data.struct_declaration.name));
             break;
+        }
         case NODE_FUNCTION_DECLARATION:
             report_declaration_collision(checker, statement, DECLARATION_FUNCTION, FUNCTION_DISPLAY_NAME(statement),
                 module_register(checker, statement, DECLARATION_FUNCTION, FUNCTION_DISPLAY_NAME(statement),

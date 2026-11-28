@@ -12810,6 +12810,19 @@ fn set_directory_entry(enabled bool) {
     is_directory_entry = enabled
 }
 
+// Pools every declared struct and enum, so a name resolves to its type before the
+// declaration is registered.
+fn pool_declared_types(checker ^TypeChecker, program ^ast.AstNode) {
+    stmts = program^.program^.stmts
+    for_each statement in stmts {
+        if statement^.kind == ast.NodeKind.STRUCT_DECL {
+            mut _ = types.type_struct(checker^.pool, statement^.struct_decl^.name)
+        } or statement^.kind == ast.NodeKind.ENUM_DECL {
+            mut _ = types.type_enum_type(checker^.pool, statement^.enum_decl^.name)
+        }
+    }
+}
+
 fn typecheck_program(program ^ast.AstNode, is_main_optional bool) -> ^TypeChecker {
     checker = typechecker_create()
     checker^.is_main_optional = is_main_optional
@@ -12817,6 +12830,7 @@ fn typecheck_program(program ^ast.AstNode, is_main_optional bool) -> ^TypeChecke
     register_file_scope_const_integers(checker, program)
     register_decl_imports(checker, program)
     check_using_after_import(checker, program)
+    pool_declared_types(checker, program)
     register_decl_aliases(checker, program)
     register_decl_enums(checker, program)
     register_error_code_set(checker, program)

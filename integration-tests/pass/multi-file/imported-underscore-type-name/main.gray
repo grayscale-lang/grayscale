@@ -1,0 +1,78 @@
+import "./lib"
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut items [lib.Leaf_node] = lib.make()
+    if "${items}" == "{Leaf_node{v: 1}}" && items[0].v == 1 {
+        println("  [PASS] array of an imported struct")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] array of an imported struct")
+        failed += 1
+    }
+
+    mut total i64 = 0
+    for_each item in items { total += item.v }
+    if total == 1 {
+        println("  [PASS] for_each over an imported struct array")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] for_each over an imported struct array")
+        failed += 1
+    }
+
+    mut by_name map[string:lib.Leaf_node] = {"a": lib.Leaf_node{v: 2}}
+    if "${by_name}" == "{\"a\": Leaf_node{v: 2}}" && by_name["a"].v == 2 {
+        println("  [PASS] map of an imported struct")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] map of an imported struct")
+        failed += 1
+    }
+
+    mut same = lib.id(lib.Leaf_node, items[0])
+    if same.v == 1 {
+        println("  [PASS] imported generic function")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] imported generic function")
+        failed += 1
+    }
+
+    mut leaf lib.Leaf_node = lib.Leaf_node{v: 3}
+    mut node lib.Node = lib.Node{next: addr(leaf), leaves: lib.make()}
+    if node.next^.v == 3 && node.leaves[0].v == 1 {
+        println("  [PASS] field naming a type declared later")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] field naming a type declared later")
+        failed += 1
+    }
+
+    mut points [lib.point] = {lib.point{v: 4}}
+    if "${points}" == "{point{v: 4}}" {
+        println("  [PASS] lowercase imported struct")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] lowercase imported struct")
+        failed += 1
+    }
+
+    mut colors [lib.My_color] = {lib.My_color.GREEN}
+    if colors[0] == lib.My_color.GREEN {
+        println("  [PASS] array of an imported enum")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] array of an imported enum")
+        failed += 1
+    }
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}
