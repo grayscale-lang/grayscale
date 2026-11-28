@@ -30,8 +30,8 @@ const DocEntry struct {
 
 // generate_docs is the entry point for the gray doc command. output_path is
 // the destination markdown file. It returns false when an argument was
-// reported and skipped, or when output_path holds a file gray doc did not
-// generate.
+// reported and skipped, when output_path is a symlink, or when it holds a file
+// gray doc did not generate.
 do generate_docs(args [string], output_path string) -> bool {
     files, args_ok = sources.expand_source_args("doc", args)
     mut entries [DocEntry] = {}
@@ -44,6 +44,12 @@ do generate_docs(args [string], output_path string) -> bool {
     if len(entries) == 0 {
         println("No documented items found.")
         return args_ok
+    }
+
+    // Writing through a symlink would create or change its target.
+    if sources.is_symlink(output_path) {
+        eprintln("error: '${output_path}' is a symlink and is not written to; choose another path with -o <path>")
+        return false
     }
 
     if io.is_file(output_path) && !is_generated_file(output_path) {

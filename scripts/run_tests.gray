@@ -503,6 +503,37 @@ do check_doc_output(tally ^Tally, runner Runner, source_dir string) {
     mut _, _ = io.delete_file(output_path)
 }
 
+// check_doc_symlink_output pins that gray doc refuses an output path that is a
+// symlink and creates nothing at its target. source_dir holds files with #doc.
+do check_doc_symlink_output(tally ^Tally, runner Runner, source_dir string) {
+    // Creating a symlink on Windows needs a privilege the runner may not have.
+    if os.current_os() == os.WINDOWS {
+        return
+    }
+    mut temp_directory, temp_err = io.temp_dir()
+    if temp_err != nil {
+        fail(tally, "doc/symlink-output", "(no temp directory)")
+        return
+    }
+    mut target_path string = "${temp_directory}/target"
+    mut output_path string = "${temp_directory}/DOCS.md"
+    mut source string = "${source_dir}/doc_output_source.gray"
+
+    mut linked, link_err = os.exec("ln", {"-s", target_path, output_path})
+    if link_err != nil || linked.exit_code != 0 {
+        fail(tally, "doc/symlink-output", "(could not create the symlink)")
+        return
+    }
+    mut output, succeeded = run_gray(runner, {"doc", source, "-o", output_path})
+    if !succeeded && !io.file_exists(target_path) && strings.contains(output, "is a symlink") {
+        pass(tally, "doc/refuses-dangling-symlink")
+    } otherwise {
+        fail(tally, "doc/refuses-dangling-symlink", "(expected an error and no file at the target)")
+    }
+    mut _, _ = io.delete_file(output_path)
+    mut _, _ = io.delete_file(target_path)
+}
+
 // check_fmt_symlinks pins that gray fmt leaves the target of a symlink found in
 // a directory unchanged, and formats one named as an argument.
 do check_fmt_symlinks(tally ^Tally, runner Runner) {
@@ -737,6 +768,7 @@ do main() {
     }
 
     check_doc_output(addr(tally), runner, "${test_dir}/pass/core")
+    check_doc_symlink_output(addr(tally), runner, "${test_dir}/pass/core")
     check_fmt_symlinks(addr(tally), runner)
     check_verbose_flag(addr(tally), "${test_dir}/pass/core")
     check_debug_flag(addr(tally), "${test_dir}/pass/core")
