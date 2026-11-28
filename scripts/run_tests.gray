@@ -705,6 +705,19 @@ do main() {
         }
     }
 
+    // update --confirm refuses a URL that curl would rewrite into another one.
+    release_prefix string = "https://github.com/grayscale-lang/grayscale/releases/download/"
+    glob_paths [string] = {"{..}/{..}/nosuch.tar.gz", "[1-2]/nosuch.tar.gz", "v1/nosuch.tar.gz?name={a}"}
+    for_each glob_path in glob_paths {
+        mut label string = "update/refuses-glob-url ${glob_path}"
+        mut output, succeeded = run_gray(runner, {"update", "--confirm", release_prefix + glob_path})
+        if !succeeded && strings.contains(output, "not from a trusted origin") {
+            pass(addr(tally), label)
+        } otherwise {
+            fail(addr(tally), label, "(expected the URL to be refused)")
+        }
+    }
+
     // -define: is a usage error on a command that compiles nothing.
     rejecting_commands [string] = {"version", "fmt", "doc", "man", "new", "update", "install", "report", "verify", "help"}
     for_each command in rejecting_commands {

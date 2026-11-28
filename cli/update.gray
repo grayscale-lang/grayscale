@@ -33,12 +33,18 @@ const RESET string = "\x1b[0m"
 // is_trusted_update_url is true only for an https URL on github.com whose path
 // is under the official release download prefix and has no "." or ".."
 // segment, so --confirm cannot be used to fetch and install an arbitrary
-// binary. A percent-encoded path is refused outright: release URLs have none.
+// binary. A percent-encoded path and curl's glob characters are refused
+// outright: release URLs have none.
 do is_trusted_update_url(url string) -> bool {
     if !strings.starts_with(url, "https://") {
         return false
     }
     rest string = strings.remove_prefix(url, "https://")
+    for_each glob_character in {"{", "}", "[", "]"} {
+        if strings.contains(url, glob_character) {
+            return false
+        }
+    }
     mut authority_end i64 = len(rest)
     for index in range(0, len(rest)) {
         c char = rest[index]
@@ -67,15 +73,17 @@ do is_trusted_update_url(url string) -> bool {
     return strings.starts_with(url_path, TRUSTED_UPDATE_PATH_PREFIX)
 }
 
-// curl_download fetches url with curl, following redirects. With output set the
-// body goes to that file; the body is returned otherwise. A transfer that fails
+// curl_download fetches url with curl, following redirects. Globbing is off, so
+// the URL that was checked is the URL that is fetched, and both the request and
+// its redirects are limited to HTTPS. With output set the body goes to that
+// file; the body is returned otherwise. A transfer that fails
 // or ends in a status other than 200 is an error naming the status.
 do curl_download(url string, output string, max_bytes i64) -> (string, Error) {
     _, curl_found = os.find_executable("curl")
     if !curl_found {
         return "", error(.NotFound, "curl not found in PATH; it is required to download releases")
     }
-    mut curl_args [string] = {"-sS", "-L", "-m", "${DOWNLOAD_TIMEOUT_SECONDS}", "--max-filesize", "${max_bytes}", "-w", "\n%{http_code}"}
+    mut curl_args [string] = {"-sS", "-L", "--globoff", "--proto", "=https", "--proto-redir", "=https", "-m", "${DOWNLOAD_TIMEOUT_SECONDS}", "--max-filesize", "${max_bytes}", "-w", "\n%{http_code}"}
     if output != "" {
         arrays.append(curl_args, "-o")
         arrays.append(curl_args, output)
