@@ -4428,6 +4428,8 @@ An HTTP server module with dynamic handlers and path parameters.
 | `cors` | `(router Router, origin string)` | Enable CORS with the given origin |
 | `add_middleware` | `(router Router, middleware func(^HttpRequest, ^HttpResponse))` | Register a middleware function |
 
+A request runs the first route registered for its method and path. `HEAD` on a path with no `HEAD` route runs the matching `GET` route. No response to `HEAD` carries a body, and its `Content-Length` is the length the body would have had. For any other method with no route on a path that has routes, the server answers `405 Method Not Allowed` with an `Allow` header listing the accepted methods, except that with CORS enabled `OPTIONS` is answered `204 No Content`. A route registered for `HEAD` or `OPTIONS` takes precedence over these. A path with no routes is answered `404 Not Found`. Middleware runs on these generated responses too. A `204` response is sent without a body or `Content-Length`.
+
 #### Response Builders
 
 | Function | Signature | Description |

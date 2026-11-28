@@ -23,6 +23,7 @@
 #define GRAY_SERVER_BUFFER_SIZE          65536
 #define GRAY_SERVER_REQUEST_ARENA     (64 * 1024)
 #define GRAY_SERVER_CORS_BUFFER_SIZE          512
+#define GRAY_SERVER_ALLOW_BUFFER_SIZE         256
 #define GRAY_ROUTER_INITIAL_CAPACITY       16
 #define GRAY_HTTP_METHOD_BUFFER_SIZE          16
 #define GRAY_HTTP_PATH_BUFFER_SIZE_SERVER     2048
@@ -216,6 +217,49 @@ static bool match_route(const char *pattern, const char *path,
     if (*pattern_cursor == '\0' && *path_cursor == '/' && *(path_cursor+1) == '\0') return true;
     if (*path_cursor == '\0' && *pattern_cursor == '/' && *(pattern_cursor+1) == '\0') return true;
     return false;
+}
+
+/* The first route for `method` that matches `path`, or NULL. */
+static GrayRoute *find_route(GrayRouter *router, const char *method, const char *path,
+                             GrayArena *arena, GrayMap *parameters) {
+    for (int i = 0; i < router->count; i++) {
+        GrayRoute *route = &router->routes[i];
+        if (strcmp(route->method, method) == 0 && match_route(route->pattern, path, arena, parameters))
+            return route;
+    }
+    return NULL;
+}
+
+/* Appends `method` to the comma-separated `list` unless it is already there or
+ * does not fit. */
+static void add_allowed_method(char *list, size_t size, const char *method) {
+    size_t method_length = strlen(method);
+    for (const char *entry = list; *entry;) {
+        size_t entry_length = strcspn(entry, ",");
+        if (entry_length == method_length && memcmp(entry, method, method_length) == 0) return;
+        entry += entry_length;
+        entry += strspn(entry, ", ");
+    }
+    size_t used = strlen(list);
+    if (used + method_length + 3 > size) return;
+    snprintf(list + used, size - used, "%s%s", used ? ", " : "", method);
+}
+
+/* Writes the methods `path` accepts into `list`, which is left empty when no
+ * route matches the path. */
+static void allowed_methods(GrayRouter *router, const char *path, GrayArena *arena, char *list, size_t size) {
+    GrayMap unused = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 8, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
+    bool has_get = false;
+    list[0] = '\0';
+    for (int i = 0; i < router->count; i++) {
+        GrayRoute *route = &router->routes[i];
+        if (!match_route(route->pattern, path, arena, &unused)) continue;
+        add_allowed_method(list, size, route->method);
+        if (strcmp(route->method, "GET") == 0) has_get = true;
+    }
+    if (!list[0]) return;
+    if (has_get) add_allowed_method(list, size, "HEAD");
+    if (router->cors_origin) add_allowed_method(list, size, "OPTIONS");
 }
 
 /* Parse HTTP request from raw data */
@@ -502,6 +546,7 @@ static void serve_request(ConnCtx *connection_context) {
     request.params = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 8, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
 
     GrayHttpResponse resp = gray_server_text(arena, 404, gray_string_lit("Not Found"));
+    bool is_head = false;
 
     if (parse_request(arena, buffer, (int)bytes_received, &request)) {
         /* Reject oversized method or path before copying into fixed stack buffers,
@@ -526,12 +571,24 @@ static void serve_request(ConnCtx *connection_context) {
         memcpy(path_buffer, encoded_path.data, encoded_path.len);
         path_buffer[encoded_path.len] = '\0';
 
-        for (int i = 0; i < connection_context->router->count; i++) {
-            GrayRoute *route = &connection_context->router->routes[i];
-            if (strcmp(route->method, method_buffer) == 0 &&
-                match_route(route->pattern, path_buffer, arena, &request.params)) {
-                resp = route->handler(request);
-                break;
+        GrayRouter *router = connection_context->router;
+        is_head = strcmp(method_buffer, "HEAD") == 0;
+        GrayRoute *route = find_route(router, method_buffer, path_buffer, arena, &request.params);
+        /* A GET route answers HEAD unless one is registered for HEAD itself. */
+        if (!route && is_head) route = find_route(router, "GET", path_buffer, arena, &request.params);
+        if (route) {
+            resp = route->handler(request);
+        } else {
+            char allowed[GRAY_SERVER_ALLOW_BUFFER_SIZE];
+            allowed_methods(router, path_buffer, arena, allowed, sizeof(allowed));
+            if (allowed[0] && router->cors_origin && strcmp(method_buffer, "OPTIONS") == 0) {
+                /* A CORS preflight */
+                resp = gray_server_text(arena, 204, gray_string_lit(""));
+            } else if (allowed[0]) {
+                resp = gray_server_text(arena, 405, gray_string_lit("Method Not Allowed"));
+                GrayString key = gray_string_lit("Allow");
+                GrayString value = gray_string_new(arena, allowed, (int32_t)strlen(allowed));
+                GRAY_MAP_SET(arena, &resp.headers, &key, &value);
             }
         }
 
@@ -557,19 +614,25 @@ static void serve_request(ConnCtx *connection_context) {
 
     char response_head[GRAY_SERVER_BUFFER_SIZE + GRAY_SERVER_CORS_BUFFER_SIZE + 256];
     int status = (int)resp.status;
+    /* A 204 has no body and states no length. */
+    char length_header[40] = "";
+    if (status != 204)
+        snprintf(length_header, sizeof(length_header), "Content-Length: %d\r\n", (int)resp.body.len);
     int head_length = snprintf(response_head, sizeof(response_head),
         "HTTP/1.1 %d %s\r\n"
         "%s"
-        "Content-Length: %d\r\n"
+        "%s"
         "%s"
         "Connection: close\r\n"
         "\r\n",
         status, http_reason_phrase(status),
         response_headers,
-        (int)resp.body.len,
+        length_header,
         cors_hdrs);
 
-    if (send_all(connection_context->client_descriptor, response_head, (size_t)head_length)) {
+    /* A HEAD response is the headers alone, whatever the body holds. */
+    if (send_all(connection_context->client_descriptor, response_head, (size_t)head_length) &&
+        !is_head && status != 204) {
         send_all(connection_context->client_descriptor, resp.body.data, (size_t)resp.body.len);
     }
 }
