@@ -150,20 +150,17 @@ do compiler_version() -> (string, Error) {
 }
 
 // format_file formats one source file in place with grayc --fmt and returns
-// grayc's exit code. Its diagnostics go to stderr.
-do format_file(file string) -> (i64, Error) {
+// grayc's exit code and its diagnostics.
+do format_file(file string) -> (i64, string, Error) {
     grayc_path, find_err = find_grayc()
     if find_err != nil {
-        return 1, find_err
+        return 1, "", find_err
     }
     format_result, launch_err = os.exec(grayc_path, {"--fmt", file})
     if launch_err != nil {
-        return 1, launch_err
+        return 1, "", launch_err
     }
-    if format_result.stderr != "" {
-        eprint(format_result.stderr)
-    }
-    return format_result.exit_code, nil
+    return format_result.exit_code, format_result.stderr, nil
 }
 
 // execute runs grayc with the terminal's input and output and returns its exit

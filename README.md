@@ -164,6 +164,7 @@ Source files end in `.gray` or `.grayscale`; both work everywhere and can be mix
 | `gray watch <file>` | Watch for changes, re-run on save | `gray watch main.gray` |
 | `gray fmt <path>` | Format `.gray` and `.grayscale` source files in place | `gray fmt .` or `gray fmt ./...` |
 | `gray fmt --check <path>` | Check formatting without modifying files (CI gate) | `gray fmt --check ./...` |
+| `gray fmt --stdin` | Format source from stdin and print the result | `gray fmt --stdin < main.gray` |
 | `gray doc <file>` | Generate docs from `#doc` attributes | `gray doc main.gray` |
 | `gray new <name>` | Scaffold a new project | `gray new myproject` |
 | `gray report` | Print system info for bug reports | `gray report` |

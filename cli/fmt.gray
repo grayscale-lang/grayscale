@@ -3,7 +3,8 @@
  * normalizes the text: leading tabs become four spaces, trailing whitespace is
  * stripped, runs of blank lines collapse to two, and the file ends in exactly
  * one newline. CRLF line endings are kept. `--check` formats a temporary copy
- * and reports `would format: <path>` for each file that differs.
+ * and reports `would format: <path>` for each file that differs. `--stdin`
+ * formats standard input to standard output.
  *
  * Author:  Marshall A Burns <marshallbcodes@gmail.com>
  * GitHub: @SchoolyB
@@ -18,6 +19,7 @@ import "./sources"
 
 const TAB_WIDTH i64 = 4
 const MAX_CONSECUTIVE_BLANK_LINES i64 = 2
+const STDIN_NAME string = "<stdin>"
 
 // format_gray_source applies the text-level normalizations to Grayscale source.
 do format_gray_source(src string) -> string {
@@ -116,8 +118,72 @@ do trim_trailing_blanks(text string) -> string {
 
 // run_grayc_fmt formats one file in place with `grayc --fmt`.
 do run_grayc_fmt(file_path string) -> bool {
-    code, format_err = driver.format_file(file_path)
+    code, diagnostics, format_err = driver.format_file(file_path)
+    eprint(diagnostics)
     return format_err == nil && code == 0
+}
+
+do discard_file(file_path string) {
+    mut _, _ = io.delete_file(file_path)
+}
+
+// format_source formats source text through a temporary file, since `grayc
+// --fmt` works on files. Diagnostics name the source display_name. ok is false
+// when the source could not be formatted; the reason is on stderr.
+do format_source(source string, display_name string) -> (string, bool) {
+    // io.temp_file() returns a path with no extension, so the file moves to
+    // .gray first.
+    temp_path, temp_err = io.temp_file()
+    if temp_err != nil {
+        eprintln("gray fmt: ${temp_err.message}")
+        return "", false
+    }
+    formatted_copy string = temp_path + ".gray"
+    _, move_err = io.move_file(temp_path, formatted_copy)
+    if move_err != nil {
+        eprintln("gray fmt: ${move_err.message}")
+        return "", false
+    }
+    ensure discard_file(formatted_copy)
+    _, write_err = io.write_file(formatted_copy, source)
+    if write_err != nil {
+        eprintln("gray fmt: ${write_err.message}")
+        return "", false
+    }
+    code, diagnostics, format_err = driver.format_file(formatted_copy)
+    eprint(strings.replace(diagnostics, formatted_copy, display_name))
+    if format_err != nil || code != 0 {
+        eprintln("gray fmt: failed to format '${display_name}'")
+        return "", false
+    }
+    formatted, read_err = io.read_file(formatted_copy)
+    if read_err != nil {
+        eprintln("gray fmt: ${read_err.message}")
+        return "", false
+    }
+    return format_gray_source(formatted), true
+}
+
+// run_fmt_stdin is `gray fmt --stdin`; it returns the exit code. In check mode
+// nothing is printed and the exit code says whether the source would change.
+do run_fmt_stdin(args [string], check_mode bool) -> i64 {
+    if len(args) > 0 {
+        eprintln("gray fmt: --stdin does not take a file or directory argument")
+        return 1
+    }
+    source string = io.read_stdin_all()
+    formatted, ok = format_source(source, STDIN_NAME)
+    if !ok {
+        return 1
+    }
+    if check_mode {
+        if source != formatted {
+            return 1
+        }
+        return 0
+    }
+    print(formatted)
+    return 0
 }
 
 // run_fmt is the entry point for `gray fmt`; it returns the exit code.
@@ -143,42 +209,10 @@ do run_fmt(args [string], check_mode bool) -> i64 {
         }
 
         if check_mode {
-            // Copy to a temp file, format it, compare. io.temp_file() returns
-            // a path with no extension, so the copy moves to .gray first.
-            temp_path, temp_err = io.temp_file()
-            if temp_err != nil {
-                eprintln("gray fmt: ${temp_err.message}")
+            formatted, ok = format_source(original, file_path)
+            if !ok {
                 exit_code = 1
-                continue
-            }
-            formatted_copy string = temp_path + ".gray"
-            _, move_err = io.move_file(temp_path, formatted_copy)
-            if move_err != nil {
-                eprintln("gray fmt: ${move_err.message}")
-                exit_code = 1
-                continue
-            }
-            _, write_err = io.write_file(formatted_copy, original)
-            if write_err != nil {
-                mut _, _ = io.delete_file(formatted_copy)
-                eprintln("gray fmt: ${write_err.message}")
-                exit_code = 1
-                continue
-            }
-            if !run_grayc_fmt(formatted_copy) {
-                mut _, _ = io.delete_file(formatted_copy)
-                eprintln("gray fmt: failed to format '${file_path}'")
-                exit_code = 1
-                continue
-            }
-            formatted, formatted_err = io.read_file(formatted_copy)
-            mut _, _ = io.delete_file(formatted_copy)
-            if formatted_err != nil {
-                eprintln("gray fmt: ${formatted_err.message}")
-                exit_code = 1
-                continue
-            }
-            if original != format_gray_source(formatted) {
+            } or original != formatted {
                 println("would format: ${file_path}")
                 exit_code = 1
             }

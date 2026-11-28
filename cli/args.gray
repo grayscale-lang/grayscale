@@ -191,12 +191,12 @@ do build_commands() -> [CommandSpec] {
     doc.flags = {string_flag("output", "o", "Path to write generated markdown", "DOCS.md")}
     arrays.append(commands, doc)
 
-    mut fmt_spec CommandSpec = new_command("fmt", "<path>", "Format Grayscale source files", args_text.LONG_FMT, .ONE_OR_MORE)
+    mut fmt_spec CommandSpec = new_command("fmt", "(<path> | --stdin)", "Format Grayscale source files", args_text.LONG_FMT, .ONE_OR_MORE)
     fmt_spec.requires = "a <path>"
     fmt_spec.usage = "<path>"
     fmt_spec.example = "./..."
     fmt_spec.completer = .SOURCE
-    fmt_spec.flags = {bool_flag("check", "", "Exit non-zero if any file would change; don't modify files")}
+    fmt_spec.flags = {bool_flag("check", "", "Exit non-zero if any file would change; don't modify files"), bool_flag("stdin", "", "Format standard input and print the result; takes no path")}
     arrays.append(commands, fmt_spec)
 
     mut help CommandSpec = new_command("help", "[command]", "Help about any command", args_text.LONG_HELP, .ARBITRARY)
@@ -607,7 +607,9 @@ do validate_args(spec CommandSpec, parsed ParsedFlags) -> Error {
             }
         }
         is .ONE_OR_MORE {
-            if count == 0 {
+            // gray fmt --stdin reads its source from stdin, so it needs no path.
+            reads_stdin bool = maps.contains_key(parsed.flag_values, "stdin") && parsed.flag_values["stdin"] == "true"
+            if count == 0 && !reads_stdin {
                 return error(.InvalidInput, "error: ${program_path} requires ${spec.requires}\n  usage:   ${program_path} ${spec.usage}\n  example: ${program_path} ${spec.example}")
             }
         }

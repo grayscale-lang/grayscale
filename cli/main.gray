@@ -102,7 +102,11 @@ do run_command(invocation args.Invocation, defines [string]) -> i64 {
             return test.run_tests(invocation, defines)
         }
         is "fmt" {
-            return fmt.run_fmt(invocation.positional, commands.flag_is_set(invocation, "check"))
+            check_mode bool = commands.flag_is_set(invocation, "check")
+            if commands.flag_is_set(invocation, "stdin") {
+                return fmt.run_fmt_stdin(invocation.positional, check_mode)
+            }
+            return fmt.run_fmt(invocation.positional, check_mode)
         }
         is "doc" {
             output string = "DOCS.md"

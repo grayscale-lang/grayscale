@@ -5402,9 +5402,10 @@ The `gray` command-line tool provides the following commands:
 | `gray test [path...]` | Compile and run `#test` functions |
 | `gray watch <file.gray>` | Watch for changes and re-run on save |
 | `gray fmt <path>` | Format source files |
+| `gray fmt --stdin` | Format source from stdin and print the result |
 | `gray doc <path>` | Generate documentation from `#doc` attributes |
 | `gray new <name>` | Scaffold a new project |
-| `gray man <name>` | Show documentation for builtins, stdlib, and language reference |
+| `gray man <name>` | Show documentation for builtins, stdlib, language reference, and error codes |
 | `gray report` | Print system info for bug reports |
 | `gray verify` | Run the built-in language verification test suite |
 | `gray update` | Check for updates and upgrade |
@@ -5578,15 +5579,21 @@ gray watch src/
 
 ### 13.6 `gray fmt`
 
-Format `.gray` source files in place. Normalizes indentation to 4 spaces, removes trailing whitespace, ensures a final newline, and collapses runs of more than 2 blank lines.
+Format `.gray` source files in place, or source read from stdin. Normalizes indentation to 4 spaces, removes trailing whitespace, ensures a final newline, and collapses runs of more than 2 blank lines.
 
 ```
 gray fmt <path> [flags]
+gray fmt --stdin [--check]
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--check` | Check formatting without modifying files. Exits non-zero if any file would change. Intended for CI. |
+| `--stdin` | Read source from stdin and print the formatted source to stdout. Takes no path, and modifies no file. |
+
+With `--stdin`, source with lexer or parser errors prints nothing on stdout,
+prints the diagnostics to stderr and exits non-zero. With `--stdin --check`,
+no source is printed and the command exits non-zero if the source would change.
 
 Supported path patterns:
 
@@ -5606,6 +5613,7 @@ gray fmt main.gray
 gray fmt src/
 gray fmt ./...
 gray fmt --check ./...
+gray fmt --stdin < main.gray
 ```
 
 ### 13.7 `gray doc`
