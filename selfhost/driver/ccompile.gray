@@ -11,8 +11,10 @@
 
 import @io, @os, @strings, @arrays, @chars
 
-// The permissions of the per-user cache directory.
+// The permissions of the per-user cache directory, and the group and other permission bits (077)
+// it must not have.
 const PRIVATE_DIRECTORY_MODE string = "700"
+const GROUP_AND_OTHER_MODE_BITS i64 = 63
 // The base of hexadecimal digits, and how many a u64 has.
 const HEX_BASE u64 = 16
 const U64_NIBBLE_COUNT i64 = 16
@@ -110,18 +112,33 @@ fn find_runtime_directory() -> string {
     return ""
 }
 
-// The per-user 0700 directory under the system temp directory, or "" when it cannot be made.
+// Whether `directory` is a real directory, not a symlink, that `user_id` owns and no one else can
+// open. The temp directory is shared, so another user may have made it first.
+fn is_private_directory(directory string, user_id string) -> bool {
+    info, stat_error = io.stat(directory)
+    if stat_error != nil || info.is_symlink || !info.is_dir { return false }
+    if (info.mode bit_and GROUP_AND_OTHER_MODE_BITS) != 0 { return false }
+    // find prints the directory only when the user owns it
+    owned, find_error = os.exec("find", {directory, "-prune", "-user", user_id})
+    return find_error == nil && owned.exit_code == 0 && strings.trim(owned.stdout) != ""
+}
+
+// The per-user 0700 directory under the system temp directory, or "" when it cannot be made or is
+// not private to this user.
 fn private_cache_directory() -> string {
     mut temp_root string = os.get_env("TMPDIR")
     if temp_root == "" { temp_root = "/tmp" }
     as_long_as len(temp_root) > 1 && strings.ends_with(temp_root, "/") { temp_root = strings.slice(temp_root, 0, len(temp_root) - 1) }
     identity, identity_error = os.exec("id", {"-u"})
-    if identity_error != nil { return "" }
-    directory string = "${temp_root}/gray-${strings.trim(identity.stdout)}"
+    if identity_error != nil || identity.exit_code != 0 { return "" }
+    user_id string = strings.trim(identity.stdout)
+    directory string = "${temp_root}/gray-${user_id}"
     if !io.is_directory(directory) {
         mut _, _ = os.exec("mkdir", {"-m", PRIVATE_DIRECTORY_MODE, directory})
     }
     if !io.is_directory(directory) { return "" }
+    // Windows has no owner or permission bits to check, and its temp directory is per user
+    if os.current_os() != os.WINDOWS && !is_private_directory(directory, user_id) { return "" }
     return directory
 }
 

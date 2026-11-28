@@ -665,6 +665,48 @@ do check_emit_c_symlink(tally ^Tally, runner Runner) {
     mut _, _ = io.delete_file(source_path)
 }
 
+// check_planted_temp_directory pins that the compiler refuses a per-user temp
+// directory that is a symlink or open to others, and writes nothing there.
+// source_dir holds a program to run.
+do check_planted_temp_directory(tally ^Tally, source_dir string) {
+    // The Windows temp directory is already per user.
+    if os.current_os() == os.WINDOWS {
+        return
+    }
+    mut identity, identity_err = os.exec("id", {"-u"})
+    if identity_err != nil || identity.exit_code != 0 {
+        fail(tally, "temp-directory", "(could not read the user id)")
+        return
+    }
+    mut directory_name string = "gray-${strings.trim(identity.stdout)}"
+    mut source string = "${source_dir}/doc_output_source.gray"
+    // Each setup plants $1, using $2 as the link target.
+    setups map[string:string] = {"symlink": "mkdir -m 700 \"$2\" && ln -s \"$2\" \"$1\"", "open-mode": "mkdir \"$1\" && chmod 777 \"$1\""}
+    for_each kind, setup in setups {
+        mut label string = "temp-directory/refuses-${kind}"
+        mut temp_directory, temp_err = io.temp_dir()
+        if temp_err != nil {
+            fail(tally, label, "(no temp directory)")
+            continue
+        }
+        mut planted_path string = "${temp_directory}/${directory_name}"
+        mut target_path string = "${temp_directory}/target"
+        mut planted, plant_err = os.exec("sh", {"-c", setup, "sh", planted_path, target_path})
+        if plant_err != nil || planted.exit_code != 0 {
+            fail(tally, label, "(could not plant the directory)")
+            continue
+        }
+        mut result, err = os.exec("sh", {"-c", "TMPDIR=\"$1\" exec \"$2\" run \"$3\"", "sh", temp_directory, os.get_env("GRAY_COMPILER_PATH"), source})
+        mut written, list_err = io.list_dir(planted_path)
+        if err == nil && result.exit_code != 0 && list_err == nil && len(written) == 0 && strings.contains(result.stderr, "private temporary directory") {
+            pass(tally, label)
+        } otherwise {
+            fail(tally, label, "(expected an error and an empty directory)")
+        }
+        mut _, _ = os.exec("rm", {"-rf", planted_path, target_path})
+    }
+}
+
 // check_verbose_flag pins that the compiler shows the C compiler command under
 // both spellings of the flag. source_dir holds a program to build.
 do check_verbose_flag(tally ^Tally, source_dir string) {
@@ -855,6 +897,7 @@ do main() {
     check_fmt_symlinks(addr(tally), runner)
     check_symlinked_directories(addr(tally), runner)
     check_emit_c_symlink(addr(tally), runner)
+    check_planted_temp_directory(addr(tally), "${test_dir}/pass/core")
     check_verbose_flag(addr(tally), "${test_dir}/pass/core")
     check_debug_flag(addr(tally), "${test_dir}/pass/core")
     check_quiet_all_flag(addr(tally), "${test_dir}/pass/warnings")
