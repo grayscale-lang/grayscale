@@ -71,7 +71,7 @@
  *@module sqlite
  *@group Queries
  *@sig query(db Database, sql string) -> ([map[string:string]], Error)
- *@desc Executes a SQL SELECT statement and returns the result rows. Each row is a map of column name to string value. Always use destructuring — single-variable assignment is a compile error. SQL strings are passed as-is; use query_params for parameterized queries.
+ *@desc Executes a SQL SELECT statement and returns the result rows. Each row is a map of column name to string value. The SQL must hold a single statement; anything but whitespace, comments or semicolons after it returns an InvalidInput error and runs nothing. Always use destructuring — single-variable assignment is a compile error. SQL strings are passed as-is; use query_params for parameterized queries.
  *@example
  *   import @sqlite
  *   mut db, _ = sqlite.open("myapp.db")

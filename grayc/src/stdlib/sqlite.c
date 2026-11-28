@@ -201,6 +201,11 @@ GrayResult_array gray_sqlite_query_result(GrayArena *arena, GraySqlite *database
         result.v1 = gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_format(arena, "database handle is nil"));
         return result;
     }
+    if (sql_has_multiple_statements(arena, sql_text)) {
+        result.v0 = gray_array_new(arena, sizeof(GrayMap), 0, GRAY_ELEM_MAP);
+        result.v1 = gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_lit("query accepts only one SQL statement"));
+        return result;
+    }
     sqlite3_stmt *statement = NULL;
     int result_code = sqlite3_prepare_v2((sqlite3 *)database->handle, sql_text.data, sql_text.len, &statement, NULL);
     if (result_code != SQLITE_OK || !statement) {
