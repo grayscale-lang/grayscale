@@ -1,0 +1,64 @@
+/*
+ * Test: a client that disconnects before reading a response ends only its own
+ * connection, and the server keeps answering
+ */
+
+import @net
+import @server
+import @strings
+import @threads
+
+const TEST_PORT i64 = 47242
+const BODY_SIZE i64 = 8000000
+
+do big_route(req HttpRequest) -> HttpResponse {
+    // Lets the client close before the response is written
+    sleep_ms(100)
+    return server.text(200, strings.repeat("a", BODY_SIZE))
+}
+
+do health_route(req HttpRequest) -> HttpResponse {
+    return server.text(200, "healthy")
+}
+
+do serve() {
+    mut router = server.add_router()
+    server.add_route(router, "GET", "/big", ()big_route)
+    server.add_route(router, "GET", "/health", ()health_route)
+    server.listen(router, TEST_PORT, "127.0.0.1")
+}
+
+unsafe do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut listener = threads.spawn(()serve)
+    sleep_ms(300)
+
+    for i in range(0, 5) {
+        mut leaver, _ = net.connect("127.0.0.1", TEST_PORT)
+        mut _, _ = net.send(leaver, "GET /big HTTP/1.1\r\nHost: x\r\n\r\n")
+        net.close(leaver)
+    }
+    sleep_ms(500)
+
+    mut checker, _ = net.connect("127.0.0.1", TEST_PORT)
+    mut _, _ = net.send(checker, "GET /health HTTP/1.1\r\nHost: x\r\n\r\n")
+    mut reply, _ = net.receive(checker, 65536)
+    net.close(checker)
+
+    if strings.contains(reply, "200 OK") {
+        println("  [PASS] server survived clients leaving mid-response")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] reply: ${reply}")
+        failed += 1
+    }
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

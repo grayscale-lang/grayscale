@@ -4441,6 +4441,8 @@ A handler returns an `HttpResponse` (see the HttpResponse Type under `@http`). T
 
 A request has 30 seconds in total to arrive, counted from the connection being accepted. A connection that has not sent a complete request by then is closed without a response, however slowly it is still sending, and so is one whose headers are cut short by the peer closing the connection. A request whose body ends before its declared `Content-Length` because the peer closed the connection is answered `400 Bad Request`, and one whose headers, or headers and declared body, do not fit in 64 KiB is answered `413 Payload Too Large`. No handler or middleware runs for any of these.
 
+A client that disconnects while its response is being sent ends only that connection; the server keeps serving others.
+
 #### Request Type
 
 The `HttpRequest` type is only available when `@server` is imported. Importing `@http` alone does not provide this type.

@@ -248,11 +248,14 @@ typedef struct {
     GrayRouter *router;
 } ConnCtx;
 
-/* Sends the whole buffer, looping over partial sends. Returns false on error. */
+/* Sends the whole buffer, looping over partial sends. Returns false on error,
+ * including a peer that has gone: every write to a client goes through here so
+ * that none can raise SIGPIPE. */
 static bool send_all(int descriptor, const char *data, size_t length) {
+    gray_sock_suppress_sigpipe(descriptor);
     size_t sent = 0;
     while (sent < length) {
-        int written = (int)send(descriptor, data + sent, length - sent, 0);
+        int written = (int)send(descriptor, data + sent, length - sent, GRAY_SEND_FLAGS);
         if (written <= 0) return false;
         sent += (size_t)written;
     }
@@ -431,7 +434,7 @@ static void *handle_connection(void *argument) {
         const char *error_text = bytes_received == RECEIVE_INCOMPLETE
             ? "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             : "HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-        send(connection_context->client_descriptor, error_text, strlen(error_text), 0);
+        send_all(connection_context->client_descriptor, error_text, strlen(error_text));
         drain_connection(connection_context->client_descriptor, buffer, (int)sizeof(buffer));
         return cleanup_connection(connection_context, arena);
     }
@@ -455,7 +458,7 @@ static void *handle_connection(void *argument) {
         if (request.method.len >= GRAY_HTTP_METHOD_BUFFER_SIZE || request.path.len >= GRAY_HTTP_PATH_BUFFER_SIZE_SERVER ||
             memchr(request.method.data, '\0', request.method.len) || memchr(request.path.data, '\0', request.path.len)) {
             const char *error_text = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            send(connection_context->client_descriptor, error_text, strlen(error_text), 0);
+            send_all(connection_context->client_descriptor, error_text, strlen(error_text));
             return cleanup_connection(connection_context, arena);
         }
 
@@ -536,7 +539,7 @@ void gray_server_listen_host(int64_t port, GrayString host, GrayRouter *router) 
         if (previous_value >= GRAY_SERVER_MAX_CONNECTIONS) {
             gray_atomic_sub32(&active_connections, 1);
             const char *service_unavailable_response = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            send(client.file_descriptor, service_unavailable_response, strlen(service_unavailable_response), 0);
+            send_all(client.file_descriptor, service_unavailable_response, strlen(service_unavailable_response));
             gray_sock_close(client.file_descriptor);
             continue;
         }
