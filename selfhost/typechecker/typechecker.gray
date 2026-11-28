@@ -6937,6 +6937,39 @@ fn bind_mem_pointer(checker ^TypeChecker, symbol ^scope.Symbol, value ^ast.AstNo
     }
 }
 
+// Whether a write to `name` here sits in a branch or loop body that `name` outlives,
+// so what it held before may still be there afterwards.
+fn binding_may_not_run(checker ^TypeChecker, name string) -> bool {
+    return checker^.branch_entry_scope_depth > 0 && symbol_scope_depth(checker, name) <= checker^.branch_entry_scope_depth
+}
+
+// Tracks a @mem pointer that a stdlib call stores into a container, on the container's
+// field_mem_arena. An insert keeps the elements already there, so the earliest binding
+// stays; arrays.clear and arrays.fill drop them.
+fn apply_container_mem_call(checker ^TypeChecker, call ^ast.AstNode) {
+    callee = call^.call^.function
+    if callee == nil || callee^.kind != ast.NodeKind.MEMBER_EXPR || callee^.member^.object^.kind != ast.NodeKind.LABEL { return }
+    if len(call^.call^.args) == 0 || resolve_import_alias(checker, callee^.member^.object^.label^.value) != "arrays" { return }
+    value_index, container_index = container_sink_arguments(checker, call)
+    is_clear = callee^.member^.member == "clear"
+    if value_index < 0 && !is_clear { return }
+    mut container ^ast.AstNode = call^.call^.args[0]
+    if value_index >= 0 { container = call^.call^.args[container_index] }
+    root = assignment_target_root_name(container)
+    if root == "" { return }
+    symbol = scope.scope_lookup(checker^.current_scope, root)
+    if symbol == nil { return }
+    if (is_clear || callee^.member^.member == "fill") && container^.kind == ast.NodeKind.LABEL && !binding_may_not_run(checker, root) {
+        symbol^.field_mem_arena = ""
+    }
+    if value_index < 0 || symbol^.field_mem_arena != "" || len(call^.call^.args) <= value_index { return }
+    arena, epoch, _, is_bound = mem_pointer_in_expression(checker, call^.call^.args[value_index])
+    if is_bound {
+        symbol^.field_mem_arena = arena
+        symbol^.field_mem_epoch = epoch
+    }
+}
+
 // Records an arena handle identity on a freshly bound symbol: a fresh
 // `mut a = mem.arena(n)`, or an alias of an existing handle (`mut b mem.Arena = a`,
 // `mut h ^mem.Arena = addr(a)`, `mut b = holder.a`).
@@ -7501,6 +7534,7 @@ fn check_call_escape(checker ^TypeChecker, node ^ast.AstNode) {
         }
     }
 
+    apply_container_mem_call(checker, node)
     value_index, container_index = container_sink_arguments(checker, node)
     if value_index >= 0 && len(arguments) > value_index && len(arguments) > container_index {
         propagate_caller_memory(checker, escape_root_name(arguments[container_index]), arguments[value_index])
@@ -7663,8 +7697,8 @@ fn container_sink_arguments(checker ^TypeChecker, call ^ast.AstNode) -> (i64, i6
     if callee == nil || callee^.kind != ast.NodeKind.MEMBER_EXPR || callee^.member^.object^.kind != ast.NodeKind.LABEL { return -1, -1 }
     if resolve_import_alias(checker, callee^.member^.object^.label^.value) != "arrays" { return -1, -1 }
     member_name = callee^.member^.member
-    if member_name == "append" || member_name == "prepend" { return 1, 0 }
-    if member_name == "insert_at" || member_name == "fill" { return 2, 0 }
+    if member_name == "append" || member_name == "prepend" || member_name == "fill" { return 1, 0 }
+    if member_name == "insert_at" { return 2, 0 }
     return -1, -1
 }
 
@@ -11124,6 +11158,7 @@ fn check_assign_statement(checker ^TypeChecker, node ^ast.AstNode) {
         if arena_target_symbol != nil {
             arena_target_symbol^.mem_arena = ""
             arena_target_symbol^.arena_identifier = ""
+            if !binding_may_not_run(checker, target_name) { arena_target_symbol^.field_mem_arena = "" }
             bind_mem_pointer(checker, arena_target_symbol, ad^.value)
             bind_arena_handle(checker, arena_target_symbol, ad^.value, target_name)
         }

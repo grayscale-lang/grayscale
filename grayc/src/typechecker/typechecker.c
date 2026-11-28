@@ -226,6 +226,8 @@ static void pointer_checker_apply_arena_lifecycle(TypeChecker *checker, const ch
                                      bool is_destroy, AstNode *report_node, const char *display_text);
 static const char *pointer_checker_arena_path_key(TypeChecker *checker, AstNode *expression);
 static void pointer_checker_retire_arena_path(TypeChecker *checker, AstNode *target);
+static bool pointer_checker_binding_may_not_run(TypeChecker *checker, const char *name);
+static void pointer_checker_apply_container_call(TypeChecker *checker, AstNode *call);
 static void pointer_checker_bind_arena_handle(TypeChecker *checker, Symbol *symbol,
                                               AstNode *value, const char *bind_name);
 static void pointer_checker_check_mem_escape(TypeChecker *checker, AstNode *expression, AstNode *report_node);
@@ -1659,32 +1661,46 @@ static signed char escape_destination_for_root(TypeChecker *checker, FunctionSig
     return PARAMETER_ESCAPE_NONE;
 }
 
-/* stdlib functions that store an argument into a container argument. */
+static const char *find_using_stdlib_module(TypeChecker *checker, const char *function_name);
+
+/* arrays functions that store an argument into a container argument. */
 typedef struct {
-    const char *module_name;
     const char *function_name;
     int value_argument;
     int container_argument;
 } ContainerSink;
 
 static const ContainerSink container_sinks[] = {
-    {"arrays", "append",    1, 0},
-    {"arrays", "prepend",   1, 0},
-    {"arrays", "insert_at", 2, 0},
-    {"arrays", "fill",      2, 0},
+    {"append",    1, 0},
+    {"prepend",   1, 0},
+    {"insert_at", 2, 0},
+    {"fill",      1, 0},
 };
 
-static const ContainerSink *find_container_sink(TypeChecker *checker, AstNode *call) {
+/* The function name when `call` targets the arrays module, written
+ * `arrays.name` or bare under `using arrays`, else NULL. */
+static const char *arrays_call_name(TypeChecker *checker, AstNode *call) {
     AstNode *function_node = call->data.call.function;
-    if (!function_node || function_node->kind != NODE_MEMBER_EXPRESSION) return NULL;
-    const char *qualifier = ast_member_qualifier(function_node);
-    if (!qualifier) return NULL;
-    const char *module_name = typechecker_resolve_alias(checker, qualifier);
-    const char *member_function_name = function_node->data.member.member;
-    if (!module_name || !member_function_name) return NULL;
+    if (!function_node) return NULL;
+    const char *module_name = NULL;
+    const char *member_function_name = NULL;
+    if (function_node->kind == NODE_MEMBER_EXPRESSION) {
+        const char *qualifier = ast_member_qualifier(function_node);
+        if (!qualifier) return NULL;
+        module_name = typechecker_resolve_alias(checker, qualifier);
+        member_function_name = function_node->data.member.member;
+    } else if (function_node->kind == NODE_LABEL && !find_function(checker, function_node->data.label.value)) {
+        member_function_name = function_node->data.label.value;
+        module_name = find_using_stdlib_module(checker, member_function_name);
+    }
+    return module_name && strcmp(module_name, "arrays") == 0 ? member_function_name : NULL;
+}
+
+static const ContainerSink *find_container_sink(TypeChecker *checker, AstNode *call) {
+    const char *member_function_name = arrays_call_name(checker, call);
+    if (!member_function_name) return NULL;
     for (size_t i = 0; i < sizeof container_sinks / sizeof container_sinks[0]; i++)
-        if (strcmp(container_sinks[i].module_name, module_name) == 0 &&
-            strcmp(container_sinks[i].function_name, member_function_name) == 0)
+        if (strcmp(container_sinks[i].function_name, member_function_name) == 0)
             return &container_sinks[i];
     return NULL;
 }
@@ -11228,6 +11244,7 @@ static GrayType *resolve_call_expression_once(TypeChecker *checker, AstNode *nod
      * compared against the lifetime of wherever it lands. */
     {
         int argument_count = node->data.call.argument_count;
+        pointer_checker_apply_container_call(checker, node);
         /* stdlib container inserts (arrays.append/prepend/insert_at/fill) */
         const ContainerSink *sink = find_container_sink(checker, node);
         if (sink && argument_count > sink->value_argument && argument_count > sink->container_argument) {
@@ -16562,6 +16579,8 @@ static void check_assign_statement(TypeChecker *checker, AstNode *node) {
         if (target_symbol) {
             target_symbol->mem_arena = NULL;
             target_symbol->arena_identifier = NULL;
+            if (!pointer_checker_binding_may_not_run(checker, target_name))
+                target_symbol->field_mem_arena = NULL;
             pointer_checker_bind_mem_pointer(checker, target_symbol, node->data.assign.value);
             pointer_checker_bind_arena_handle(checker, target_symbol, node->data.assign.value, target_name);
         }
@@ -17636,6 +17655,40 @@ static void pointer_checker_bind_mem_pointer(TypeChecker *checker, Symbol *symbo
     } else {
         symbol->mem_arena = arena;
         symbol->mem_epoch = epoch;
+    }
+}
+
+/* True when a write to `name` here sits in a branch or loop body that `name`
+ * outlives, so what it held before may still be there afterwards. */
+static bool pointer_checker_binding_may_not_run(TypeChecker *checker, const char *name) {
+    return checker->branch_entry_scope_depth > 0 &&
+        symbol_scope_depth(checker->current_scope, name) <= checker->branch_entry_scope_depth;
+}
+
+/* Track a @mem pointer that a stdlib call stores into a container, on the
+ * container's field_mem_arena. An insert keeps the elements already there, so
+ * the earliest binding stays; arrays.clear and arrays.fill drop them. */
+static void pointer_checker_apply_container_call(TypeChecker *checker, AstNode *call) {
+    const char *member_function_name = arrays_call_name(checker, call);
+    if (!member_function_name || call->data.call.argument_count == 0) return;
+    const ContainerSink *sink = find_container_sink(checker, call);
+    bool is_clear = strcmp(member_function_name, "clear") == 0;
+    if (!sink && !is_clear) return;
+    AstNode *container = call->data.call.arguments[sink ? sink->container_argument : 0];
+    const char *root = assignment_target_root_name(container);
+    Symbol *symbol = root ? scope_lookup(checker->current_scope, root) : NULL;
+    if (!symbol) return;
+    if ((is_clear || strcmp(member_function_name, "fill") == 0) && container->kind == NODE_LABEL &&
+        !pointer_checker_binding_may_not_run(checker, root))
+        symbol->field_mem_arena = NULL;
+    if (!sink || symbol->field_mem_arena || call->data.call.argument_count <= sink->value_argument) return;
+    const char *arena = NULL;
+    int epoch = 0;
+    bool via_field = false;
+    if (pointer_checker_mem_pointer_in_expression(checker, call->data.call.arguments[sink->value_argument],
+                                                  &arena, &epoch, &via_field)) {
+        symbol->field_mem_arena = arena;
+        symbol->field_mem_epoch = epoch;
     }
 }
 

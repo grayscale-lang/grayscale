@@ -1,0 +1,14 @@
+/*
+ * Error Test: E3164 - pointer appended to an array, read after mem.destroy()
+ */
+
+import @mem
+import @arrays
+
+unsafe do main() {
+    mut a = mem.arena(1024)
+    mut l [^i64] = {}
+    arrays.append(l, mem.alloc(a, 7))
+    mem.destroy(a)
+    println(l[0]^)
+}

@@ -1,0 +1,15 @@
+/*
+ * Error Test: E3165 - pointer appended through a bare 'using arrays' call, read after mem.reset()
+ */
+
+import @mem
+import @arrays
+using arrays
+
+unsafe do main() {
+    mut a = mem.arena(1024)
+    mut l [^i64] = {}
+    append(l, mem.alloc(a, 7))
+    mem.reset(a)
+    println(l[0]^)
+}

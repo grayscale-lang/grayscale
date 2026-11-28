@@ -1,0 +1,17 @@
+/*
+ * Error Test: E3165 - arrays.clear() in a branch does not drop a stale element
+ */
+
+import @mem
+import @arrays
+
+unsafe do main() {
+    mut a = mem.arena(1024)
+    mut l [^i64] = {}
+    arrays.append(l, mem.alloc(a, 7))
+    mem.reset(a)
+    if len(l) > 5 {
+        arrays.clear(l)
+    }
+    println(l[0]^)
+}
