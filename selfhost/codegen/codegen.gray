@@ -1755,10 +1755,20 @@ fn gen_infix(generator ^CodeGen, node ^ast.AstNode) -> string {
     if bit_op == token.TokenKind.BIT_SHIFT_LEFT || bit_op == token.TokenKind.BIT_SHIFT_RIGHT {
         return gen_shift(generator, node, bit_op)
     }
-    mut left = gen_expr(generator, node^.infix^.left)
-    mut right = gen_expr(generator, node^.infix^.right)
     operator = node^.infix^.op
     operand_type = expr_type(generator, node^.infix^.left)
+
+    // an operation with a wide operand runs at the wider of the operand types;
+    // the narrower operand is widened to it
+    wide_type = wider_wide_type(operand_type, expr_type(generator, node^.infix^.right))
+    if wide_type != "" {
+        wide_result = wide_binary(wide_prefix(wide_type), operator, gen_coerced(generator, wide_type, node^.infix^.left), gen_coerced(generator, wide_type, node^.infix^.right), location_args(generator, node))
+        if wide_result != "" { return wide_result }
+    }
+    // generated only past the wide case, which generates its operands itself:
+    // generating them twice doubles the work at every level of a chain
+    mut left = gen_expr(generator, node^.infix^.left)
+    mut right = gen_expr(generator, node^.infix^.right)
     // a decimal literal takes the f32 type of the value it meets
     if operand_type == "f32" && node^.infix^.right^.kind == ast.NodeKind.FLOAT_VALUE { right = float_literal_f32(node^.infix^.right) }
     if expr_type(generator, node^.infix^.right) == "f32" && node^.infix^.left^.kind == ast.NodeKind.FLOAT_VALUE { left = float_literal_f32(node^.infix^.left) }
@@ -1771,14 +1781,6 @@ fn gen_infix(generator ^CodeGen, node ^ast.AstNode) -> string {
         if operator == token.TokenKind.PLUS { return "gray_string_concat(gray_default_arena, ${left}, ${right})" }
         if operator == token.TokenKind.EQ { return "gray_string_eq(${left}, ${right})" }
         if operator == token.TokenKind.NOT_EQ { return "!gray_string_eq(${left}, ${right})" }
-    }
-
-    // an operation with a wide operand runs at the wider of the operand types;
-    // the narrower operand is widened to it
-    wide_type = wider_wide_type(operand_type, expr_type(generator, node^.infix^.right))
-    if wide_type != "" {
-        wide_result = wide_binary(wide_prefix(wide_type), operator, gen_coerced(generator, wide_type, node^.infix^.left), gen_coerced(generator, wide_type, node^.infix^.right), location_args(generator, node))
-        if wide_result != "" { return wide_result }
     }
 
     mut result_type = expr_type(generator, node)
