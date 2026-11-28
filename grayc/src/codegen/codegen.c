@@ -3479,10 +3479,14 @@ static void emit_arithmetic(CodeGen *codegen, TokenType operator, GrayType *type
     const char *source_minimum = NULL, *source_maximum = NULL;
     bool sized_unsigned = false;
     bool sized = name && integer_type_name_bounds(name, &source_minimum, &source_maximum, &sized_unsigned);
+    /* The temporaries are declared with their type, not __auto_type: lowering
+     * that for TinyCC repeats the initializer, which doubles the C text at
+     * every level of a chain. */
+    const char *c_type = gray_type_to_c_codegen(codegen, name);
     if (is_division) {
-        emit(codegen, "({ __auto_type _dn = ");
+        emit_formatted(codegen, "({ %s _dn = ", c_type);
         emit_arithmetic_operand(codegen, left, left_c, type);
-        emit(codegen, "; __auto_type _dv = ");
+        emit_formatted(codegen, "; %s _dv = ", c_type);
         emit_arithmetic_operand(codegen, right, right_c, type);
         emit_formatted(codegen, "; if (!_dv) { %s; } ", panic_call(codegen, location_node, "P0078", ""));
         if (is_unsigned) {
@@ -3501,9 +3505,9 @@ static void emit_arithmetic(CodeGen *codegen, TokenType operator, GrayType *type
      * left one runs first. */
     bool sequenced = expression_contains_call(left) || expression_contains_call(right);
     if (sequenced) {
-        emit(codegen, "({ __auto_type _ln = ");
+        emit_formatted(codegen, "({ %s _ln = ", c_type);
         emit_arithmetic_operand(codegen, left, left_c, type);
-        emit(codegen, "; __auto_type _rn = ");
+        emit_formatted(codegen, "; %s _rn = ", c_type);
         emit_arithmetic_operand(codegen, right, right_c, type);
         emit(codegen, "; ");
     }
@@ -3678,7 +3682,7 @@ static void emit_infix_expression(CodeGen *codegen, AstNode *node) {
         }
         char panic_arguments[32];
         snprintf(panic_arguments, sizeof(panic_arguments), ", (long long)_sa, %d", bits - 1);
-        emit(codegen, "({ __auto_type _sv = (");
+        emit_formatted(codegen, "({ %s _sv = (", c_type);
         emit_expression(codegen, node->data.infix.left);
         emit(codegen, "); int64_t _sa = ");
         emit_shift_amount(codegen, node->data.infix.right, bits - 1);

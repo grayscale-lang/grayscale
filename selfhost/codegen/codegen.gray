@@ -1604,7 +1604,7 @@ fn gen_shift(generator ^CodeGen, node ^ast.AstNode, operator token.TokenKind) ->
     }
     mut width_type = c_name
     if operator == token.TokenKind.BIT_SHIFT_LEFT { width_type = unsigned_name }
-    return "({ __auto_type _sv = (${gen_expr(generator, left_node)}); int64_t _sa = ${shift_amount(generator, right_node, bits - 1)}; if (_sa < 0 || _sa >= ${bits}) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0092\", \"shift amount %lld is out of range; must be in [0, %d] for this operand type\", (long long)_sa, ${bits - 1}); } (${c_name})((${width_type})(_sv) ${op_text(operator)} (int)_sa); })"
+    return "({ ${c_name} _sv = (${gen_expr(generator, left_node)}); int64_t _sa = ${shift_amount(generator, right_node, bits - 1)}; if (_sa < 0 || _sa >= ${bits}) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0092\", \"shift amount %lld is out of range; must be in [0, %d] for this operand type\", (long long)_sa, ${bits - 1}); } (${c_name})((${width_type})(_sv) ${op_text(operator)} (int)_sa); })"
 }
 
 // The wide integer type an operation on operands of these types runs in, or ""
@@ -1697,6 +1697,9 @@ fn checked_arithmetic(generator ^CodeGen, node ^ast.AstNode, type_name string, o
     if !is_unsigned && !is_signed { return "" }
     sized_minimum, sized_maximum = sized_bounds(type_name)
     is_sized = sized_maximum != ""
+    // The temporaries are declared with their type, not __auto_type: lowering that for TinyCC
+    // repeats the initializer, which doubles the C text at every level of a chain
+    c_name = ctype(generator, type_name)
     if is_division {
         what = "modulo"
         c_operator = "%"
@@ -1705,11 +1708,11 @@ fn checked_arithmetic(generator ^CodeGen, node ^ast.AstNode, type_name string, o
             c_operator = "/"
         }
         if is_unsigned {
-            return "({ __auto_type _dn = ${left}; __auto_type _dv = ${right}; if (!_dv) { gray_panic_code_at(\"${generator^.file}\", ${line}, \"P0078\", \"division by zero\"); } _dn ${c_operator} _dv; })"
+            return "({ ${c_name} _dn = ${left}; ${c_name} _dv = ${right}; if (!_dv) { gray_panic_code_at(\"${generator^.file}\", ${line}, \"P0078\", \"division by zero\"); } _dn ${c_operator} _dv; })"
         }
         mut minimum_text = "(-9223372036854775807LL - 1)"
         if is_sized { minimum_text = sized_minimum }
-        return "({ __auto_type _dn = ${left}; __auto_type _dv = ${right}; if (!_dv) { gray_panic_code_at(\"${generator^.file}\", ${line}, \"P0078\", \"division by zero\"); } if ((int64_t)_dn == ${minimum_text} && _dv == -1) { gray_panic_code_at(\"${generator^.file}\", ${line}, \"P0079\", \"%s result is too large; value exceeds the range of this type\", \"${what}\"); } _dn ${c_operator} _dv; })"
+        return "({ ${c_name} _dn = ${left}; ${c_name} _dv = ${right}; if (!_dv) { gray_panic_code_at(\"${generator^.file}\", ${line}, \"P0078\", \"division by zero\"); } if ((int64_t)_dn == ${minimum_text} && _dv == -1) { gray_panic_code_at(\"${generator^.file}\", ${line}, \"P0079\", \"%s result is too large; value exceeds the range of this type\", \"${what}\"); } _dn ${c_operator} _dv; })"
     }
     mut verb = "mul"
     if operator == token.TokenKind.PLUS { verb = "add" }
@@ -1727,7 +1730,7 @@ fn checked_arithmetic(generator ^CodeGen, node ^ast.AstNode, type_name string, o
         checked = "gray_sized_${verb}_check(${first}, ${second}, ${sized_minimum}, ${sized_maximum}, \"${type_name}\", \"${generator^.file}\", ${line})"
         if is_unsigned { checked = "gray_usized_${verb}_check(${first}, ${second}, ${sized_maximum}, \"${type_name}\", \"${generator^.file}\", ${line})" }
     }
-    if sequenced { return "({ __auto_type _ln = ${left}; __auto_type _rn = ${right}; ${checked}; })" }
+    if sequenced { return "({ ${c_name} _ln = ${left}; ${c_name} _rn = ${right}; ${checked}; })" }
     return checked
 }
 
