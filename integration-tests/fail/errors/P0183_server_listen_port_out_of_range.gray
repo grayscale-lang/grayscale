@@ -1,0 +1,14 @@
+/*
+ * Panic Test: P0183 - server.listen with a port above 65535 panics instead of
+ * listening on a different port
+ */
+
+// expect-contains: P0183
+
+import @server
+
+do main() {
+    mut router = server.add_router()
+    server.listen(router, 70000, "127.0.0.1")
+    println("unreached")
+}

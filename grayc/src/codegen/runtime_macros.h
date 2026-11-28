@@ -942,6 +942,7 @@
     X(gray_sized_sub_check) \
     X(gray_sock_close) \
     X(gray_sock_interrupt) \
+    X(gray_sock_set_errno) \
     X(gray_sock_suppress_sigpipe) \
     X(gray_sock_timeout_arg) \
     X(gray_sock_timeout_value) \

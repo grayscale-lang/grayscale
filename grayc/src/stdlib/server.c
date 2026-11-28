@@ -18,6 +18,7 @@
 #include "../runtime/net_rt.h"
 #include <pthread.h>
 #include <time.h>
+#include <errno.h>
 
 #define GRAY_SERVER_BUFFER_SIZE          65536
 #define GRAY_SERVER_REQUEST_ARENA     (64 * 1024)
@@ -535,8 +536,8 @@ void gray_server_listen_host(int64_t port, GrayString host, GrayRouter *router) 
     GrayArena *arena = get_server_arena();
     GraySocket listener = gray_net_listen(arena, port, host);
     if (listener.id == 0) {
-        fprintf(stderr, "server: failed to listen on %.*s:%lld\n", host.len, host.data, (long long)port);
-        return;
+        gray_panic_code("P0183", "server.listen: cannot listen on %.*s:%lld: %s",
+            (int)host.len, host.data, (long long)port, strerror(errno));
     }
 
     printf("Grayscale server listening on %.*s:%d\n", host.len, host.data, (int)port);

@@ -619,7 +619,8 @@
     GRAY_PANIC("P0179", "net",        "net: out of memory buffering received data") \
     GRAY_PANIC("P0180", "sqlite",     "sqlite.open: out of memory allocating the database handle") \
     GRAY_PANIC("P0181", "runtime",    "stack overflow (%d calls deep); the thread has no stack left for another call") \
-    GRAY_PANIC("P0182", "net",        "net: out of memory tracking sockets")
+    GRAY_PANIC("P0182", "net",        "net: out of memory tracking sockets") \
+    GRAY_PANIC("P0183", "server",     "server.listen: cannot listen on %.*s:%lld: %s")
 
 /* --- Warnings --- */
 #define GRAY_WARNINGS \

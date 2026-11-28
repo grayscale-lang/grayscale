@@ -422,7 +422,10 @@ GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
     }
 
     int file_descriptor = socket(AF_INET, SOCK_STREAM, 0);
-    if (file_descriptor < 0) return sock;
+    if (file_descriptor < 0) {
+        gray_sock_set_errno();
+        return sock;
+    }
 
     int option = 1;
     setsockopt(file_descriptor, SOL_SOCKET, SO_REUSEADDR, (const char *)&option, sizeof(option));
@@ -437,16 +440,16 @@ GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
 
     if (inet_pton(AF_INET, host_buffer, &addr.sin_addr) != 1) {
         gray_sock_close(file_descriptor);
+        errno = EINVAL;
         return sock;
     }
 
-    if (bind(file_descriptor, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+    if (bind(file_descriptor, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+        listen(file_descriptor, GRAY_NET_LISTEN_BACKLOG) != 0) {
+        gray_sock_set_errno();
+        int saved_errno = errno;
         gray_sock_close(file_descriptor);
-        return sock;
-    }
-
-    if (listen(file_descriptor, GRAY_NET_LISTEN_BACKLOG) != 0) {
-        gray_sock_close(file_descriptor);
+        errno = saved_errno;
         return sock;
     }
 

@@ -21,6 +21,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "win32.h"
+#include <errno.h>
 
 typedef int gray_socklen_t;
 
@@ -36,6 +37,18 @@ typedef int gray_socklen_t;
 
 #define GRAY_SEND_FLAGS 0
 static inline void gray_sock_suppress_sigpipe(int file_descriptor) { (void)file_descriptor; }
+
+/* Winsock reports a failed call through WSAGetLastError; this carries the
+ * failures a bind or listen can end with over to errno. */
+static inline void gray_sock_set_errno(void) {
+    switch (WSAGetLastError()) {
+        case WSAEADDRINUSE:    errno = EADDRINUSE; break;
+        case WSAEADDRNOTAVAIL: errno = EADDRNOTAVAIL; break;
+        case WSAEACCES:        errno = EACCES; break;
+        case WSAEMFILE:        errno = EMFILE; break;
+        default:               errno = EIO; break;
+    }
+}
 
 /* Wakes the calls other threads are blocked in on a socket being closed.
  * Returns true if the descriptor still has to be closed. Only closesocket wakes
@@ -80,6 +93,9 @@ typedef socklen_t gray_socklen_t;
 #define gray_sock_timeout_arg(timeout) (&(timeout))
 
 static inline void gray_net_startup(void) {}
+
+/* A failed socket call has already set errno. */
+static inline void gray_sock_set_errno(void) {}
 
 /* Wakes the calls other threads are blocked in on a socket being closed.
  * Returns true if the descriptor still has to be closed. shutdown wakes them,
