@@ -18,6 +18,7 @@
 #include "runtime.h"
 #include "map.h"
 #include "platform_rt.h"
+#include "atomic.h"
 #include "util/colors.h"
 #include <stdarg.h>
 #include <stdlib.h>
@@ -114,9 +115,82 @@ GrayArena *gray_arena_create(size_t initial_size) {
  * it like the root arenas. */
 static size_t gray_arena_cap = 0;
 
+/* --- Recoverable threads ---
+ * A thread that serves one unit of work, such as a server connection, marks
+ * itself recoverable. A panic on it then ends that thread instead of the
+ * process. The capped arenas it creates are tracked until destroyed, so the
+ * ones a panic leaves behind can be released. */
+typedef struct {
+    GrayArena **arenas;
+    int32_t count;
+    int32_t capacity;
+} GrayRecoverableThread;
+
+static pthread_key_t gray_recoverable_key;
+static pthread_once_t gray_recoverable_once = PTHREAD_ONCE_INIT;
+/* Zero until some thread is recoverable, so other programs skip the lookup. */
+static int32_t gray_recoverable_used = 0;
+
+static void gray_recoverable_make_key(void) {
+    pthread_key_create(&gray_recoverable_key, NULL);
+}
+
+static GrayRecoverableThread *gray_recoverable_current(void) {
+    if (!gray_atomic_load32(&gray_recoverable_used)) return NULL;
+    return (GrayRecoverableThread *)pthread_getspecific(gray_recoverable_key);
+}
+
+void gray_recoverable_thread_begin(void) {
+    pthread_once(&gray_recoverable_once, gray_recoverable_make_key);
+    gray_atomic_store32(&gray_recoverable_used, 1);
+    /* Without memory for the record, a panic keeps ending the process. */
+    pthread_setspecific(gray_recoverable_key, calloc(1, sizeof(GrayRecoverableThread)));
+}
+
+void gray_recoverable_thread_release(void) {
+    GrayRecoverableThread *thread = gray_recoverable_current();
+    if (!thread) return;
+    pthread_setspecific(gray_recoverable_key, NULL);
+    for (int32_t i = thread->count - 1; i >= 0; i--) {
+        gray_arena_destroy(thread->arenas[i], __FILE__, __LINE__);
+        free(thread->arenas[i]);
+    }
+    free(thread->arenas);
+    free(thread);
+}
+
+void gray_end_recoverable_thread(void) {
+    if (gray_recoverable_current()) pthread_exit(NULL);
+}
+
+static void gray_recoverable_track(GrayArena *arena) {
+    GrayRecoverableThread *thread = gray_recoverable_current();
+    if (!thread) return;
+    if (thread->count == thread->capacity) {
+        int32_t capacity = thread->capacity ? thread->capacity * 2 : 16;
+        GrayArena **arenas = (GrayArena **)realloc(thread->arenas, sizeof(GrayArena *) * (size_t)capacity);
+        if (!arenas) return; /* untracked: a panic would leak it */
+        thread->arenas = arenas;
+        thread->capacity = capacity;
+    }
+    thread->arenas[thread->count++] = arena;
+}
+
+static void gray_recoverable_untrack(const GrayArena *arena) {
+    GrayRecoverableThread *thread = gray_recoverable_current();
+    if (!thread) return;
+    /* Arenas are destroyed in roughly the reverse order of creation. */
+    for (int32_t i = thread->count - 1; i >= 0; i--) {
+        if (thread->arenas[i] != arena) continue;
+        thread->arenas[i] = thread->arenas[--thread->count];
+        return;
+    }
+}
+
 GrayArena *gray_capped_arena_create(size_t initial_size) {
     GrayArena *arena = gray_arena_create(initial_size);
     arena->maximum_bytes = gray_arena_cap;
+    gray_recoverable_track(arena);
     return arena;
 }
 
@@ -178,6 +252,7 @@ void gray_arena_destroy(GrayArena *arena, const char *file, int line) {
     arena->first = NULL;
     arena->current = NULL;
     arena->is_destroyed = true;
+    gray_recoverable_untrack(arena);
     /* Don't free the arena struct — keep it alive so the destroyed flag
      * can be checked if the user calls destroy again. It will be cleaned
      * up at process exit. */
@@ -530,6 +605,7 @@ static _Noreturn void gray_panic_implementation(const char *code, const char *fi
     fprintf(stderr, " %s", use_color ? COLOR_BOLD : "");
     vfprintf(stderr, format, arguments);
     fprintf(stderr, "%s\n", use_color ? COLOR_RESET : "");
+    gray_end_recoverable_thread();
     exit(1);
 }
 

@@ -166,6 +166,7 @@ void gray_builtin_assert(bool condition, GrayString message, const char *file, i
         fwrite(message.data, 1, (size_t)message.len, stderr);
     }
     fputc('\n', stderr);
+    gray_end_recoverable_thread();
     exit(1);
 }
 
@@ -180,6 +181,7 @@ void gray_builtin_panic_msg(GrayString message) {
     fprintf(stderr, "panic[P0076]: ");
     fwrite(message.data, 1, (size_t)message.len, stderr);
     fputc('\n', stderr);
+    gray_end_recoverable_thread();
     exit(1);
 }
 

@@ -1925,7 +1925,7 @@ do process_file() {
 }
 ```
 
-A runtime panic, including a failed `assert`, does not run pending `defer`/`ensure` calls.
+A runtime panic, including a failed `assert`, does not run pending `defer`/`ensure` calls. A panic ends the program, except in a `server` request handler or middleware, where it ends only that request (see [Section 9.17](#917-server-module-server)).
 
 `defer` is an alias for `ensure`. Both are valid, user's choice.
 
@@ -4442,6 +4442,8 @@ A handler returns an `HttpResponse` (see the HttpResponse Type under `@http`). T
 A request has 30 seconds in total to arrive, counted from the connection being accepted. A connection that has not sent a complete request by then is closed without a response, however slowly it is still sending, and so is one whose headers are cut short by the peer closing the connection. A request whose body ends before its declared `Content-Length` because the peer closed the connection is answered `400 Bad Request`, and one whose headers, or headers and declared body, do not fit in 64 KiB is answered `413 Payload Too Large`. No handler or middleware runs for any of these.
 
 A client that disconnects while its response is being sent ends only that connection; the server keeps serving others.
+
+A panic while a handler or middleware runs, including a call to `panic()` and a failed `assert`, ends only that request. The panic message is printed to standard error, the client receives `500 Internal Server Error`, and the server keeps serving others. The same applies to a response that panics as it is sent, such as one with CR or LF in a header. Pending `defer`/`ensure` calls of the request do not run, so a mutex or spinlock it holds stays locked, an arena it made with `mem.arena()` is not freed, and a map it was iterating with `for_each` cannot be modified again. A panic on a thread the handler spawned ends the program.
 
 #### Request Type
 

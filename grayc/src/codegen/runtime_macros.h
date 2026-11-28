@@ -98,6 +98,7 @@
     X(GRAY_RUNTIME_WINDOWS) \
     X(GRAY_SEND_FLAGS) \
     X(GRAY_SERVER_H) \
+    X(GRAY_SHUTDOWN_WRITE) \
     X(GRAY_SOCK_TIMEOUT_TYPE) \
     X(GRAY_SQLITE_H) \
     X(GRAY_STRCONV_H) \
@@ -526,6 +527,7 @@
     X(gray_encoding_to_string) \
     X(gray_encoding_url_decode) \
     X(gray_encoding_url_encode) \
+    X(gray_end_recoverable_thread) \
     X(gray_enter_func) \
     X(gray_enum_cast_check) \
     X(gray_enum_cast_check_string) \
@@ -867,6 +869,8 @@
     X(gray_random_string) \
     X(gray_random_u8) \
     X(gray_range_advance) \
+    X(gray_recoverable_thread_begin) \
+    X(gray_recoverable_thread_release) \
     X(gray_regex_ascii_class_has) \
     X(gray_regex_bracket_codepoint) \
     X(gray_regex_class_add_range) \

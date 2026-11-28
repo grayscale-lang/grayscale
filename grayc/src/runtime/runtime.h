@@ -272,6 +272,14 @@ void gray_panic_code(const char *code, const char *format, ...)
 void gray_panic_code_at(const char *file, int line, const char *code, const char *format, ...)
     __attribute__((format(printf, 4, 5), noreturn));
 
+/* --- Recoverable threads (see runtime.c) --- */
+/* Marks the calling thread: until released, a panic on it ends the thread. */
+void gray_recoverable_thread_begin(void);
+/* Unmarks the thread and destroys the capped arenas it still holds. */
+void gray_recoverable_thread_release(void);
+/* Ends the calling thread if it is marked; returns otherwise. */
+void gray_end_recoverable_thread(void);
+
 /* --- Test-runner failure hook (see runtime/test.c) ---
  * While a #test function is executing under `gray test`, gray_test_active is
  * true and any panic or failed assert is redirected here instead of exit(1):

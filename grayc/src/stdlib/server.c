@@ -246,6 +246,7 @@ static bool parse_request(GrayArena *arena, const char *data, int data_length,
 typedef struct {
     int client_descriptor;
     GrayRouter *router;
+    GrayArena *arena; /* the request's arena */
 } ConnCtx;
 
 /* Sends the whole buffer, looping over partial sends. Returns false on error,
@@ -262,7 +263,8 @@ static bool send_all(int descriptor, const char *data, size_t length) {
     return true;
 }
 
-static void *cleanup_connection(ConnCtx *connection_context, GrayArena *arena) {
+static void cleanup_connection(ConnCtx *connection_context) {
+    GrayArena *arena = connection_context->arena;
     gray_default_arena = NULL;
     gray_arena_destroy(gray_heap_arena, __FILE__, __LINE__);
     free(gray_heap_arena);
@@ -272,16 +274,17 @@ static void *cleanup_connection(ConnCtx *connection_context, GrayArena *arena) {
     gray_arena_destroy(arena, __FILE__, __LINE__);
     free(arena);
     gray_atomic_sub32(&active_connections, 1);
-    return NULL;
 }
 
-/* A handler that fails under `gray test` ends its thread; this releases the
- * connection so the client is not left waiting on it. */
+/* A panic while serving a request ends its thread, as does a failure under
+ * `gray test`. Nothing has been sent at that point, so the client is told the
+ * server failed, and the connection is released. */
 static void abandon_connection(void *argument) {
     ConnCtx *connection_context = (ConnCtx *)argument;
-    gray_sock_close(connection_context->client_descriptor);
-    free(connection_context);
-    gray_atomic_sub32(&active_connections, 1);
+    gray_recoverable_thread_release();
+    const char *error_text = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    send_all(connection_context->client_descriptor, error_text, strlen(error_text));
+    cleanup_connection(connection_context);
 }
 
 /* True for a header the server writes itself, so one in the response's
@@ -416,16 +419,9 @@ static int64_t receive_request(int client_descriptor, char *buffer, int capacity
     return total;
 }
 
-static void *handle_connection(void *argument) {
-    ConnCtx *connection_context = (ConnCtx *)argument;
-    GrayArena *arena = gray_capped_arena_create(GRAY_SERVER_REQUEST_ARENA); /* 64KB per request */
-    /* The handler and middleware allocate in this thread's default arena, and
-     * a handler's returned response is copied into it; it lives until the
-     * response has been sent. */
-    gray_default_arena = arena;
-    /* new() allocates from the thread's heap arena, which this thread does not
-     * inherit from main; it lives until the connection is cleaned up. */
-    gray_heap_arena = gray_capped_arena_create(GRAY_SERVER_REQUEST_ARENA);
+/* Reads one request from the connection, runs it and sends the response. */
+static void serve_request(ConnCtx *connection_context) {
+    GrayArena *arena = connection_context->arena;
 
     /* Receive request data */
     char buffer[GRAY_SERVER_BUFFER_SIZE];
@@ -436,11 +432,9 @@ static void *handle_connection(void *argument) {
             : "HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         send_all(connection_context->client_descriptor, error_text, strlen(error_text));
         drain_connection(connection_context->client_descriptor, buffer, (int)sizeof(buffer));
-        return cleanup_connection(connection_context, arena);
+        return;
     }
-    if (bytes_received <= 0) {
-        return cleanup_connection(connection_context, arena);
-    }
+    if (bytes_received <= 0) return;
 
     /* Parse request */
     GrayRequest request;
@@ -459,7 +453,7 @@ static void *handle_connection(void *argument) {
             memchr(request.method.data, '\0', request.method.len) || memchr(request.path.data, '\0', request.path.len)) {
             const char *error_text = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             send_all(connection_context->client_descriptor, error_text, strlen(error_text));
-            return cleanup_connection(connection_context, arena);
+            return;
         }
 
         /* Find matching route */
@@ -469,7 +463,6 @@ static void *handle_connection(void *argument) {
         memcpy(path_buffer, request.path.data, request.path.len);
         path_buffer[request.path.len] = '\0';
 
-        pthread_cleanup_push(abandon_connection, connection_context);
         for (int i = 0; i < connection_context->router->count; i++) {
             GrayRoute *route = &connection_context->router->routes[i];
             if (strcmp(route->method, method_buffer) == 0 &&
@@ -483,7 +476,6 @@ static void *handle_connection(void *argument) {
         for (int i = 0; i < connection_context->router->middleware_count; i++) {
             connection_context->router->middlewares[i](&request, &resp);
         }
-        pthread_cleanup_pop(0);
     }
 
     /* Build HTTP response with optional CORS headers */
@@ -517,7 +509,26 @@ static void *handle_connection(void *argument) {
     if (send_all(connection_context->client_descriptor, response_head, (size_t)head_length)) {
         send_all(connection_context->client_descriptor, resp.body.data, (size_t)resp.body.len);
     }
-    return cleanup_connection(connection_context, arena);
+}
+
+static void *handle_connection(void *argument) {
+    ConnCtx *connection_context = (ConnCtx *)argument;
+    /* The handler and middleware allocate in this thread's default arena, and
+     * a handler's returned response is copied into it; it lives until the
+     * response has been sent. */
+    connection_context->arena = gray_capped_arena_create(GRAY_SERVER_REQUEST_ARENA); /* 64KB per request */
+    gray_default_arena = connection_context->arena;
+    /* new() allocates from the thread's heap arena, which this thread does not
+     * inherit from main; it lives until the connection is cleaned up. */
+    gray_heap_arena = gray_capped_arena_create(GRAY_SERVER_REQUEST_ARENA);
+
+    pthread_cleanup_push(abandon_connection, connection_context);
+    gray_recoverable_thread_begin();
+    serve_request(connection_context);
+    gray_recoverable_thread_release();
+    pthread_cleanup_pop(0);
+    cleanup_connection(connection_context);
+    return NULL;
 }
 
 void gray_server_listen_host(int64_t port, GrayString host, GrayRouter *router) {
