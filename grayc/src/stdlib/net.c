@@ -421,6 +421,24 @@ GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
         return sock;
     }
 
+    char host_buffer[GRAY_NET_HOST_BUFFER_SIZE];
+    net_host_cstring(host, host_buffer, sizeof(host_buffer));
+
+    struct addrinfo hints, *address_results;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+
+    /* Some resolvers answer an empty host with every local address. */
+    if (host.len == 0 || getaddrinfo(host_buffer, NULL, &hints, &address_results) != 0) {
+        errno = ENOENT; /* the host did not resolve; getaddrinfo leaves errno alone */
+        return sock;
+    }
+
+    struct sockaddr_in addr = *(struct sockaddr_in *)address_results->ai_addr;
+    addr.sin_port = htons((uint16_t)port);
+    freeaddrinfo(address_results);
+
     int file_descriptor = socket(AF_INET, SOCK_STREAM, 0);
     if (file_descriptor < 0) {
         gray_sock_set_errno();
@@ -429,20 +447,6 @@ GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
 
     int option = 1;
     setsockopt(file_descriptor, SOL_SOCKET, SO_REUSEADDR, (const char *)&option, sizeof(option));
-
-    char host_buffer[GRAY_NET_HOST_BUFFER_SIZE];
-    net_host_cstring(host, host_buffer, sizeof(host_buffer));
-
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons((uint16_t)port);
-
-    if (inet_pton(AF_INET, host_buffer, &addr.sin_addr) != 1) {
-        gray_sock_close(file_descriptor);
-        errno = EINVAL;
-        return sock;
-    }
 
     if (bind(file_descriptor, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
         listen(file_descriptor, GRAY_NET_LISTEN_BACKLOG) != 0) {

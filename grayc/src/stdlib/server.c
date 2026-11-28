@@ -662,7 +662,8 @@ void gray_server_listen_host(int64_t port, GrayString host, GrayRouter *router) 
     GraySocket listener = gray_net_listen(arena, port, host);
     if (listener.id == 0) {
         gray_panic_code("P0183", "server.listen: cannot listen on %.*s:%lld: %s",
-            (int)host.len, host.data, (long long)port, strerror(errno));
+            (int)host.len, host.data, (long long)port,
+            errno == ENOENT ? "the host did not resolve" : strerror(errno));
     }
 
     printf("Grayscale server listening on %.*s:%d\n", host.len, host.data, (int)port);

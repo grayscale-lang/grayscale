@@ -37,7 +37,7 @@ typedef struct {
  *@module net
  *@group Server
  *@sig listen(port i64, host string = "0.0.0.0") -> (Listener, Error)
- *@desc Opens a TCP listener on port, bound to host. Pass a host to bind a specific interface, e.g. listen(8080, "127.0.0.1"); the default "0.0.0.0" binds all interfaces. port must be 0 to 65535, where 0 picks a free port; any other port returns an InvalidInput Error. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
+ *@desc Opens a TCP listener on port, bound to host. host is an IPv4 address or a hostname, which binds its first IPv4 address, e.g. listen(8080, "localhost"); the default "0.0.0.0" binds all interfaces. A host that does not resolve, including an empty one, returns a NotFound Error. port must be 0 to 65535, where 0 picks a free port; any other port returns an InvalidInput Error. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
  *@example
  *   import @net
  *   mut listener, err = net.listen(8080)

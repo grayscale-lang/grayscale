@@ -4424,7 +4424,7 @@ An HTTP server module with dynamic handlers and path parameters.
 |----------|-----------|-------------|
 | `add_router` | `() -> Router` | Create a new router |
 | `add_route` | `(router Router, method string, path string, handler func(HttpRequest) -> HttpResponse)` | Add a route with handler function |
-| `listen` | `(router Router, port i64, host string = "0.0.0.0")` | Start HTTP server on port, bound to host (default `"0.0.0.0"`); blocks until killed. If it cannot listen (the port is in use or outside 0 to 65535, permission is denied, or the host is invalid) it panics with P0183, naming the system's reason |
+| `listen` | `(router Router, port i64, host string = "0.0.0.0")` | Start HTTP server on port, bound to host (default `"0.0.0.0"`), which takes the same forms as in `net.listen`; blocks until killed. If it cannot listen (the port is in use or outside 0 to 65535, permission is denied, or the host does not resolve) it panics with P0183, naming the system's reason |
 | `cors` | `(router Router, origin string)` | Enable CORS with the given origin |
 | `add_middleware` | `(router Router, middleware func(^HttpRequest, ^HttpResponse))` | Register a middleware function |
 
@@ -4534,7 +4534,7 @@ TCP sockets and DNS resolution.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `connect` | `(host string, port i64) -> (Socket, Error)` | Connect to a remote host on a port from 1 to 65535; any other port is `InvalidInput` — always use destructuring |
-| `listen` | `(port i64, host string = "0.0.0.0") -> (Listener, Error)` | Listen for incoming connections on a port, bound to host (default: all interfaces). The port is 0 to 65535, where 0 picks a free one; any other port is `InvalidInput` — always use destructuring |
+| `listen` | `(port i64, host string = "0.0.0.0") -> (Listener, Error)` | Listen for incoming connections on a port, bound to host (default: all interfaces). The host is an IPv4 address or a hostname, which binds its first IPv4 address; one that does not resolve, including an empty one, is `NotFound`. The port is 0 to 65535, where 0 picks a free one; any other port is `InvalidInput` — always use destructuring |
 | `accept` | `(listener Listener) -> (Socket, Error)` | Accept an incoming connection — always use destructuring |
 | `send` | `(sock Socket, data string) -> (i64, Error)` | Send all of `data` over a socket, looping over short writes; returns `len(data)` on success, or the bytes written so far with an Error — always use destructuring |
 | `receive` | `(sock Socket, max_bytes i64) -> (string, Error)` | Receive up to `max_bytes` bytes from a socket — always use destructuring |
