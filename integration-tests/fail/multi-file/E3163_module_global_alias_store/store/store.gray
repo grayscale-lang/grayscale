@@ -1,0 +1,9 @@
+const Box struct {
+    p ^i64
+}
+
+mut G ^Box = nil
+
+do setup() {
+    G = new(Box)
+}

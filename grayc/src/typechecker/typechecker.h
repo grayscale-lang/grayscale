@@ -177,6 +177,10 @@ typedef struct {
      * result of another function that does. */
     bool can_return_const_pointer;
 
+    /* returned_global_name: a module-level variable whose memory a returned
+     * value can reach, or NULL. */
+    const char *returned_global_name;
+
     /* Pointer checker: cross-function @mem summary, filled lazily by
      * pointer_checker_ensure_mem_summary(). mem_state: 0 = not computed, 1 = in progress,
      * 2 = done.

@@ -1207,6 +1207,8 @@ typedef struct {
     const char **names;
     int count;
     int capacity;
+    /* A module-level variable whose memory one of them reaches, or NULL. */
+    const char *global_name;
 } TracedLocals;
 static bool assign_target_outlives_locals(TypeChecker *checker, AstNode *target);
 static GrayType *const_walk_expression_type(TypeChecker *checker, AstNode *expression);
@@ -1691,6 +1693,75 @@ static void record_parameter_escape(FunctionSignature *function_signature, unsig
                                 signed char destination, const char *global_name);
 static unsigned long long local_pointer_parameter_bits(TypeChecker *checker, FunctionSignature *function_signature,
                                         AstNode *body, const char *name, TracedLocals *traced);
+static Symbol *qualified_module_symbol(TypeChecker *checker, AstNode *expression);
+
+/* The symbol `name` is declared as at module level, or NULL. */
+static Symbol *module_level_symbol(TypeChecker *checker, const char *name) {
+    Scope *scope = checker->current_scope;
+    while (scope && scope->parent) scope = scope->parent;
+    return scope && name && is_module_level_variable(checker, name) ? scope_lookup_local(scope, name) : NULL;
+}
+
+/* True when `root`, read in the current scope, is a module-level variable and
+ * not a local that hides one. */
+static bool is_global_root(TypeChecker *checker, const char *root) {
+    Symbol *symbol = module_level_symbol(checker, root);
+    return symbol && scope_lookup(checker->current_scope, root) == symbol;
+}
+
+/* The first name of `place` when it starts at a module-level variable, written
+ * bare or as `module.name`, else NULL. */
+static const char *global_place_root(TypeChecker *checker, AstNode *place) {
+    for (AstNode *current = place; current;) {
+        if (qualified_module_symbol(checker, current)) return escape_root_name(current);
+        if (current->kind == NODE_LABEL)
+            return is_global_root(checker, current->data.label.value) ? current->data.label.value : NULL;
+        if (current->kind == NODE_MEMBER_EXPRESSION) current = current->data.member.object;
+        else if (current->kind == NODE_INDEX_EXPRESSION) current = current->data.index_expression.left;
+        else if (current->kind == NODE_POSTFIX_EXPRESSION && current->data.postfix.operator == TOKEN_CARET)
+            current = current->data.postfix.left;
+        else return NULL;
+    }
+    return NULL;
+}
+
+/* True when `root`, written in `body`, names a module-level variable. */
+static bool names_global_in_function(TypeChecker *checker, FunctionSignature *function_signature,
+                                     AstNode *body, const char *root) {
+    return escape_destination_for_root(checker, function_signature, root, body) == PARAMETER_ESCAPE_GLOBAL;
+}
+
+/* The type of a place rooted at a module-level variable, read from the
+ * declarations alone, or NULL when it cannot be told. */
+static GrayType *global_place_type(TypeChecker *checker, AstNode *place) {
+    if (!place) return NULL;
+    if (place->kind == NODE_LABEL) {
+        Symbol *symbol = module_level_symbol(checker, place->data.label.value);
+        return symbol ? symbol->type : NULL;
+    }
+    if (place->kind == NODE_MEMBER_EXPRESSION) {
+        Symbol *member_symbol = qualified_module_symbol(checker, place);
+        if (member_symbol) return member_symbol->type;
+        GrayType *base = global_place_type(checker, place->data.member.object);
+        if (!base) return NULL;
+        const char *struct_name = base->kind == TYPE_KIND_POINTER ? base->element_type
+                                : base->kind == TYPE_KIND_STRUCT ? base->name : NULL;
+        return struct_name ? struct_field_type(checker, struct_name, place->data.member.member) : NULL;
+    }
+    if (place->kind == NODE_INDEX_EXPRESSION) {
+        GrayType *base = global_place_type(checker, place->data.index_expression.left);
+        if (!base) return NULL;
+        const char *element = base->kind == TYPE_KIND_ARRAY ? base->element_type
+                            : base->kind == TYPE_KIND_MAP ? base->value_type : NULL;
+        return element ? typechecker_type_from_name(checker, element) : NULL;
+    }
+    if (place->kind == NODE_POSTFIX_EXPRESSION && place->data.postfix.operator == TOKEN_CARET) {
+        GrayType *base = global_place_type(checker, place->data.postfix.left);
+        return base && base->kind == TYPE_KIND_POINTER && base->element_type
+            ? typechecker_type_from_name(checker, base->element_type) : NULL;
+    }
+    return NULL;
+}
 
 /* The parameters whose memory a pointer bound from `value` can reach. */
 static unsigned long long value_pointer_parameter_bits(TypeChecker *checker, FunctionSignature *function_signature,
@@ -1700,15 +1771,21 @@ static unsigned long long value_pointer_parameter_bits(TypeChecker *checker, Fun
         AstNode *function_node = value->data.call.function;
         if (function_node && function_node->kind == NODE_LABEL && value->data.call.argument_count == 1) {
             const char *name = function_node->data.label.value;
-            if (strcmp(name, "addr") == 0 || strcmp(name, "raw") == 0 || strcmp(name, "ref") == 0 ||
-                strcmp(name, "copy") == 0)
+            bool takes_address = strcmp(name, "addr") == 0 || strcmp(name, "raw") == 0 || strcmp(name, "ref") == 0;
+            if (takes_address || strcmp(name, "copy") == 0) {
+                const char *addressed = escape_root_name(value->data.call.arguments[0]);
+                if (takes_address && (names_global_in_function(checker, function_signature, body, addressed) ||
+                                      global_place_root(checker, value->data.call.arguments[0])))
+                    traced->global_name = addressed;
                 return value_pointer_parameter_bits(checker, function_signature, body,
                                                     value->data.call.arguments[0], traced);
+            }
         }
         FunctionSignature *callee = resolve_call_signature_in_body(checker, body, value);
         if (callee == function_signature) return 0;
         /* A variant or stdlib call has no summary: any argument may be in it. */
         unsigned long long returned = callee ? returns_parameter_address_of(checker, callee) : ~0ull;
+        if (callee && callee->returned_global_name) traced->global_name = callee->returned_global_name;
         unsigned long long bits = 0;
         for (int i = 0; i < value->data.call.argument_count && i < MAX_TRACKED_PARAMETERS; i++)
             if ((returned >> i) & 1)
@@ -1735,6 +1812,12 @@ static unsigned long long value_pointer_parameter_bits(TypeChecker *checker, Fun
     for (int i = 0; i < parameter_count && i < MAX_TRACKED_PARAMETERS; i++) {
         if (!parameters[i].name || strcmp(parameters[i].name, root) != 0) continue;
         return 1ull << i;
+    }
+    /* A pointer read out of a global points into memory that outlives every call. */
+    if (names_global_in_function(checker, function_signature, body, root) ||
+        global_place_root(checker, value)) {
+        GrayType *type = global_place_type(checker, value);
+        if (type && type->kind == TYPE_KIND_POINTER) traced->global_name = root;
     }
     return local_pointer_parameter_bits(checker, function_signature, body, root, traced);
 }
@@ -1824,6 +1907,14 @@ static void record_escape_into_place(TypeChecker *checker, FunctionSignature *fu
                                      AstNode *place, bool through_pointer, AstNode *body,
                                      unsigned long long bits) {
     if (!bits) return;
+    /* `addr(GLOBAL)` as the receiver stores into the global itself. */
+    if (place->kind == NODE_CALL_EXPRESSION && place->data.call.function->kind == NODE_LABEL &&
+        (strcmp(place->data.call.function->data.label.value, "addr") == 0 ||
+         strcmp(place->data.call.function->data.label.value, "raw") == 0) &&
+        place->data.call.argument_count == 1 &&
+        names_global_in_function(checker, function_signature, body,
+                                 escape_root_name(place->data.call.arguments[0])))
+        place = place->data.call.arguments[0];
     const char *root = escape_root_name(place);
     signed char destination = escape_destination_for_root(checker, function_signature, root, body);
     if (destination != PARAMETER_ESCAPE_NONE) {
@@ -1835,6 +1926,8 @@ static void record_escape_into_place(TypeChecker *checker, FunctionSignature *fu
     TracedLocals traced = {0};
     unsigned long long reached = local_pointer_parameter_bits(checker, function_signature, body, root, &traced);
     free(traced.names);
+    if (traced.global_name)
+        record_parameter_escape(function_signature, bits, PARAMETER_ESCAPE_GLOBAL, traced.global_name);
     for (int i = 0; i < MAX_TRACKED_PARAMETERS; i++)
         if ((reached >> i) & 1) record_parameter_escape(function_signature, bits, (signed char)i, NULL);
 }
@@ -2269,6 +2362,11 @@ static void escape_walk(TypeChecker *checker, FunctionSignature *function_signat
             if (return_expression_points_to_const(checker, function_signature, body,
                                             node->data.return_statement.values[i]))
                 function_signature->can_return_const_pointer = true;
+            TracedLocals traced = {0};
+            value_pointer_parameter_bits(checker, function_signature, body,
+                                         node->data.return_statement.values[i], &traced);
+            free(traced.names);
+            if (traced.global_name) function_signature->returned_global_name = traced.global_name;
             escape_walk(checker, function_signature, body, node->data.return_statement.values[i]);
         }
         break;
@@ -2292,6 +2390,7 @@ static void ensure_escape_summary(TypeChecker *checker, FunctionSignature *funct
     function_signature->passes_parameter_to_extern = 0;
     function_signature->writes_through_parameter = 0;
     function_signature->can_return_const_pointer = false;
+    function_signature->returned_global_name = NULL;
     AstNode *body = (function_signature->declaration && function_signature->declaration->kind == NODE_FUNCTION_DECLARATION)
                     ? function_signature->declaration->data.function_declaration.body : NULL;
     if (body && function_signature->declaration->data.function_declaration.parameter_count <= 64) {
@@ -16225,7 +16324,8 @@ static bool value_reaches_caller_memory(TypeChecker *checker, AstNode *value) {
         if (callee && callee->kind == NODE_LABEL && value->data.call.argument_count == 1) {
             const char *name = callee->data.label.value;
             if (strcmp(name, "addr") == 0 || strcmp(name, "raw") == 0 || strcmp(name, "ref") == 0)
-                return assign_target_outlives_locals(checker, value->data.call.arguments[0]);
+                return assign_target_outlives_locals(checker, value->data.call.arguments[0]) ||
+                       global_place_root(checker, value->data.call.arguments[0]) != NULL;
             if (strcmp(name, "copy") == 0)
                 return value_reaches_caller_memory(checker, value->data.call.arguments[0]);
         }
@@ -16240,6 +16340,7 @@ static bool value_reaches_caller_memory(TypeChecker *checker, AstNode *value) {
                    any_value_reaches_caller_memory(checker, value->data.call.arguments,
                                                    value->data.call.argument_count);
         unsigned long long bits = returns_parameter_address_of(checker, signature);
+        if (signature->returned_global_name) return true;
         for (int i = 0; i < value->data.call.argument_count && i < MAX_TRACKED_PARAMETERS; i++)
             if (((bits >> i) & 1) && value_reaches_caller_memory(checker, value->data.call.arguments[i]))
                 return true;
@@ -16252,9 +16353,9 @@ static bool value_reaches_caller_memory(TypeChecker *checker, AstNode *value) {
         /* Only a variable's value: `Color.RED` names a type, and resolving
          * it as one would report E3100. */
         const char *root = escape_root_name(value);
-        return root && scope_lookup(checker->current_scope, root) &&
-               type_can_hold_pointer(const_walk_expression_type(checker, value)) &&
-               pointee_outlives_locals(checker, value);
+        if (!root || !type_can_hold_pointer(const_walk_expression_type(checker, value))) return false;
+        return global_place_root(checker, value) != NULL ||
+               (scope_lookup(checker->current_scope, root) && pointee_outlives_locals(checker, value));
     }
     default:
         return false;
@@ -16283,7 +16384,7 @@ static void premark_loop_caller_memory(TypeChecker *checker, AstNode *loop) {
             if (symbol->points_to_caller_memory || !type_can_hold_pointer(symbol->type)) continue;
             TracedLocals traced = {0};
             if (bound_parameter_bits(checker, signature, declaration->data.function_declaration.body,
-                                     loop, symbol->name, &traced))
+                                     loop, symbol->name, &traced) || traced.global_name)
                 symbol->points_to_caller_memory = true;
             free(traced.names);
         }
@@ -19182,7 +19283,8 @@ static void check_when_statement(TypeChecker *checker, AstNode *node) {
                                      * approximation as field_mem_arena above. */
                                     binding_symbol->points_to_caller_memory =
                                         type_can_hold_pointer(binding_symbol->type) &&
-                                        subject_symbol->points_to_caller_memory;
+                                        (subject_symbol->points_to_caller_memory ||
+                                         global_place_root(checker, node->data.when_statement.value));
                                     if (subject_symbol->field_origin_depth) {
                                         binding_symbol->origin_depth = subject_symbol->field_origin_depth;
                                         binding_symbol->origin_name  = subject_symbol->field_origin_name;

@@ -1,0 +1,17 @@
+/*
+ * Error Test: E3163 - a local's address stored through a copy of another module's global pointer
+ * Expected: E3163 error
+ */
+
+import "./store"
+
+do leak() {
+    mut x i64 = 7
+    mut view = store.G
+    view.p = addr(x)
+}
+
+do main() {
+    store.setup()
+    leak()
+}

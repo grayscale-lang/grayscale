@@ -1,0 +1,26 @@
+/*
+ * Error Test: E3163 - a local's address stored through a global returned by a function
+ * Expected: E3163 error
+ */
+
+const Box struct {
+    p ^i64
+}
+
+mut G ^Box = nil
+
+do get() -> ^Box {
+    return G
+}
+
+do leak() {
+    mut x i64 = 7
+    mut view = get()
+    view.p = addr(x)
+}
+
+do main() {
+    G = new(Box)
+    leak()
+    println(G.p^)
+}
