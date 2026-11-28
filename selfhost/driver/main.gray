@@ -1613,6 +1613,7 @@ fn c_compile_flags(opts Options, c_compiler string, is_command bool, tinycc bool
         if ccompile.banner_is_gcc(banner) { optimization_level = "-O3" }
     }
     arrays.append(flags, optimization_level)
+    arrays.append(flags, ccompile.FP_CONTRACT_FLAG)
     // The generated C nests brackets for each operator of an expression, so a long one passes
     // Clang's default limit of 256
     if strings.contains(banner, "clang") { arrays.append(flags, "-fbracket-depth=${CLANG_BRACKET_DEPTH}") }

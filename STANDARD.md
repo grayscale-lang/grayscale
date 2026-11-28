@@ -363,6 +363,8 @@ A float literal with no other type to take is an `f64`. Use `f32` when interfaci
 
 Division by zero with floating-point operands produces a runtime panic. However, special IEEE 754 values (`NaN`, `Infinity`, `-Infinity`) can appear through stdlib math functions (e.g., edge cases in trigonometric or logarithmic functions). Use `math.is_nan()`, `math.is_infinite()`, and `math.is_finite()` to check for these values.
 
+Every `f32` and `f64` operation is rounded on its own: a multiply followed by an add or subtract is never fused into one step, so a program prints the same result under every C compiler. Use `math.fma()` to ask for a fused multiply-add.
+
 ```gray
 mut pi f64 = 3.14159
 mut ratio f32 = 0.5

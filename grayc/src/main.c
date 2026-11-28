@@ -471,6 +471,10 @@ static void c_compiler_banner(const char *c_compiler, bool is_command, char *ban
     arena_destroy(arena);
 }
 
+/* Clang otherwise fuses a multiply and an add into one instruction, which
+ * rounds once, so f32 and f64 results would differ from GCC's and TinyCC's. */
+#define FP_CONTRACT_FLAG "-ffp-contract=off"
+
 /* GCC runs array-heavy loops about 25% faster at -O3 than at -O2 and Clang does
  * not, so GCC gets -O3 by default. Asks the compiler itself, since on macOS
  * /usr/bin/gcc is Clang. */
@@ -540,8 +544,8 @@ static bool ensure_runtime_archive(const char *c_compiler, bool is_command, cons
     const bool is_gcc = c_compiler_banner_is_gcc(banner);
     const char *const key_parts[] = {c_compiler, banner, runtime_directory,
                                      uses_zig_archiver ? "zig-ar" : uses_tinycc_archiver ? "tcc-ar" : "",
-                                     is_gcc ? "-O3" : ""};
-    for (size_t part = 0; part < 5; part++)
+                                     is_gcc ? "-O3" : "", FP_CONTRACT_FLAG};
+    for (size_t part = 0; part < 6; part++)
         for (const char *cursor = key_parts[part]; *cursor; cursor++)
             key = (key ^ (unsigned char)*cursor) * 1099511628211ULL;
     char cache_directory[PATH_BUFFER_SIZE];
@@ -596,6 +600,7 @@ static bool ensure_runtime_archive(const char *c_compiler, bool is_command, cons
         argument_vector_push(&compile, "-D_POSIX_C_SOURCE=200809L");
         argument_vector_push(&compile, "-D_DARWIN_C_SOURCE");
         argument_vector_push(&compile, is_gcc ? "-O3" : "-O2");
+        argument_vector_push(&compile, FP_CONTRACT_FLAG);
         argument_vector_push(&compile, "-w");
         argument_vector_push(&compile, "-ffunction-sections");
         argument_vector_push(&compile, "-fdata-sections");
@@ -2843,6 +2848,7 @@ int main(int argc, char **argv) {
     if (!optimization_level)
         optimization_level = c_compiler_banner_is_gcc(compiler_banner) ? "-O3" : "-O2";
     argument_vector_push(&c_compiler_arguments, optimization_level);
+    argument_vector_push(&c_compiler_arguments, FP_CONTRACT_FLAG);
     /* The generated C nests brackets for each operator of an expression, so a
      * long one passes Clang's default limit of 256. */
     if (strstr(compiler_banner, "clang"))

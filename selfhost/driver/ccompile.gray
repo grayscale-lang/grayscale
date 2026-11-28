@@ -150,6 +150,10 @@ fn c_compiler_banner(c_compiler string, is_command bool) -> string {
     return lines[0]
 }
 
+// Clang otherwise fuses a multiply and an add into one instruction, which rounds once, so f32
+// and f64 results would differ from GCC's and TinyCC's.
+const FP_CONTRACT_FLAG string = "-ffp-contract=off"
+
 // GCC runs array-heavy loops about 25% faster at -O3 than at -O2 and Clang does not, so GCC gets
 // -O3 by default. Asks the compiler itself, since on macOS /usr/bin/gcc is Clang.
 fn banner_is_gcc(banner string) -> bool {
@@ -234,7 +238,7 @@ fn ensure_runtime_archive(c_compiler string, is_command bool, runtime_directory 
     if uses_zig_archiver { archiver_part = "zig-ar" } or uses_tinycc_archiver { archiver_part = "tcc-ar" }
     mut optimization_part string = ""
     if gcc_compiler { optimization_part = "-O3" }
-    key = archive_key({c_compiler, banner, runtime_directory, archiver_part, optimization_part})
+    key = archive_key({c_compiler, banner, runtime_directory, archiver_part, optimization_part, FP_CONTRACT_FLAG})
     cache_directory = private_cache_directory()
     if cache_directory == "" { return RuntimeArchive{archive_file: "", is_usable: false} }
     archive_path string = join_path(cache_directory, "gray-runtime-${hex_digits(key)}.a")
@@ -271,7 +275,7 @@ fn ensure_runtime_archive(c_compiler string, is_command bool, runtime_directory 
         mut compile_arguments [string] = arrays.slice(words, 1, len(words))
         optimization string = "-O2"
         if gcc_compiler { optimization = "-O3" }
-        for_each flag in {"-c", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-D_DARWIN_C_SOURCE", optimization, "-w", "-ffunction-sections", "-fdata-sections", "-I", runtime_directory, "-o", object_path, join_path(runtime_directory, source)} {
+        for_each flag in {"-c", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-D_DARWIN_C_SOURCE", optimization, FP_CONTRACT_FLAG, "-w", "-ffunction-sections", "-fdata-sections", "-I", runtime_directory, "-o", object_path, join_path(runtime_directory, source)} {
             arrays.append(compile_arguments, flag)
         }
         compile_result, compile_error = os.exec(words[0], compile_arguments)
