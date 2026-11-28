@@ -105,7 +105,7 @@ If you are on 0.14.1 or earlier, `gray update` cannot see experimental builds. D
 
 ### Build from source
 
-Requires a C11 compiler with GNU extensions: GCC 11+, Clang 14+, or TinyCC 0.9.27+. Grayscale uses the first of `cc`, `gcc`, or `clang` it finds. Pass `--cc <compiler>` to `gray` or `gray build` to choose another for one run (`gray main.gray --cc tcc`), or set `GRAY_CC` or `CC`. `--cc` takes precedence over both. `GRAY_CC` is the compiler `gray` uses for `.gray` programs; `CC` is the compiler `make` uses to build the runtime library, and `gray` falls back to it only when `GRAY_CC` is unset (`CC=clang GRAY_CC=gcc make selfhost build`).
+Requires a C11 compiler with GNU extensions: GCC 11+, Clang 14+, or TinyCC 0.9.27+. Grayscale uses the first of `cc`, `gcc`, or `clang` it finds. Pass `--cc <compiler>` to `gray` or `gray build` to choose another for one run (`gray main.gray --cc tcc`), or set `GRAY_CC` or `CC`. `--cc` takes precedence over both. `GRAY_CC` is the compiler `gray` uses for `.gray/.grayscale` programs; `CC` is the compiler `make` uses to build the runtime library, and `gray` falls back to it only when `GRAY_CC` is unset (`CC=clang GRAY_CC=gcc make selfhost build`).
 
 Targets that need a compiler take its name first: `make selfhost <target>` uses the compiler written in Grayscale, which is the one to use. Run `make help` to list the make targets, or `make help TARGET=build` to see what one target does and which variables it reads.
 

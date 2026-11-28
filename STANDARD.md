@@ -36,7 +36,7 @@ Grayscale is a programming language for software that's simple to write and safe
 
 - **Simplicity** — Readable, opinionated syntax — bitwise and membership operators are real keywords (`bit_and`, `bit_xor`, `not_in`), not punctuation — with familiar per-file aliases (`fn`, `switch`/`case`, `elif`/`else`, `while`, `defer`) for devs who prefer them. Helpful compile-time errors & warnings and runtime panics. Useful CLI commands like `gray man`, `gray check`, `gray new`, and `gray watch`.
 - **Flexibility** — Build scripts and dev tooling, cross-platform CLI utilities, HTTP/JSON backend services, SQLite-backed apps, network daemons, and batch data processing, or learning systems programming fundamentals.
-- **Modularity** — Beyond a small builtin core, everything else needs an import. Stdlib modules, your own `.gray` files, and C headers can all be imported.
+- **Modularity** — Beyond a small builtin core, everything else needs an import. Stdlib modules, your own `.gray/.grayscale` files, and C headers can all be imported.
 - **Safety** — An automatic scope-based arena management memory model, bounds-checked arrays, strings, and maps, overflow-checked arithmetic, division-by-zero protection, nil pointer checks, stack depth guards, no implicit narrowing, **NO** pointer arithmetic. The guardrails are on unless you explicitly opt in to unsafe operations like raw pointers (`raw()`), manual memory management (`@mem`), threading (`@threads`), wrapping arithmetic (`wrap_add()`), or C interop (`extern import`)
 
 ---
@@ -2578,10 +2578,10 @@ do test_add_zero() {
 Running tests:
 
 ```
-gray test                Run every #test function in .gray files under the current directory (recursive)
-gray test file.gray      Run the #test functions in one file
-gray test ./src          Run the #test functions in the .gray files directly inside a directory
-gray test ./src/...      Run the #test functions in every .gray file under a directory (recursive)
+gray test                        Run every #test function in .gray/.grayscale files under the current directory (recursive)
+gray test file.gray/.grayscale   Run the #test functions in one file
+gray test ./src                  Run the #test functions in the .gray/.grayscale files directly inside a directory
+gray test ./src/...              Run the #test functions in every .gray/.grayscale file under a directory (recursive)
 ```
 
 A failed `assert`, any runtime panic, or a call to `exit` inside a `#test`
@@ -3052,7 +3052,7 @@ The type argument may be written bare or module-qualified. A module-qualified na
 
 ### 8.1 Module Identity
 
-Module identity is determined by the filesystem; there are no `module` declarations. A file's module name is its filename minus the `.gray` extension. A directory's module name is its directory name.
+Module identity is determined by the filesystem; there are no `module` declarations. A file's module name is its filename minus the `.gray/.grayscale` extension. A directory's module name is its directory name.
 
 ```
 project/
@@ -3090,7 +3090,7 @@ import @arrays, @maps, @strings
 ```gray
 import "./helpers.gray"      // explicit file import
 import "./helpers"          // resolves to helpers.gray (file) or helpers/ (directory)
-import "./models"           // models/ directory, all .gray files merge
+import "./models"           // models/ directory, all .gray/.grayscale files merge
 ```
 
 When both `helpers.gray` and a `helpers/` directory exist, the file takes priority.
@@ -3134,7 +3134,7 @@ A local module may share a stdlib module's name as long as the stdlib module is 
 
 **Directory import semantics:**
 
-When a directory is imported, all `.gray` files within it are merged into a single module namespace (the directory name). The following rules apply:
+When a directory is imported, all `.gray/.grayscale` files within it are merged into a single module namespace (the directory name). The following rules apply:
 
 - Files within the directory may import each other via relative paths (e.g., `import "./types.gray"`). These sibling cross-references are resolved internally and do not create separate namespaces; all symbols remain under the directory's namespace.
 - Transitive imports inside directory files follow the same rule as everywhere else: they resolve relative to the importing file's location.
@@ -3382,7 +3382,7 @@ C structs returned from C functions can be passed back to other C functions via 
 
 #### Reserved Name
 
-The module name `extern` is reserved for C interop. Files named `extern.gray` must use an explicit alias:
+The module name `extern` is reserved for C interop. Files named `extern.gray/.grayscale` must use an explicit alias:
 
 ```gray
 import mymod "./extern.gray"    // OK, aliased
@@ -3540,7 +3540,7 @@ do main() {
 }
 ```
 
-> 💡 **Tip:** The embedded file is read once during compilation. Changes to the file after compilation have no effect on the binary. The compiler resolves the path relative to the `.gray` source file, not the current working directory when running `grayc`.
+> 💡 **Tip:** The embedded file is read once during compilation. Changes to the file after compilation have no effect on the binary. The compiler resolves the path relative to the `.gray/.grayscale` source file, not the current working directory when running `grayc`.
 
 ### 9.2 Arrays Module (`@arrays`)
 
@@ -4143,7 +4143,7 @@ All relative paths passed to `@io` functions (and any other stdlib function that
 //     data/config.json
 
 // Running from project/:  gray main.gray
-// All of these resolve from project/, regardless of which .gray file calls them:
+// All of these resolve from project/, regardless of which .gray/.grayscale file calls them:
 io.read_file("data/config.json")      // project/data/config.json
 io.read_file("./data/config.json")    // same thing
 io.read_file("/etc/hosts")            // absolute path, unaffected by cwd
@@ -5396,11 +5396,11 @@ The `gray` command-line tool provides the following commands:
 
 | Command | Description |
 |---------|-------------|
-| `gray <file.gray>` | Compile and run a source file |
-| `gray build <file.gray>` | Compile to a distributable binary |
-| `gray check <file.gray>` | Type-check without compiling |
+| `gray <file.gray/.grayscale>` | Compile and run a source file |
+| `gray build <file.gray/.grayscale>` | Compile to a distributable binary |
+| `gray check <file.gray/.grayscale>` | Type-check without compiling |
 | `gray test [path...]` | Compile and run `#test` functions |
-| `gray watch <file.gray>` | Watch for changes and re-run on save |
+| `gray watch <file.gray/.grayscale>` | Watch for changes and re-run on save |
 | `gray fmt <path>` | Format source files |
 | `gray fmt --stdin` | Format source from stdin and print the result |
 | `gray doc <path>` | Generate documentation from `#doc` attributes |
@@ -5411,7 +5411,7 @@ The `gray` command-line tool provides the following commands:
 | `gray update` | Check for updates and upgrade |
 | `gray install <version>` | Install a specific version by exact semver |
 | `gray version` | Show version information |
-| `gray cross build <file.gray>` | Cross-compile for another platform via Zig |
+| `gray cross build <file.gray/.grayscale>` | Cross-compile for another platform via Zig |
 | `gray cross targets` | List supported cross-compilation targets |
 | `gray completion <shell>` | Generate a shell tab-completion script |
 
@@ -5448,14 +5448,14 @@ The output has the command's description and examples, then its usage line and i
 GRAY_CC=tcc gray main.gray
 ```
 
-`--cc <compiler>` on `gray <file.gray>` and `gray build` chooses the compiler for one invocation and takes precedence over `$GRAY_CC` and `$CC`. The value is a compiler name on PATH or a path to a compiler; if it cannot be found, `gray` reports it by name and exits non-zero.
+`--cc <compiler>` on `gray <file.gray/.grayscale>` and `gray build` chooses the compiler for one invocation and takes precedence over `$GRAY_CC` and `$CC`. The value is a compiler name on PATH or a path to a compiler; if it cannot be found, `gray` reports it by name and exits non-zero.
 
 ```bash
 gray main.gray --cc tcc
 gray build main.gray -o app --cc /usr/local/bin/clang
 ```
 
-`GRAY_CC` and `CC` are different settings. `GRAY_CC` chooses the compiler `gray` uses to compile `.gray` programs. When building Grayscale from source, `CC` chooses the compiler `make` uses to build `grayc` and the runtime, and `gray` falls back to `$CC` only when `$GRAY_CC` is unset.
+`GRAY_CC` and `CC` are different settings. `GRAY_CC` chooses the compiler `gray` uses to compile `.gray/.grayscale` programs. When building Grayscale from source, `CC` chooses the compiler `make` uses to build `grayc` and the runtime, and `gray` falls back to `$CC` only when `$GRAY_CC` is unset.
 
 ```bash
 CC=clang GRAY_CC=gcc make selfhost build   # grayc and the runtime built with clang
@@ -5467,12 +5467,12 @@ CC=clang GRAY_CC=gcc make selfhost build   # grayc and the runtime built with cl
 make help TARGET=build
 ```
 
-### 13.1 `gray <file.gray>`
+### 13.1 `gray <file.gray/.grayscale>`
 
 Compile and run a source file in one step.
 
 ```
-gray <file.gray> [flags] [-- args...]
+gray <file.gray/.grayscale> [flags] [-- args...]
 ```
 
 Arguments after `--` are forwarded to the compiled program.
@@ -5488,12 +5488,12 @@ gray main.gray -- --port 8080
 Compile a source file to a native binary.
 
 ```
-gray build <file.gray> [flags]
+gray build <file.gray/.grayscale> [flags]
 ```
 
 | Flag | Description |
 |------|-------------|
-| `-o, --output <name>` | Output binary name. Defaults to the input filename without `.gray`. |
+| `-o, --output <name>` | Output binary name. Defaults to the input filename without `.gray/.grayscale`. |
 | `--emit-c` | Emit the generated C source to a file without compiling to a binary. No binary is produced. Uses `-o` for the output path, or defaults to `<input>.c` (e.g., `main.gray` → `main.c`). |
 | `--time` | Show compilation timing. |
 | `-g` | Build for a debugger. |
@@ -5501,7 +5501,7 @@ gray build <file.gray> [flags]
 | `--no-color` | Disable colored output. |
 | `--arena-limit=<size>` | Cap arena memory (e.g. `512MB`, `1GB`). Default: `1GB`. |
 
-The optimization level is chosen automatically. With `-g` the program is compiled without optimization, as a single unit with debug information, so a debugger shows `.gray` files, lines and variables:
+The optimization level is chosen automatically. With `-g` the program is compiled without optimization, as a single unit with debug information, so a debugger shows `.gray/.grayscale` files, lines and variables:
 
 ```bash
 gray build main.gray -g
@@ -5523,7 +5523,7 @@ gray build main.gray --arena-limit=256MB
 Type-check a file or project without compiling. Returns a non-zero exit code if errors are found.
 
 ```
-gray check <file.gray | directory | directory/...> [flags]
+gray check <file.gray/.grayscale | directory | directory/...> [flags]
 ```
 
 A directory is checked as one merged module (§8.2); files directly in it form a module, and `dir/...` additionally checks each subdirectory as its own module. Unlike `fmt`, `doc` and `test`, which handle each file independently, `check` merges the files in a directory, so a directory of standalone programs fails with a duplicate definition. `check` does not require `main`.
@@ -5546,7 +5546,7 @@ Compile and run every function marked with the `#test` attribute.
 gray test [path...] [flags]
 ```
 
-With no path, `gray test` scans the current directory recursively for `.gray`
+With no path, `gray test` scans the current directory recursively for `.gray/.grayscale`
 files containing a `#test` function (the same as `gray test ./...`). Paths
 follow the same patterns as `gray fmt` (see §13.6): a single file, a directory
 (non-recursive), or `dir/...` (recursive). Each source file is compiled to its
@@ -5572,7 +5572,7 @@ gray test ./src/...
 Watch a file or directory for changes and re-run on save. Automatically discovers and watches imported files.
 
 ```
-gray watch <file.gray | directory> [flags]
+gray watch <file.gray/.grayscale | directory> [flags]
 ```
 
 | Flag | Description |
@@ -5580,7 +5580,7 @@ gray watch <file.gray | directory> [flags]
 | `-q, --quiet <codes>` | Suppress warnings. |
 | `--no-color` | Disable colored output. |
 
-When watching a directory, Grayscale finds the file containing `main()` and watches all `.gray` files in the directory.
+When watching a directory, Grayscale finds the file containing `main()` and watches all `.gray/.grayscale` files in the directory.
 
 ```bash
 gray watch main.gray
@@ -5589,7 +5589,7 @@ gray watch src/
 
 ### 13.6 `gray fmt`
 
-Format `.gray` source files in place, or source read from stdin. Normalizes indentation to 4 spaces, removes trailing whitespace, ensures a final newline, and collapses runs of more than 2 blank lines.
+Format `.gray/.grayscale` source files in place, or source read from stdin. Normalizes indentation to 4 spaces, removes trailing whitespace, ensures a final newline, and collapses runs of more than 2 blank lines.
 
 ```
 gray fmt <path> [flags]
@@ -5609,12 +5609,12 @@ Supported path patterns:
 
 | Pattern | Scope |
 |---------|-------|
-| `file.gray` | Single file |
-| `dir` | All `.gray` files in directory (non-recursive) |
-| `...`, `./...`, or `dir/...` | Recursive walk for all `.gray` files |
+| `file.gray/.grayscale` | Single file |
+| `dir` | All `.gray/.grayscale` files in directory (non-recursive) |
+| `...`, `./...`, or `dir/...` | Recursive walk for all `.gray/.grayscale` files |
 
 A file named more than once is processed once. A path that does not exist, or
-is neither a `.gray` file nor a directory, is reported and skipped; the command
+is neither a `.gray/.grayscale` file nor a directory, is reported and skipped; the command
 still processes the remaining paths and then exits non-zero. `gray doc` and
 `gray test` accept the same patterns.
 
@@ -5777,7 +5777,7 @@ Not available on Windows, which has no runtime yet.
 Cross-compile a Grayscale source file for another platform using Zig as the C cross-compiler backend.
 
 ```
-gray cross build <file.gray> --target <target> [flags]
+gray cross build <file.gray/.grayscale> --target <target> [flags]
 ```
 
 | Flag | Description |

@@ -54,7 +54,7 @@ make grayc test-e2e    # e2e codegen tests
 
 ### Integration Tests
 
-Integration tests compile and run `.gray` programs end-to-end through the full compiler pipeline.
+Integration tests compile and run `.gray/.grayscale` programs end-to-end through the full compiler pipeline.
 
 **Structure:**
 
