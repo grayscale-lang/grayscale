@@ -1,0 +1,163 @@
+/*
+ * Test: a tagged enum, and any other value with arena-backed storage, assigned
+ * to a global survives the arena of the function that stored it, from the
+ * function body and from a loop inside it
+ */
+
+import @arrays
+import @strings
+
+const Holder enum {
+    Full(string)
+    Numbers([i64])
+    Table(map[string:string])
+    Empty
+}
+
+const Box struct {
+    name string
+    held Holder
+}
+
+mut kept Holder = Holder.Empty
+mut kept_numbers Holder = Holder.Empty
+mut kept_table Holder = Holder.Empty
+mut kept_box Box = Box{name: "", held: Holder.Empty}
+mut kept_list [Holder] = {Holder.Empty}
+mut kept_boxes [Box] = {Box{name: "", held: Holder.Empty}}
+mut kept_map map[string:Holder] = {:}
+mut kept_text string = ""
+mut kept_strings [string] = {""}
+
+do make_text() -> string {
+    return strings.repeat("n", 12)
+}
+
+do replace(&target Holder) {
+    target = Holder.Full(make_text())
+}
+
+do capture_direct() {
+    kept = Holder.Full(make_text())
+}
+
+do capture_locals() {
+    text = make_text()
+    mut table = {"key": text}
+    held = Holder.Full(text)
+    box = Box{name: text, held: held}
+    kept = held
+    numbers = Holder.Numbers({1, 2, 3})
+    kept_numbers = numbers
+    local_table = Holder.Table(table)
+    kept_table = local_table
+    kept_box.held = held
+    kept_list[0] = held
+    arrays.append(kept_list, held)
+    kept_boxes[0] = box
+    kept_map["key"] = held
+}
+
+do capture_in_loop() {
+    for i in range(0, 1) {
+        text = make_text()
+        mut table = {"key": text}
+        held = Holder.Full(text)
+        box = Box{name: text, held: held}
+        kept = held
+        numbers = Holder.Numbers({1, 2, 3})
+        kept_numbers = numbers
+        local_table = Holder.Table(table)
+        kept_table = local_table
+        kept_box = box
+        kept_list[0] = held
+        arrays.append(kept_list, held)
+        kept_boxes[0] = box
+        kept_map["key"] = held
+        kept_text = text
+        kept_strings[0] = text
+    }
+}
+
+do capture_through_reference() {
+    replace(kept)
+}
+
+do churn() {
+    mut noise = ""
+    mut numbers [i64] = {}
+    for i in range(0, 300) {
+        noise = "${noise}overwrite-${i}"
+        arrays.append(numbers, 7777)
+    }
+}
+
+do text_of(held Holder) -> string {
+    mut result = "empty"
+    when held {
+        is .Full(text) { result = text }
+        is .Numbers(numbers) { result = "${numbers}" }
+        is .Table(table) { result = table["key"] }
+        is .Empty { result = "empty" }
+    }
+    return result
+}
+
+do check(label string, got string, expected string, &passed i64, &failed i64) {
+    if got == expected {
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${label}: ${got}")
+        failed += 1
+    }
+}
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    expected = "nnnnnnnnnnnn"
+
+    capture_direct()
+    churn()
+    check("global = constructor", text_of(kept), expected, passed, failed)
+
+    capture_locals()
+    churn()
+    check("global = local", text_of(kept), expected, passed, failed)
+    check("array payload", text_of(kept_numbers), "{1, 2, 3}", passed, failed)
+    check("map payload", text_of(kept_table), expected, passed, failed)
+    check("global.field = local", text_of(kept_box.held), expected, passed, failed)
+    check("global_array[i] = local", text_of(kept_list[0]), expected, passed, failed)
+    check("append to global", text_of(kept_list[1]), expected, passed, failed)
+    check("global_array[i] = struct", text_of(kept_boxes[0].held), expected, passed, failed)
+    check("global_array[i] = struct string", kept_boxes[0].name, expected, passed, failed)
+    check("global_map[key] = local", text_of(kept_map["key"]), expected, passed, failed)
+
+    kept = Holder.Empty
+    kept_list = {Holder.Empty}
+    capture_in_loop()
+    churn()
+    check("loop: global = local", text_of(kept), expected, passed, failed)
+    check("loop: array payload", text_of(kept_numbers), "{1, 2, 3}", passed, failed)
+    check("loop: map payload", text_of(kept_table), expected, passed, failed)
+    check("loop: global = struct", text_of(kept_box.held), expected, passed, failed)
+    check("loop: global = struct string", kept_box.name, expected, passed, failed)
+    check("loop: global_array[i] = local", text_of(kept_list[0]), expected, passed, failed)
+    check("loop: append to global", text_of(kept_list[1]), expected, passed, failed)
+    check("loop: global_array[i] = struct", text_of(kept_boxes[0].held), expected, passed, failed)
+    check("loop: global_map[key] = local", text_of(kept_map["key"]), expected, passed, failed)
+    check("loop: global string", kept_text, expected, passed, failed)
+    check("loop: global string element", kept_strings[0], expected, passed, failed)
+
+    kept = Holder.Empty
+    capture_through_reference()
+    churn()
+    check("reference parameter", text_of(kept), expected, passed, failed)
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

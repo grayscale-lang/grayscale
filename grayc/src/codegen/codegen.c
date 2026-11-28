@@ -555,8 +555,10 @@ static AstNode *place_root(AstNode *expression) {
     }
 }
 
+static bool type_needs_deep_copy(CodeGen *codegen, const char *gray_type_name);
+
 /* True when `expr` is a place inside a module-level variable that holds
- * allocated storage (a string, array, map or struct). Whatever is stored
+ * allocated storage (a string, array, map, struct or tagged enum payload). Whatever is stored
  * into one must outlive every function scope, so it cannot be allocated
  * in an arena a function's return rewinds. */
 static bool place_is_module_storage(CodeGen *codegen, AstNode *expression) {
@@ -567,7 +569,8 @@ static bool place_is_module_storage(CodeGen *codegen, AstNode *expression) {
     if (!module_level) return false;
     GrayType *root_type = type_table_get(codegen->type_table, root);
     return root_type && (root_type->kind == TYPE_KIND_STRING || root_type->kind == TYPE_KIND_ARRAY ||
-                      root_type->kind == TYPE_KIND_MAP || root_type->kind == TYPE_KIND_STRUCT);
+                      root_type->kind == TYPE_KIND_MAP || root_type->kind == TYPE_KIND_STRUCT ||
+                      (root_type->kind == TYPE_KIND_ENUM && type_needs_deep_copy(codegen, root_type->name)));
 }
 
 /* True when a statement stores into module-level storage: it assigns to a
@@ -1511,9 +1514,12 @@ static bool emit_type_builtin_argument_prefix(CodeGen *codegen, AstNode *argumen
 }
 
 /* True when moving `value` (of type `gray_tn`) into or out of a container
- * element would leave two homes sharing one backing store. */
+ * element would leave two homes sharing one backing store. A store into
+ * module-level storage also counts strings, which may live in an arena the
+ * function's return rewinds. */
 static bool composite_value_aliases(CodeGen *codegen, const char *gray_type_name, AstNode *value) {
-    return names_existing_storage(value) && type_shares_storage(codegen, gray_type_name);
+    return names_existing_storage(value) &&
+           type_needs_copy_walk(codegen, gray_type_name, codegen->is_module_store);
 }
 
 /* Emit a deep copy of `value` (of type `gray_tn`), allocated on the outer
@@ -12553,11 +12559,12 @@ static void emit_assign_statement(CodeGen *codegen, AstNode *node) {
             }
             return;
         }
-        /* Struct copy-by-default: deep copy structs with container fields.
+        /* Struct and tagged enum copy-by-default: deep copy structs with
+         * container fields and enums with arena-backed payloads.
          * When inside a scoped arena (if-block / for_each), allocate on
          * the outer arena so the copy survives scope destruction. */
-        if (target_type && target_type->kind == TYPE_KIND_STRUCT && target_type->name &&
-            type_needs_deep_copy(codegen, target_type->name)) {
+        if (target_type && (target_type->kind == TYPE_KIND_STRUCT || target_type->kind == TYPE_KIND_ENUM) &&
+            target_type->name && type_needs_deep_copy(codegen, target_type->name)) {
             int unique_id = codegen_next_id(codegen);
             const char *c_type_text = gray_type_to_c_codegen(codegen, target_type->name);
             char source_variable[VARIABLE_NAME_BUFFER_SIZE];
@@ -12599,18 +12606,6 @@ static void emit_assign_statement(CodeGen *codegen, AstNode *node) {
             emit(codegen, "; *_tgt = gray_string_new(_gray_outer_arena, _esc_v.data, _esc_v.len); }\n");
             return;
         }
-        if (target_type && (target_type->kind == TYPE_KIND_STRUCT || target_type->kind == TYPE_KIND_ENUM) &&
-            target_type->name && type_needs_deep_copy(codegen, target_type->name)) {
-            const char *c_type = gray_type_to_c_codegen(codegen, target_type->name);
-            emit_formatted(codegen, "{ %s _esc_v = ", c_type);
-            emit_expression(codegen, node->data.assign.value);
-            emit(codegen, "; GrayArena *_esc_a = gray_default_arena; gray_default_arena = _gray_outer_arena; ");
-            emit_expression(codegen, node->data.assign.target);
-            emit(codegen, " = ");
-            emit_value_deep_copy(codegen, target_type->name, "_esc_v");
-            emit(codegen, "; gray_default_arena = _esc_a; }\n");
-            return;
-        }
     }
 
     /* when inside a loop scope and assigning a string/container
@@ -12625,18 +12620,6 @@ static void emit_assign_statement(CodeGen *codegen, AstNode *node) {
             emit(codegen, "; ");
             emit_expression(codegen, node->data.assign.target);
             emit(codegen, " = gray_string_new(_gray_outer_arena, _esc_v.data, _esc_v.len); }\n");
-            return;
-        }
-        if (target_type && (target_type->kind == TYPE_KIND_STRUCT || target_type->kind == TYPE_KIND_ENUM) &&
-            target_type->name && type_needs_deep_copy(codegen, target_type->name)) {
-            const char *c_type = gray_type_to_c_codegen(codegen, target_type->name);
-            emit_formatted(codegen, "{ %s _esc_v = ", c_type);
-            emit_expression(codegen, node->data.assign.value);
-            emit(codegen, "; GrayArena *_esc_a = gray_default_arena; gray_default_arena = _gray_outer_arena; ");
-            emit_expression(codegen, node->data.assign.target);
-            emit(codegen, " = ");
-            emit_value_deep_copy(codegen, target_type->name, "_esc_v");
-            emit(codegen, "; gray_default_arena = _esc_a; }\n");
             return;
         }
     }
@@ -14562,6 +14545,14 @@ static void emit_statement(CodeGen *codegen, AstNode *node) {
             emit(codegen, "{ GrayArena *_gray_gsave = gray_default_arena; "
                           "if (gray_heap_arena) gray_default_arena = gray_heap_arena;\n");
             codegen->indent++;
+            /* Inside a loop, escaping copies name _gray_outer_arena, which is
+             * still the function's; they belong in the heap arena too. */
+            if (codegen->loop_scope_depth > 0) {
+                emit_indent(codegen);
+                emit(codegen, "GrayArena *_gray_gouter = _gray_outer_arena; "
+                              "GrayArena *_gray_outer_arena = gray_heap_arena ? gray_heap_arena : _gray_gouter; "
+                              "(void)_gray_outer_arena;\n");
+            }
         }
         if (to_module && node->kind == NODE_ASSIGN_STATEMENT &&
             node->data.assign.operator == TOKEN_ASSIGN && node->data.assign.value &&

@@ -2263,10 +2263,17 @@ fn deep_copy_of(generator ^CodeGen, written_type string, node ^ast.AstNode) -> s
     return "({ ${ctype(generator, written_type)} _dtop${id} = ${gen_expr(generator, node)}; ${value_deep_copy(generator, written_type, "_dtop${id}")}; })"
 }
 
+// True when storing `node` would leave two homes sharing one backing store. A store into
+// module-level storage also counts strings, which may live in an arena the function's
+// return rewinds.
+fn stored_value_aliases(generator ^CodeGen, written_type string, node ^ast.AstNode) -> bool {
+    return names_existing_storage(node) && needs_copy_walk(generator, written_type, generator^.is_module_store)
+}
+
 // The value of `node` stored into a place of this type: copied when it names
 // storage that already exists and would otherwise be shared.
 fn gen_stored(generator ^CodeGen, written_type string, node ^ast.AstNode) -> string {
-    if names_existing_storage(node) && type_shares_storage(generator, written_type) { return deep_copy_operand(generator, written_type, node) }
+    if stored_value_aliases(generator, written_type, node) { return deep_copy_operand(generator, written_type, node) }
     return gen_coerced(generator, written_type, node)
 }
 
@@ -4419,7 +4426,7 @@ fn emit_pointer_field_store(generator ^CodeGen, node ^ast.AstNode, capture strin
     return true
 }
 
-// A plain `=` of an array, map or struct that holds storage, a string append, and a string or
+// A plain `=` of an array, map, struct or tagged enum that holds storage, a string append, and a string or
 // composite stored from inside a loop: each is held in a temporary and copied into the arena the
 // target lives in. False when the assignment is none of these.
 fn gen_value_assignment(generator ^CodeGen, node ^ast.AstNode) -> bool {
@@ -4461,7 +4468,7 @@ fn gen_value_assignment(generator ^CodeGen, node ^ast.AstNode) -> bool {
         return true
     }
     is_struct_target = maps.contains_key(generator^.structs, target_type)
-    if is_struct_target && needs_copy_walk(generator, target_type, true) {
+    if (is_struct_target || is_tagged_enum(generator, target_type)) && needs_copy_walk(generator, target_type, true) {
         id = next_id(generator)
         value_text = gen_coerced(generator, target_type, data^.value)
         target_text = gen_expr(generator, target)
@@ -4481,10 +4488,6 @@ fn gen_value_assignment(generator ^CodeGen, node ^ast.AstNode) -> bool {
             } otherwise {
                 emit_line(generator, "{ GrayString _esc_v = ${gen_expr(generator, data^.value)}; ${gen_expr(generator, target)} = gray_string_new(_gray_outer_arena, _esc_v.data, _esc_v.len); }")
             }
-            return true
-        }
-        if (is_struct_target || maps.contains_key(generator^.enums, target_type)) && needs_copy_walk(generator, target_type, true) {
-            emit_line(generator, "{ ${ctype(generator, target_type)} _esc_v = ${gen_expr(generator, data^.value)}; GrayArena *_esc_a = gray_default_arena; gray_default_arena = _gray_outer_arena; ${gen_expr(generator, target)} = ${value_deep_copy(generator, target_type, "_esc_v")}; gray_default_arena = _esc_a; }")
             return true
         }
     }
@@ -4553,7 +4556,7 @@ fn gen_map_store(generator ^CodeGen, node ^ast.AstNode, left ^ast.AstNode, left_
     }
     mut value_text = gen_coerced(generator, value_type, data^.value)
     if is_compound { value_text = "gray_string_concat(gray_default_arena, *(GrayString*)_cur, ${gen_expr(generator, data^.value)})" }
-    if !is_compound && !escapes && names_existing_storage(data^.value) && needs_copy_walk(generator, value_type, false) { value_text = deep_copy_operand(generator, value_type, data^.value) }
+    if !is_compound && !escapes && stored_value_aliases(generator, value_type, data^.value) { value_text = deep_copy_operand(generator, value_type, data^.value) }
     text = "${text}${value_c} _mv = ${value_text}; "
     if escapes { text = "${text}${map_store_copy(generator, value_type, "_mv", store_arena)}" }
     if held_pointer != nil {
@@ -4573,7 +4576,7 @@ fn gen_map_store(generator ^CodeGen, node ^ast.AstNode, left ^ast.AstNode, left_
 // composite stored from inside a loop, is a copy (in the outer arena inside a loop).
 fn element_store_operand(generator ^CodeGen, element_type string, value ^ast.AstNode) -> string {
     if generator^.loop_scope_depth > 0 && eff(generator, element_type) != "string" && needs_copy_walk(generator, element_type, true) { return deep_copy_operand(generator, element_type, value) }
-    if names_existing_storage(value) && needs_copy_walk(generator, element_type, false) { return deep_copy_operand(generator, element_type, value) }
+    if stored_value_aliases(generator, element_type, value) { return deep_copy_operand(generator, element_type, value) }
     return gen_coerced(generator, element_type, value)
 }
 
@@ -7153,12 +7156,12 @@ fn place_root(place ^ast.AstNode) -> ^ast.AstNode {
 }
 
 // True when `place` lies inside a module-level variable that holds allocated storage (a
-// string, array, map or struct): whatever is stored into one must outlive every function.
+// string, array, map, struct or tagged enum payload): whatever is stored into one must outlive every function.
 fn place_is_module_storage(generator ^CodeGen, place ^ast.AstNode) -> bool {
     root = place_root(place)
     if root == nil || root^.kind != ast.NodeKind.LABEL || !root^.label^.is_file_global_reference { return false }
     root_type = eff(generator, expr_type(generator, root))
-    return root_type == "string" || is_array_type(root_type) || is_map_type(root_type) || maps.contains_key(generator^.structs, root_type) || is_handle_type(root_type) || root_type == "UUID" || root_type == "ExecResult"
+    return root_type == "string" || is_array_type(root_type) || is_map_type(root_type) || maps.contains_key(generator^.structs, root_type) || (is_tagged_enum(generator, root_type) && needs_copy_walk(generator, root_type, true)) || is_handle_type(root_type) || root_type == "UUID" || root_type == "ExecResult"
 }
 
 // True when a statement stores into module-level storage: it assigns to a place inside one,
@@ -7181,6 +7184,11 @@ fn gen_module_aware(generator ^CodeGen, node ^ast.AstNode) {
     if to_module {
         emit_line(generator, "{ GrayArena *_gray_gsave = gray_default_arena; if (gray_heap_arena) gray_default_arena = gray_heap_arena;")
         generator^.indent = generator^.indent + 1
+        // inside a loop, escaping copies name `_gray_outer_arena`, which is still the
+        // function's; they belong in the heap arena too
+        if generator^.loop_scope_depth > 0 {
+            emit_line(generator, "GrayArena *_gray_gouter = _gray_outer_arena; GrayArena *_gray_outer_arena = gray_heap_arena ? gray_heap_arena : _gray_gouter; (void)_gray_outer_arena;")
+        }
         if node^.kind == ast.NodeKind.ASSIGN_STMT && node^.assign^.op == token.TokenKind.ASSIGN && node^.assign^.value != nil && (node^.assign^.value^.kind == ast.NodeKind.LABEL || node^.assign^.value^.kind == ast.NodeKind.MEMBER_EXPR || node^.assign^.value^.kind == ast.NodeKind.INDEX_EXPR) && expr_type(generator, node^.assign^.value) == "string" {
             generator^.module_store_value = node^.assign^.value
         }
@@ -7220,7 +7228,7 @@ fn array_value_c_type(generator ^CodeGen, value_type string) -> string {
 // The statements that copy a staged value into `arena`: not needed for a value that is built fresh
 // at the top level of a function, whose target lives in the same arena.
 fn staged_escape(generator ^CodeGen, value ^ast.AstNode, element_type string, temporary_name string, arena string, target_in_heap bool) -> string {
-    aliases = names_existing_storage(value) && needs_copy_walk(generator, element_type, false)
+    aliases = stored_value_aliases(generator, element_type, value)
     if !target_in_heap && generator^.loop_scope_depth == 0 && !aliases { return "" }
     return staged_value_copy(generator, element_type, temporary_name, arena)
 }
