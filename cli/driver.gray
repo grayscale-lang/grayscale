@@ -16,7 +16,6 @@ import "./compiler"
 // matching grayc flag off.
 const BuildOptions struct {
     output string
-    optimization_level string     // "O0", "O1", "O2" or "O3"
     debug bool
     verbose bool
     emit_c bool
@@ -55,9 +54,6 @@ do build_args(file string, options BuildOptions) -> [string] {
     if options.output != "" {
         arrays.append(grayc_args, "-o")
         arrays.append(grayc_args, options.output)
-    }
-    if options.optimization_level != "" {
-        arrays.append(grayc_args, "-${options.optimization_level}")
     }
     if options.debug {
         arrays.append(grayc_args, "-g")

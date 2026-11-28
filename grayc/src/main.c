@@ -65,8 +65,7 @@ static void print_usage(void) {
     fprintf(stderr, "\nOptions:\n");
     fprintf(stderr, "  -o <file>       Output binary name (default: based on input filename)\n");
     fprintf(stderr, "  -c              Emit C source only (don't compile)\n");
-    fprintf(stderr, "  -O0, -O1, -O2, -O3  Optimization level (default: -O3 for GCC, -O2 otherwise)\n");
-    fprintf(stderr, "  -g              Include debug symbols\n");
+    fprintf(stderr, "  -g              Build for a debugger (no optimization)\n");
     fprintf(stderr, "  -v, --verbose   Show compilation commands\n");
     fprintf(stderr, "  --time          Show compilation timing\n");
     fprintf(stderr, "  --quiet         Suppress all warnings\n");
@@ -2018,7 +2017,6 @@ static void validate_c_extern_signatures(AstNode *program, TypeChecker *checker,
 typedef struct {
     const char *input_file;
     const char *output_file;
-    const char *optimization_level;
     const char *c_compiler_override;
     const char *quiet_codes_argument;  /* comma-separated W-codes from -q, or NULL */
     char **program_arguments;     /* run mode: everything after "--", passed to the program */
@@ -2077,10 +2075,6 @@ static ArgumentsStatus parse_arguments(int argc, char **argv, CompilerOptions *o
             options->should_emit_c_only = true;
             continue;
         }
-        if (strcmp(argv[i], "-O0") == 0) { options->optimization_level = "-O0"; continue; }
-        if (strcmp(argv[i], "-O1") == 0) { options->optimization_level = "-O1"; continue; }
-        if (strcmp(argv[i], "-O2") == 0) { options->optimization_level = "-O2"; continue; }
-        if (strcmp(argv[i], "-O3") == 0) { options->optimization_level = "-O3"; continue; }
         if (strcmp(argv[i], "-g") == 0) {
             options->should_emit_debug_symbols = true;
             continue;
@@ -2844,9 +2838,8 @@ int main(int argc, char **argv) {
     if (options.should_emit_debug_symbols) argument_vector_push(&c_compiler_arguments, "-g");
     char compiler_banner[256];
     c_compiler_banner(c_compiler_command, options.c_compiler_override != NULL, compiler_banner, sizeof(compiler_banner));
-    const char *optimization_level = options.optimization_level;
-    if (!optimization_level)
-        optimization_level = c_compiler_banner_is_gcc(compiler_banner) ? "-O3" : "-O2";
+    const char *optimization_level = c_compiler_banner_is_gcc(compiler_banner) ? "-O3" : "-O2";
+    if (options.should_emit_debug_symbols) optimization_level = "-O0";
     argument_vector_push(&c_compiler_arguments, optimization_level);
     argument_vector_push(&c_compiler_arguments, FP_CONTRACT_FLAG);
     /* The generated C nests brackets for each operator of an expression, so a
@@ -2971,7 +2964,9 @@ int main(int argc, char **argv) {
     /* A large program is split so the units compile on every core at once. */
     char *lowered_source = is_tinycc ? lower_auto_type(c_source) : NULL;
     const char *program_c = lowered_source ? lowered_source : c_source;
-    int unit_count = chosen_unit_count(options.unit_count, program_c, is_tinycc);
+    /* A debug build is one unit: on macOS the debug info of separately compiled
+     * units stays in their objects, which are removed after the link. */
+    int unit_count = options.should_emit_debug_symbols ? 1 : chosen_unit_count(options.unit_count, program_c, is_tinycc);
     char **unit_sources = unit_count > 1 ? split_c_units(program_c, unit_count) : NULL;
     free(lowered_source);
 

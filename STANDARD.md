@@ -5496,9 +5496,19 @@ gray build <file.gray> [flags]
 | `-o, --output <name>` | Output binary name. Defaults to the input filename without `.gray`. |
 | `--emit-c` | Emit the generated C source to a file without compiling to a binary. No binary is produced. Uses `-o` for the output path, or defaults to `<input>.c` (e.g., `main.gray` → `main.c`). |
 | `--time` | Show compilation timing. |
+| `-g` | Build for a debugger. |
 | `-q, --quiet <codes>` | Suppress warnings. |
 | `--no-color` | Disable colored output. |
 | `--arena-limit=<size>` | Cap arena memory (e.g. `512MB`, `1GB`). Default: `1GB`. |
+
+The optimization level is chosen automatically. With `-g` the program is compiled without optimization, as a single unit with debug information, so a debugger shows `.gray` files, lines and variables:
+
+```bash
+gray build main.gray -g
+lldb ./main
+```
+
+Unoptimized code uses more stack, so in a `-g` build deep recursion with large stack frames can end the program with a signal instead of a Grayscale panic.
 
 ```bash
 gray build main.gray -o myapp

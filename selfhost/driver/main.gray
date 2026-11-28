@@ -84,7 +84,6 @@ const Options struct {
     debug_syms  bool
     quiet_all   bool
     quiet_codes string
-    opt_level   string
     define_args [string]
     format_mode bool
     test_mode bool
@@ -111,7 +110,6 @@ fn default_options() -> Options {
         debug_syms:  false,
         quiet_all:   false,
         quiet_codes: "",
-        opt_level:   "",
         define_args: {},
         format_mode: false,
         test_mode: false,
@@ -132,8 +130,7 @@ fn print_usage() {
     eprintln("\nOptions:")
     eprintln("  -o <file>       Output binary name (default: based on input filename)")
     eprintln("  -c              Emit C source only (don't compile)")
-    eprintln("  -O0, -O1, -O2, -O3  Optimization level (default: -O3 for GCC, -O2 otherwise)")
-    eprintln("  -g              Include debug symbols")
+    eprintln("  -g              Build for a debugger (no optimization)")
     eprintln("  -v, --verbose   Show compilation commands")
     eprintln("  --time          Show compilation timing")
     eprintln("  --quiet         Suppress all warnings")
@@ -179,26 +176,6 @@ fn parse_args() -> Options {
         }
         if argument == "-c" {
             opts.emit_c_only = true
-            argument_index = argument_index + 1
-            continue
-        }
-        if argument == "-O0" {
-            opts.opt_level = "-O0"
-            argument_index = argument_index + 1
-            continue
-        }
-        if argument == "-O1" {
-            opts.opt_level = "-O1"
-            argument_index = argument_index + 1
-            continue
-        }
-        if argument == "-O2" {
-            opts.opt_level = "-O2"
-            argument_index = argument_index + 1
-            continue
-        }
-        if argument == "-O3" {
-            opts.opt_level = "-O3"
             argument_index = argument_index + 1
             continue
         }
@@ -1517,7 +1494,10 @@ fn main() {
 
     // The compiler's own text is shown only when the build fails or under -v
     mut compiler_status i64 = 1
-    unit_count = chosen_unit_count(opts.unit_count, program_c, tinycc)
+    // A debug build is one unit: on macOS the debug info of separately compiled units stays in
+    // their objects, which are removed after the link
+    mut unit_count i64 = 1
+    if !opts.debug_syms { unit_count = chosen_unit_count(opts.unit_count, program_c, tinycc) }
     unit_sources = ccompile.split_c_units(program_c, unit_count)
     if len(unit_sources) > 1 {
         compiler_status = compile_units(compiler_words[0], compiler_arguments, tail_arguments, unit_sources, c_path, output_path, opts.verbose)
@@ -1607,11 +1587,9 @@ fn c_compile_flags(opts Options, c_compiler string, is_command bool, tinycc bool
     mut flags [string] = {"-std=c11", "-D_POSIX_C_SOURCE=200809L", "-D_XOPEN_SOURCE=700", "-D_DARWIN_C_SOURCE"}
     if opts.debug_syms { arrays.append(flags, "-g") }
     banner = ccompile.c_compiler_banner(c_compiler, is_command)
-    mut optimization_level = opts.opt_level
-    if optimization_level == "" {
-        optimization_level = "-O2"
-        if ccompile.banner_is_gcc(banner) { optimization_level = "-O3" }
-    }
+    mut optimization_level = "-O2"
+    if ccompile.banner_is_gcc(banner) { optimization_level = "-O3" }
+    if opts.debug_syms { optimization_level = "-O0" }
     arrays.append(flags, optimization_level)
     arrays.append(flags, ccompile.FP_CONTRACT_FLAG)
     // The generated C nests brackets for each operator of an expression, so a long one passes

@@ -157,6 +157,7 @@ Source files end in `.gray` or `.grayscale`; both work everywhere and can be mix
 | `gray <file>` | Compile and run | `gray main.gray` |
 | `gray build <file> -o <name>` | Compile to a distributable binary | `gray build main.gray -o myapp` |
 | `gray build <file> --emit-c` | Emit generated C source to a file (no binary) | `gray build main.gray --emit-c` |
+| `gray build <file> -g` | Build for a debugger (no optimization) | `gray build main.gray -g` |
 | `gray build <file> --arena-limit=<size>` | Cap arena memory (KB/MB/GB; default: 1GB) | `gray build main.gray --arena-limit=256MB` |
 | `gray <file> --cc <compiler>` | Compile and run with a chosen C compiler (also on `gray build`) | `gray main.gray --cc tcc` |
 | `gray check <file>` | Type check without compiling | `gray check main.gray` |

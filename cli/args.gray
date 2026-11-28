@@ -104,6 +104,12 @@ do bool_flag(name string, shorthand string, usage string) -> FlagSpec {
     return FlagSpec{name: name, shorthand: shorthand, is_bool: true, usage: usage, default_value: "", hidden: false, values: {}}
 }
 
+// has_long_name reports whether flag has a "--" spelling. A flag whose name is
+// its shorthand is spelled only with "-".
+do has_long_name(flag FlagSpec) -> bool {
+    return flag.name != flag.shorthand
+}
+
 do last_word(text string) -> string {
     parts [string] = strings.split(text, " ")
     return parts[len(parts) - 1]
@@ -148,7 +154,7 @@ do build_commands() -> [CommandSpec] {
     build.completer = .SOURCE
     mut verbose_flag FlagSpec = bool_flag("verbose", "v", "Show compilation commands")
     verbose_flag.hidden = true
-    build.flags = arrays.concat({string_flag("output", "o", OUTPUT_USAGE, ""), verbose_flag, bool_flag("emit-c", "", "Emit generated C source to a file (no binary). Uses -o for output path, or defaults to <input>.c"), bool_flag("time", "", "Show compilation timing")}, compiler_flags(true))
+    build.flags = arrays.concat({string_flag("output", "o", OUTPUT_USAGE, ""), verbose_flag, bool_flag("emit-c", "", "Emit generated C source to a file (no binary). Uses -o for output path, or defaults to <input>.c"), bool_flag("time", "", "Show compilation timing"), bool_flag("g", "g", "Build for a debugger (no optimization)")}, compiler_flags(true))
     arrays.append(commands, build)
 
     mut check CommandSpec = new_command("check", "[file.gray | file.grayscale | directory | directory/...]", "Type-check a file or project without compiling", args_text.LONG_CHECK, .ONE_EXACT)
@@ -319,7 +325,7 @@ do is_available(commands [CommandSpec], spec CommandSpec) -> bool {
 
 do find_long_flag(spec CommandSpec, name string) -> (FlagSpec, bool) {
     for_each flag in spec.flags {
-        if flag.name == name {
+        if flag.name == name && has_long_name(flag) {
             return flag, true
         }
     }
@@ -453,6 +459,9 @@ do parse_bool(text string) -> (bool, bool) {
 
 // flag_display is how an error names a flag.
 do flag_display(flag FlagSpec) -> string {
+    if !has_long_name(flag) {
+        return "-${flag.shorthand}"
+    }
     if flag.shorthand != "" {
         return "-${flag.shorthand}, --${flag.name}"
     }
@@ -634,7 +643,9 @@ do flag_usages(flags [FlagSpec]) -> string {
     mut widest i64 = 0
     for_each flag in visible {
         mut head string = "      --${flag.name}"
-        if flag.shorthand != "" {
+        if !has_long_name(flag) {
+            head = "  -${flag.shorthand}"
+        } or flag.shorthand != "" {
             head = "  -${flag.shorthand}, --${flag.name}"
         }
         mut usage string = flag.usage
@@ -851,7 +862,7 @@ do flag_name_candidates(flag FlagSpec, to_complete string) -> [string] {
         return found
     }
     long_name string = "--${flag.name}"
-    if strings.starts_with(long_name, to_complete) {
+    if has_long_name(flag) && strings.starts_with(long_name, to_complete) {
         arrays.append(found, "${long_name}\t${flag.usage}")
     }
     if flag.shorthand != "" && strings.starts_with("-${flag.shorthand}", to_complete) {

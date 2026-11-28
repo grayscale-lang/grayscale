@@ -157,7 +157,7 @@ do compiler_flag_args(invocation args.Invocation, defines [string]) -> ([string]
 
 // build_options reads the flags shared by build and cross build.
 do build_options(invocation args.Invocation, defines [string]) -> (driver.BuildOptions, Error) {
-    mut options driver.BuildOptions = driver.BuildOptions{output: args.flag_text(invocation, "output", ""), optimization_level: "", debug: false, verbose: false, emit_c: flag_is_set(invocation, "emit-c"), no_color: flag_is_set(invocation, "no-color"), show_time: flag_is_set(invocation, "time"), quiet: false, quiet_codes: "", c_compiler: "", arena_limit: 0, test: false, defines: defines}
+    mut options driver.BuildOptions = driver.BuildOptions{output: args.flag_text(invocation, "output", ""), debug: flag_is_set(invocation, "g"), verbose: false, emit_c: flag_is_set(invocation, "emit-c"), no_color: flag_is_set(invocation, "no-color"), show_time: flag_is_set(invocation, "time"), quiet: false, quiet_codes: "", c_compiler: "", arena_limit: 0, test: false, defines: defines}
 
     quiet_err Error = validate_quiet(invocation)
     if quiet_err != nil {

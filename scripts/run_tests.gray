@@ -525,6 +525,34 @@ do check_verbose_flag(tally ^Tally, source_dir string) {
     mut _, _ = io.delete_file(binary_path)
 }
 
+// check_debug_flag pins that -g compiles unoptimized as one unit and that the
+// compiler accepts no -O flag. source_dir holds a program to build.
+do check_debug_flag(tally ^Tally, source_dir string) {
+    mut temp_directory, temp_err = io.temp_dir()
+    if temp_err != nil {
+        fail(tally, "debug-flag", "(no temp directory)")
+        return
+    }
+    mut binary_path string = "${temp_directory}/debug.bin"
+    mut source string = "${source_dir}/doc_output_source.gray"
+    mut debug_result, debug_err = os.exec(os.get_env("GRAY_COMPILER_PATH"), {"build", source, "-g", "--units=2", "-v", "-o", binary_path})
+    if debug_err == nil && debug_result.exit_code == 0 && strings.contains(debug_result.stderr, " -g ") && strings.contains(debug_result.stderr, " -O0 ") && !strings.contains(debug_result.stderr, " -c ") {
+        pass(tally, "debug-flag/-g")
+    } otherwise {
+        fail(tally, "debug-flag/-g", "(expected one unit compiled with -g -O0)")
+    }
+    levels [string] = {"-O0", "-O1", "-O2", "-O3"}
+    for_each level in levels {
+        mut result, err = os.exec(os.get_env("GRAY_COMPILER_PATH"), {"build", source, level, "-o", binary_path})
+        if err == nil && result.exit_code != 0 && strings.contains(result.stderr, "unknown option '${level}'") {
+            pass(tally, "debug-flag/${level}")
+        } otherwise {
+            fail(tally, "debug-flag/${level}", "(expected an unknown option error)")
+        }
+    }
+    mut _, _ = io.delete_file(binary_path)
+}
+
 // check_quiet_all_flag pins that the compiler reads the all of -q all as the
 // flag's value wherever the flag stands. source_dir holds a program that warns.
 do check_quiet_all_flag(tally ^Tally, source_dir string) {
@@ -662,6 +690,7 @@ do main() {
 
     check_doc_output(addr(tally), runner, "${test_dir}/pass/core")
     check_verbose_flag(addr(tally), "${test_dir}/pass/core")
+    check_debug_flag(addr(tally), "${test_dir}/pass/core")
     check_quiet_all_flag(addr(tally), "${test_dir}/pass/warnings")
 
     // A command that does not exist is an error naming it.

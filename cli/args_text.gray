@@ -12,6 +12,7 @@ const LONG_BUILD string = `Compile a Grayscale source file to a native binary. T
 Examples:
   gray build main.gray                Build ./main
   gray build main.gray -o app         Build ./app
+  gray build main.gray -g             Build ./main for a debugger
   gray build main.gray --emit-c       Write the generated C to main.c, no binary
   gray build main.gray --cc clang     Build with a chosen C compiler`
 
