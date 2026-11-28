@@ -316,7 +316,8 @@ do check_targets(argument string) -> ([string], Error) {
 
 // module_directories lists directory and every directory below it that
 // directly holds a source file, parents before children and each directory's
-// entries in sorted order.
+// entries in sorted order. A symlinked directory below it is not entered, so a
+// link back into the tree cannot make the walk grow without end.
 do module_directories(directory string) -> [string] {
     mut found [string] = {}
     mut entries, list_err = io.list_dir(directory)
@@ -329,7 +330,9 @@ do module_directories(directory string) -> [string] {
     for_each entry in entries {
         entry_path string = path.join_parts({directory, entry})
         if io.is_directory(entry_path) {
-            arrays.append(subdirectories, entry_path)
+            if !sources.is_symlink(entry_path) {
+                arrays.append(subdirectories, entry_path)
+            }
         } or sources.has_source_extension(entry) {
             holds_source = true
         }

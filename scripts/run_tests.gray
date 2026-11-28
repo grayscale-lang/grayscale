@@ -582,6 +582,55 @@ do check_fmt_symlinks(tally ^Tally, runner Runner) {
     mut _, _ = io.delete_file(victim_path)
 }
 
+// check_symlinked_directories pins that gray check does not enter a symlinked
+// directory found while walking, and checks one named as the argument.
+do check_symlinked_directories(tally ^Tally, runner Runner) {
+    // Creating a symlink on Windows needs a privilege the runner may not have.
+    if os.current_os() == os.WINDOWS {
+        return
+    }
+    mut temp_directory, temp_err = io.temp_dir()
+    if temp_err != nil {
+        fail(tally, "check/symlinked-directories", "(no temp directory)")
+        return
+    }
+    mut project_dir string = "${temp_directory}/project"
+    mut source_path string = "${project_dir}/main.gray"
+    mut named_link string = "${temp_directory}/named"
+    mut _, mkdir_err = io.make_dir(project_dir)
+    mut _, write_err = io.write_file(source_path, "do main() {\n}\n")
+    if mkdir_err != nil || write_err != nil {
+        fail(tally, "check/symlinked-directories", "(could not set up the project)")
+        return
+    }
+    links [[string]] = {{".", "${project_dir}/a"}, {".", "${project_dir}/b"}, {project_dir, named_link}}
+    for_each link in links {
+        mut linked, link_err = os.exec("ln", {"-s", link[0], link[1]})
+        if link_err != nil || linked.exit_code != 0 {
+            fail(tally, "check/symlinked-directories", "(could not create the symlinks)")
+            return
+        }
+    }
+
+    mut _, walk_ok = run_gray(runner, {"check", "${project_dir}/..."})
+    if walk_ok {
+        pass(tally, "check/skips-symlinked-directory")
+    } otherwise {
+        fail(tally, "check/skips-symlinked-directory", "(expected the walk to finish)")
+    }
+
+    mut _, named_ok = run_gray(runner, {"check", "${named_link}/..."})
+    if named_ok {
+        pass(tally, "check/follows-named-symlink")
+    } otherwise {
+        fail(tally, "check/follows-named-symlink", "(expected the named directory to be checked)")
+    }
+    for_each link in links {
+        mut _, _ = io.delete_file(link[1])
+    }
+    mut _, _ = io.delete_file(source_path)
+}
+
 // check_verbose_flag pins that the compiler shows the C compiler command under
 // both spellings of the flag. source_dir holds a program to build.
 do check_verbose_flag(tally ^Tally, source_dir string) {
@@ -770,6 +819,7 @@ do main() {
     check_doc_output(addr(tally), runner, "${test_dir}/pass/core")
     check_doc_symlink_output(addr(tally), runner, "${test_dir}/pass/core")
     check_fmt_symlinks(addr(tally), runner)
+    check_symlinked_directories(addr(tally), runner)
     check_verbose_flag(addr(tally), "${test_dir}/pass/core")
     check_debug_flag(addr(tally), "${test_dir}/pass/core")
     check_quiet_all_flag(addr(tally), "${test_dir}/pass/warnings")
