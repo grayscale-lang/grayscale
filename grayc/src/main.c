@@ -2094,7 +2094,10 @@ static ArgumentsStatus parse_arguments(int argc, char **argv, CompilerOptions *o
         }
         if (strcmp(argv[i], "--quiet") == 0 || strcmp(argv[i], "-q") == 0) {
             /* --quiet / -q with optional next argument for specific codes */
-            if (i + 1 < argc && argv[i + 1][0] == 'W') {
+            if (i + 1 < argc && strcmp(argv[i + 1], "all") == 0) {
+                options->is_quiet_all = true;
+                i++;
+            } else if (i + 1 < argc && argv[i + 1][0] == 'W') {
                 options->quiet_codes_argument = argv[++i];
             } else if (i + 1 < argc && argv[i + 1][0] == 'E') {
                 fprintf(stderr, "gray: '-q' only accepts warning codes (W-prefixed), not error code '%s'\n", argv[i + 1]);

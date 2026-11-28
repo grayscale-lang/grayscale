@@ -525,6 +525,22 @@ do check_verbose_flag(tally ^Tally, source_dir string) {
     mut _, _ = io.delete_file(binary_path)
 }
 
+// check_quiet_all_flag pins that the compiler reads the all of -q all as the
+// flag's value wherever the flag stands. source_dir holds a program that warns.
+do check_quiet_all_flag(tally ^Tally, source_dir string) {
+    mut source string = "${source_dir}/W1001_unused_variable.gray"
+    argument_lists [[string]] = {{"check", source, "-q", "all"}, {"check", "-q", "all", source}, {"check", source, "--quiet", "all"}}
+    for_each arguments in argument_lists {
+        mut label string = "quiet-all/${strings.replace(strings.join(arguments, " "), source, "file")}"
+        mut result, err = os.exec(os.get_env("GRAY_COMPILER_PATH"), arguments)
+        if err == nil && result.exit_code == 0 && !strings.contains(result.stderr, "warning[") {
+            pass(tally, label)
+        } otherwise {
+            fail(tally, label, "(expected success with no warnings)")
+        }
+    }
+}
+
 // build runs a command, printing its output, and exits 1 with message if it fails.
 do build_or_exit(command string, args [string], failure string) {
     mut result, err = os.exec(command, args)
@@ -646,6 +662,7 @@ do main() {
 
     check_doc_output(addr(tally), runner, "${test_dir}/pass/core")
     check_verbose_flag(addr(tally), "${test_dir}/pass/core")
+    check_quiet_all_flag(addr(tally), "${test_dir}/pass/warnings")
 
     // A command that does not exist is an error naming it.
     unknown_commands [[string]] = {{"help", "nosuch"}, {"help", "cross", "nosuch"}, {"completion", "nosuch"}, {"cross", "nosuch"}}
