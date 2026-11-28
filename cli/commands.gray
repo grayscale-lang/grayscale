@@ -9,7 +9,7 @@
  * Licensed under the MIT License. See LICENSE for details.
  */
 
-import @io, @os, @path, @strings, @arrays, @strconv
+import @io, @os, @path, @strings, @arrays, @strconv, @json
 import "./args"
 import "./driver"
 import "./sources"
@@ -261,6 +261,9 @@ do run_check(invocation args.Invocation, defines [string]) -> i64 {
         eprintln(flag_err.message)
         return 1
     }
+    if flag_is_set(invocation, "json") {
+        return check_targets_as_json(targets, compiler_args)
+    }
     mut exit_code i64 = 0
     for_each target in targets {
         code, check_err = driver.check(target, compiler_args)
@@ -271,6 +274,34 @@ do run_check(invocation args.Invocation, defines [string]) -> i64 {
         if code != 0 && exit_code == 0 {
             exit_code = code
         }
+    }
+    return exit_code
+}
+
+// check_targets_as_json is gray check --json: the diagnostics of every target
+// are printed as one document.
+do check_targets_as_json(targets [string], compiler_args [string]) -> i64 {
+    mut combined driver.DiagnosticReport = driver.DiagnosticReport{diagnostics: {}}
+    mut has_any_report bool = false
+    mut exit_code i64 = 0
+    for_each target in targets {
+        code, report, has_report, check_err = driver.check_json(target, compiler_args)
+        if check_err != nil {
+            eprintln("error: ${check_err.message}")
+            return 1
+        }
+        if code != 0 && exit_code == 0 {
+            exit_code = code
+        }
+        if has_report {
+            has_any_report = true
+            for_each diagnostic in report.diagnostics {
+                arrays.append(combined.diagnostics, diagnostic)
+            }
+        }
+    }
+    if has_any_report {
+        println(json.encode(combined))
     }
     return exit_code
 }

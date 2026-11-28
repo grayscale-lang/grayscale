@@ -9,7 +9,7 @@
  * Licensed under the MIT License. See LICENSE for details.
  */
 
-import @io, @os, @path, @strings, @arrays, @encoding
+import @io, @os, @path, @strings, @arrays, @encoding, @json
 import "./compiler"
 
 // BuildOptions configures a build. An empty string, 0 or false leaves the
@@ -27,6 +27,25 @@ const BuildOptions struct {
     arena_limit i64               // arena growth limit in bytes, 0 for the default
     test bool                     // build a test runner from #test functions
     defines [string]              // NAME=VALUE overrides of #define constants
+}
+
+// Diagnostic is one entry of the compiler's check --json document.
+#json
+const Diagnostic struct {
+    severity string
+    code string
+    message string
+    file string
+    line i64
+    column i64
+    end_column i64
+    help string
+}
+
+// DiagnosticReport is the compiler's check --json document.
+#json
+const DiagnosticReport struct {
+    diagnostics [Diagnostic]
 }
 
 // find_grayc locates the compiler binary.
@@ -127,6 +146,28 @@ do check(file string, extra_args [string]) -> (i64, Error) {
         return 1, find_err
     }
     return execute(grayc_path, arrays.concat({"check", file}, extra_args)), nil
+}
+
+// check_json runs check --json and returns the compiler's exit code and the
+// diagnostics it reported. has_report is false when it stopped before printing
+// a document; its error text has been passed through to stderr.
+do check_json(file string, extra_args [string]) -> (i64, DiagnosticReport, bool, Error) {
+    mut report DiagnosticReport = DiagnosticReport{diagnostics: {}}
+    grayc_path, find_err = find_grayc()
+    if find_err != nil {
+        return 1, report, false, find_err
+    }
+    check_result, launch_err = os.exec(grayc_path, arrays.concat({"check", file, "--json"}, extra_args))
+    if launch_err != nil {
+        return 1, report, false, launch_err
+    }
+    eprint(check_result.stderr)
+    has_report bool = strings.starts_with(check_result.stdout, "{")
+    if has_report {
+        parsed DiagnosticReport = json.parse(check_result.stdout)
+        report = parsed
+    }
+    return check_result.exit_code, report, has_report, nil
 }
 
 // compiler_version returns the grayc version string.

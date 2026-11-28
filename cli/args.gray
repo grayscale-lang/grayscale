@@ -162,7 +162,7 @@ do build_commands() -> [CommandSpec] {
     check.usage = "<file.gray | directory>"
     check.example = "main.gray"
     check.completer = .SOURCE
-    check.flags = compiler_flags(true)
+    check.flags = arrays.concat({bool_flag("json", "", "Print diagnostics as a JSON document on stdout")}, compiler_flags(true))
     arrays.append(commands, check)
 
     mut completion CommandSpec = new_command("completion", "", "Generate the autocompletion script for the specified shell", args_text.LONG_COMPLETION, .ARBITRARY)

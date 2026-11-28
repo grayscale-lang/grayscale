@@ -77,6 +77,7 @@ const Options struct {
     output_file string
     emit_c_only bool
     check_only  bool
+    json_output bool
     run_mode    bool
     verbose     bool
     show_time   bool
@@ -103,6 +104,7 @@ fn default_options() -> Options {
         output_file: "",
         emit_c_only: false,
         check_only:  false,
+        json_output: false,
         run_mode:    false,
         verbose:     false,
         show_time:   false,
@@ -139,6 +141,7 @@ fn print_usage() {
     eprintln("  --units=<count> Split the generated C into <count> files compiled in parallel")
     eprintln("  --define=NAME=VALUE   Override the #define constant NAME (repeatable)")
     eprintln("  --no-color      Disable colored output")
+    eprintln("  --json          Print diagnostics as JSON on stdout (check only)")
     eprintln("  --test          Build a test runner from #test functions (used by 'gray test')")
     eprintln("  -h, --help      Show this help")
 }
@@ -214,6 +217,11 @@ fn parse_args() -> Options {
             argument_index = argument_index + 1
             continue
         }
+        if argument == "--json" {
+            opts.json_output = true
+            argument_index = argument_index + 1
+            continue
+        }
         if argument == "--quiet" || argument == "-q" {
             if argument_index + 1 < len(arguments) && arguments[argument_index + 1] == "all" {
                 argument_index = argument_index + 1
@@ -279,6 +287,11 @@ fn parse_args() -> Options {
         }
         opts.input_file = argument
         argument_index = argument_index + 1
+    }
+
+    if opts.json_output && !opts.check_only {
+        eprintln("gray: unknown option '--json'")
+        exit(1)
     }
 
     if opts.input_file == "" {
@@ -1040,8 +1053,7 @@ fn fail_with(errors [parser.ParseError], fallback_file string) {
 }
 
 fn fail_with_diagnostics(list [diagnostics.Diagnostic]) {
-    for_each entry in list { diagnostics.print_diagnostic(entry) }
-    diagnostics.print_summary(list)
+    diagnostics.emit(list)
     exit(1)
 }
 
@@ -1277,6 +1289,7 @@ fn main() {
     }
     if opts.no_color { diagnostics.disable_color() }
     diagnostics.configure_warnings(opts.quiet_all, opts.quiet_codes)
+    if opts.json_output { diagnostics.enable_json() }
 
     lex = lexer.lexer_create(source, opts.input_file)
     par = parser.parser_create(lex, opts.input_file)
@@ -1338,9 +1351,9 @@ fn main() {
         arrays.append(checked, diagnostics.Diagnostic{is_error: is_error, code: diag.code, message: diag.message, file: diag.file, line: diag.line, column: diag.col, end_column: diag.end_col, help: diag.help})
     }
     if error_total > 0 { fail_with_diagnostics(checked) }
-    // Warnings are shown even when the check succeeds
-    for_each entry in checked { diagnostics.print_diagnostic(entry) }
-    diagnostics.print_summary(checked)
+    // Warnings are shown even when the check succeeds. The JSON document is printed once,
+    // after the last check that can add to it
+    if !opts.json_output { diagnostics.emit(checked) }
 
     // C headers named by `extern import`: reachable on this target, and not at odds with each other
     if len(cinterop.c_headers) > 0 && !opts.emit_c_only {
@@ -1359,6 +1372,10 @@ fn main() {
 
     if opts.check_only {
         if opts.show_time { eprintln("gray: check completed in ${time.now_ms() - start_time}.0ms") }
+        if opts.json_output {
+            diagnostics.emit(checked)
+            exit(0)
+        }
         eprintln("${diagnostics.color(diagnostics.COLOR_BOLD)}${diagnostics.color("\x1b[32m")}gray: ${opts.input_file}: no errors!${diagnostics.color(diagnostics.COLOR_RESET)}")
         exit(0)
     }

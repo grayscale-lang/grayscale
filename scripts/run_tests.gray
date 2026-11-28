@@ -809,6 +809,52 @@ do check_quiet_all_flag(tally ^Tally, source_dir string) {
     }
 }
 
+// check_json_output pins the document gray check --json prints, for one file and
+// for a dir/... walk. Only the self-hosted compiler has the flag.
+do check_json_output(tally ^Tally, runner Runner) {
+    if !strings.contains(os.get_env("GRAY_COMPILER_PATH"), "selfhost") {
+        return
+    }
+    mut temp_directory, temp_err = io.temp_dir()
+    if temp_err != nil {
+        fail(tally, "check-json", "(no temp directory)")
+        return
+    }
+    mut clean_directory string = "${temp_directory}/clean"
+    mut broken_directory string = "${temp_directory}/clean/broken"
+    mut clean_path string = "${clean_directory}/clean.gray"
+    mut broken_path string = "${broken_directory}/broken.gray"
+    mut _, clean_mkdir_err = io.make_dir(clean_directory)
+    mut _, broken_mkdir_err = io.make_dir(broken_directory)
+    mut _, clean_write_err = io.write_file(clean_path, "do main() {\n}\n")
+    mut _, broken_write_err = io.write_file(broken_path, "do main() {\n    mut count i64 = \"one\"\n    println(count)\n}\n")
+    if clean_mkdir_err != nil || broken_mkdir_err != nil || clean_write_err != nil || broken_write_err != nil {
+        fail(tally, "check-json", "(could not set up the project)")
+        return
+    }
+
+    mut clean, clean_err = os.exec(runner.gray, {"check", clean_path, "--json"})
+    if clean_err == nil && clean.exit_code == 0 && clean.stdout == "{\"diagnostics\": []}\n" {
+        pass(tally, "check-json/empty")
+    } otherwise {
+        fail(tally, "check-json/empty", "(expected an empty list)")
+    }
+
+    expected_entry string = "{\"severity\": \"error\", \"code\": \"E3001\","
+    argument_list [string] = {broken_path, "${clean_directory}/..."}
+    labels [string] = {"check-json/error", "check-json/directory-walk"}
+    for position in range(0, len(argument_list)) {
+        mut result, err = os.exec(runner.gray, {"check", argument_list[position], "--json"})
+        if err == nil && result.exit_code != 0 && strings.starts_with(result.stdout, "{\"diagnostics\": [") && strings.count(result.stdout, "\"diagnostics\"") == 1 && strings.contains(result.stdout, expected_entry) && strings.contains(result.stdout, "\"line\": 2,") && !strings.contains(result.stderr, "error[") {
+            pass(tally, labels[position])
+        } otherwise {
+            fail(tally, labels[position], "(expected one document holding E3001)")
+        }
+    }
+    mut _, _ = io.delete_file(clean_path)
+    mut _, _ = io.delete_file(broken_path)
+}
+
 // build runs a command, printing its output, and exits 1 with message if it fails.
 do build_or_exit(command string, args [string], failure string) {
     mut result, err = os.exec(command, args)
@@ -932,6 +978,7 @@ do main() {
     check_doc_symlink_output(addr(tally), runner, "${test_dir}/pass/core")
     check_fmt_symlinks(addr(tally), runner)
     check_symlinked_directories(addr(tally), runner)
+    check_json_output(addr(tally), runner)
     check_emit_c_symlink(addr(tally), runner)
     check_planted_temp_directory(addr(tally), "${test_dir}/pass/core")
     check_filename_escaping(addr(tally))

@@ -161,6 +161,7 @@ Source files end in `.gray` or `.grayscale`; both work everywhere and can be mix
 | `gray build <file> --arena-limit=<size>` | Cap arena memory (KB/MB/GB; default: 1GB) | `gray build main.gray --arena-limit=256MB` |
 | `gray <file> --cc <compiler>` | Compile and run with a chosen C compiler (also on `gray build`) | `gray main.gray --cc tcc` |
 | `gray check <file>` | Type check without compiling | `gray check main.gray` |
+| `gray check <file> --json` | Report diagnostics as JSON | `gray check main.gray --json` |
 | `gray test [path...]` | Compile and run `#test` functions | `gray test ./src/...` |
 | `gray watch <file>` | Watch for changes, re-run on save | `gray watch main.gray` |
 | `gray fmt <path>` | Format `.gray` and `.grayscale` source files in place | `gray fmt .` or `gray fmt ./...` |

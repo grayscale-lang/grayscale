@@ -5547,11 +5547,19 @@ A directory is checked as one merged module (§8.2); files directly in it form a
 | Flag | Description |
 |------|-------------|
 | `-q, --quiet <codes>` | Suppress warnings. |
+| `--json` | Print diagnostics as a JSON document on stdout. |
 
 ```bash
 gray check main.gray
 gray check src/
 gray check src/...
+gray check main.gray --json
+```
+
+With `--json`, every lexer, parser and typechecker diagnostic is reported in one document, and the exit code is unchanged. A check with no diagnostics prints an empty list. Suppressed warnings are left out. `line`, `column` and `end_column` start at 1, and `help` is an empty string when there is none.
+
+```json
+{"diagnostics": [{"severity": "error", "code": "E3001", "message": "type mismatch: cannot assign string to i64", "file": "main.gray", "line": 4, "column": 5, "end_column": 5, "help": ""}]}
 ```
 
 ### 13.4 `gray test`

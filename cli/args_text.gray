@@ -21,7 +21,8 @@ const LONG_CHECK string = `Type-check a file or directory and report errors and 
 Examples:
   gray check main.gray       Check a single file
   gray check src             Check one directory
-  gray check ./...           Check every directory under the current one`
+  gray check ./...           Check every directory under the current one
+  gray check src --json      Report diagnostics as JSON`
 
 const LONG_UPDATE string = `Check for updates and upgrade Grayscale.
 

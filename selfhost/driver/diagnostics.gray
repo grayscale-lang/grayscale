@@ -1,7 +1,8 @@
 /*
  * diagnostics.gray:  Renders diagnostics: the severity line, the `-->`
  * location, the quoted source line with an underline, an optional help line,
- * and the closing summary.
+ * and the closing summary. Under --json the diagnostics are one JSON document
+ * on stdout instead.
  *
  * Author:  Marshall A Burns <marshallbcodes@gmail.com>
  * GitHub: @SchoolyB
@@ -9,7 +10,7 @@
  * Licensed under the MIT License. See LICENSE for details.
  */
 
-import @io, @os, @strings, @fmt, @maps, @arrays, @encoding
+import @io, @os, @strings, @fmt, @maps, @arrays, @encoding, @json
 
 // The widest quoted source line, and the window cut out of a longer one
 const SOURCE_LINE_MAX i64 = 2048
@@ -57,6 +58,27 @@ const Diagnostic struct {
     end_column i64
     help string
 }
+
+// One diagnostic as `check --json` prints it.
+#json
+const JsonDiagnostic struct {
+    severity string
+    code string
+    message string
+    file string
+    line i64
+    column i64
+    end_column i64
+    help string
+}
+
+#json
+const JsonReport struct {
+    diagnostics [JsonDiagnostic]
+}
+
+// --json: diagnostics are printed as one JSON document on stdout.
+mut json_enabled bool = false
 
 // Colors only when stderr is a terminal. Decided once, on first use.
 mut colors_decided bool = false
@@ -307,6 +329,40 @@ fn print_diagnostic(diagnostic Diagnostic) {
         eprintln("   ${color(COLOR_BLUE)}=${color(COLOR_RESET)} ${color(COLOR_CYAN)}help${color(COLOR_RESET)}: ${help_text}")
     }
     eprintln("")
+}
+
+// The JSON document of the diagnostics that are not suppressed. A position the
+// diagnostic does not carry is reported as 1.
+fn json_report(diagnostics [Diagnostic]) -> string {
+    mut report JsonReport = JsonReport{diagnostics: {}}
+    for_each diagnostic in diagnostics {
+        if is_suppressed(diagnostic) { continue }
+        mut severity string = "error"
+        if !diagnostic.is_error { severity = "warning" }
+        mut line i64 = diagnostic.line
+        if line < 1 { line = 1 }
+        mut column i64 = diagnostic.column
+        if column < 1 { column = 1 }
+        mut end_column i64 = diagnostic.end_column
+        if end_column < column { end_column = column }
+        arrays.append(report.diagnostics, JsonDiagnostic{severity: severity, code: diagnostic.code, message: diagnostic.message, file: diagnostic.file, line: line, column: column, end_column: end_column, help: diagnostic.help})
+    }
+    return json.encode(report)
+}
+
+fn enable_json() {
+    json_enabled = true
+}
+
+// Prints the diagnostics of a run that stops here: the JSON document, or each
+// one followed by the closing summary.
+fn emit(diagnostics [Diagnostic]) {
+    if json_enabled {
+        println(json_report(diagnostics))
+        return
+    }
+    for_each diagnostic in diagnostics { print_diagnostic(diagnostic) }
+    print_summary(diagnostics)
 }
 
 // The closing line: the error and warning counts, and the hint about -q.
