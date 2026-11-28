@@ -70,6 +70,17 @@ do fetch(route string) -> string {
     return reply
 }
 
+// The header that panicked must not reach the client
+do check_not_sent(reply string, &passed i64, &failed i64) {
+    if strings.contains(reply, "X-Bad") {
+        println("  [FAIL] injected header was sent: ${reply}")
+        failed += 1
+    } otherwise {
+        println("  [PASS] injected header not sent")
+        passed += 1
+    }
+}
+
 unsafe do main() {
     mut passed i64 = 0
     mut failed i64 = 0
@@ -88,6 +99,8 @@ unsafe do main() {
             failed += 1
         }
     }
+
+    check_not_sent(fetch("/header"), passed, failed)
 
     mut after string = fetch("/health")
     if strings.contains(after, "200 OK") {
