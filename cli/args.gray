@@ -210,7 +210,7 @@ do build_commands() -> [CommandSpec] {
     install_spec.example = "\"grayscale: v0.11.5\""
     commands[len(commands) - 1] = install_spec
 
-    mut man CommandSpec = new_command("man", "[name]", "Show documentation for a builtin or stdlib function", args_text.LONG_MAN, .MAX_ONE)
+    mut man CommandSpec = new_command("man", "[name]", "Show documentation for builtins, stdlib, the language, and error codes", args_text.LONG_MAN, .MAX_ONE)
     man.completer = .MAN
     arrays.append(commands, man)
 

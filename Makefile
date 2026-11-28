@@ -447,7 +447,7 @@ endif
 stubs:
 	@for dir in $(EMBED_DIR); do \
 	  mkdir -p $$dir/src/runtime $$dir/src/stdlib $$dir/src/util; \
-	  for stub in grayc libgrayrt.a src/runtime/.stub src/stdlib/.stub src/util/.stub; do \
+	  for stub in grayc libgrayrt.a ERRORS.md src/runtime/.stub src/stdlib/.stub src/util/.stub; do \
 	    test -f $$dir/$$stub || : > $$dir/$$stub; \
 	  done; \
 	done
@@ -468,6 +468,9 @@ build: stubs $(COMPILER_PREREQ)
 	@# embed() takes one file path, so a generated module lists every staged file.
 	@mkdir -p $(SELFHOST_BUILD)
 	@$(COMPILER) build scripts/generate_embedded_assets.gray -o $(SELFHOST_BUILD)/generate_embedded_assets.bin && $(SELFHOST_BUILD)/generate_embedded_assets.bin && rm -f $(SELFHOST_BUILD)/generate_embedded_assets.bin
+	@# gray man looks codes up in an ERRORS.md generated from the registry; the
+	@# tracked ERRORS.md is left alone.
+	@$(COMPILER) build scripts/generate_errors.gray -o $(SELFHOST_BUILD)/generate_errors.bin && $(SELFHOST_BUILD)/generate_errors.bin $(EMBED_DIR)/ERRORS.md && rm -f $(SELFHOST_BUILD)/generate_errors.bin
 	@echo "Building gray CLI (with embedded runtime)..."
 	@# Content-hash the staged assets once here so the installed binary does
 	@# not hash them on every invocation just to name its extract dir.
@@ -565,7 +568,7 @@ clean:
 	@rm -rf dist/
 	@rm -rf $(SELFHOST_BUILD) selfhost/build/selfhost_grayc.bin
 	@# Embed assets are gitignored — delete entirely, not truncate
-	@rm -f $(EMBED_DIR)/grayc $(EMBED_DIR)/libgrayrt.a
+	@rm -f $(EMBED_DIR)/grayc $(EMBED_DIR)/libgrayrt.a $(EMBED_DIR)/ERRORS.md
 	@rm -rf $(EMBED_DIR)/src
 	@rm -f cli/embedded_assets.gray
 	@"$(MAKE)" -C grayc clean

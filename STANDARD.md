@@ -5666,7 +5666,7 @@ gray new                          # interactive mode
 
 ### 13.9 `gray man`
 
-Show documentation for builtin functions, stdlib modules, stdlib types, and language reference (keywords, types, symbols, attributes).
+Show documentation for builtin functions, stdlib modules, stdlib types, language reference (keywords, types, symbols, attributes), and error, warning and panic codes.
 
 ```
 gray man [name]
@@ -5684,6 +5684,7 @@ gray man [name]
 | `types` | List all types by category. |
 | `symbols` | List all symbols. |
 | `attributes` | List all attributes. |
+| `<code>` | Show the kind, category and message of an error (E), warning (W) or panic (P) code. Case is ignored. |
 
 ```bash
 gray man
@@ -5696,6 +5697,7 @@ gray man keywords
 gray man struct
 gray man i8
 gray man flags
+gray man E3001
 ```
 
 > 💡 **Tip:** Do not include `()` in the name — the shell interprets bare parentheses as a function definition before `gray` sees them. Use the name alone: `gray man println`, not `gray man println()`.

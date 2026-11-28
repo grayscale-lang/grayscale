@@ -1,5 +1,6 @@
 /*
- * man.gray:  "gray man": builtin, stdlib and language reference documentation.
+ * man.gray:  "gray man": builtin, stdlib, language reference and error code
+ * documentation.
  *
  * Author:  Marshall A Burns <marshallbcodes@gmail.com>
  * GitHub: @SchoolyB
@@ -10,6 +11,7 @@
 import @maps, @strings, @arrays
 import "./args"
 import "./commands"
+import "./error_docs"
 import "./lang_man"
 import "./man_data"
 
@@ -39,7 +41,7 @@ do sorted_module_names(modules map[string:[string]]) -> [string] {
 }
 
 do print_man_usage(modules map[string:[string]]) {
-    println("gray man — builtin, stdlib, and language reference documentation")
+    println("gray man — builtin, stdlib, language reference, and error code documentation")
     println("")
     println("Usage:")
     println("  gray man builtins          list all builtins")
@@ -50,6 +52,8 @@ do print_man_usage(modules map[string:[string]]) {
     println("  gray man <name()>          same — trailing () is ignored")
     println("  gray man <module>.<name>   qualified lookup to avoid ambiguity")
     println("                           (e.g. gray man strings.contains, gray man math.PI)")
+    println("  gray man <code>            what an error, warning or panic code means")
+    println("                           (e.g. gray man E3001, gray man P0064)")
     println("")
     println("Currently Supported Stdlib Modules:")
     println("  ${strings.join(sorted_module_names(modules), "  ")}")
@@ -202,6 +206,13 @@ do print_lang_entry(display_name string, entry lang_man.LangEntry) {
     }
 }
 
+do print_error_doc(doc error_docs.ErrorDoc) {
+    println("${doc.kind}: ${doc.code}")
+    println(rule(44))
+    println("Category:  ${doc.category}")
+    println("\n${doc.message}")
+}
+
 // run_man is gray man. It returns the exit status.
 do run_man(invocation args.Invocation) -> i64 {
     modules map[string:[string]] = man_data.stdlib_modules()
@@ -293,6 +304,13 @@ do run_man(invocation args.Invocation) -> i64 {
             print_lang_entry(target, lang[target])
             return 0
         }
+    }
+
+    // Error, warning and panic codes.
+    error_doc, is_code = error_docs.find_error_doc(name)
+    if is_code {
+        print_error_doc(error_doc)
+        return 0
     }
 
     eprintln("gray: no documentation for '${name}'\n    try: gray man builtins  or  gray man lang\n    See the full language standard: ${STANDARD_URL}")

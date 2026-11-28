@@ -177,6 +177,7 @@ Source files end in `.gray` or `.grayscale`; both work everywhere and can be mix
 | `gray man <module>` | Show info about a stdlib module | `gray man strings` |
 | `gray man <function>` | Show info about a stdlib function | `gray man strings.to_upper` |
 | `gray man <struct>` | Show info about a stdlib struct type | `gray man HttpRequest` |
+| `gray man <code>` | Explain an error, warning or panic code | `gray man E3001` |
 | `gray cross build <file> --target <target>` | Cross-compile for another platform via Zig | `gray cross build main.gray --target linux-amd64` |
 | `gray cross targets` | List supported cross-compilation targets | `gray cross targets` |
 

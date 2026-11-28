@@ -82,14 +82,15 @@ const LONG_COMPLETION_INSTALL string = `Install the completion script for the sh
 
 No rc file is modified.`
 
-const LONG_MAN string = `Show documentation for a builtin, a stdlib module, or a language keyword, type, or symbol. With no name, prints the index.
+const LONG_MAN string = `Show documentation for a builtin, a stdlib module, a language keyword, type, or symbol, or an error, warning, or panic code. With no name, prints the index.
 
 Examples:
   gray man                    Show the index
   gray man println            Docs for a builtin
   gray man math               List a stdlib module
   gray man strings.contains   Qualified lookup
-  gray man keywords           List language keywords`
+  gray man keywords           List language keywords
+  gray man E3001              Look up an error code`
 
 const LONG_FMT string = `Normalize formatting of .gray and .grayscale source files (indentation, trailing
 whitespace, end-of-file newline, blank-line runs).
