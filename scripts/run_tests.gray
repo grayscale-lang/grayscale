@@ -631,6 +631,40 @@ do check_symlinked_directories(tally ^Tally, runner Runner) {
     mut _, _ = io.delete_file(source_path)
 }
 
+// check_emit_c_symlink pins that --emit-c refuses a derived output name that is
+// a symlink and creates nothing at its target.
+do check_emit_c_symlink(tally ^Tally, runner Runner) {
+    // Creating a symlink on Windows needs a privilege the runner may not have.
+    if os.current_os() == os.WINDOWS {
+        return
+    }
+    mut temp_directory, temp_err = io.temp_dir()
+    if temp_err != nil {
+        fail(tally, "emit-c/symlink-output", "(no temp directory)")
+        return
+    }
+    mut source_path string = "${temp_directory}/main.gray"
+    mut link_path string = "${temp_directory}/main.c"
+    mut target_path string = "${temp_directory}/target"
+    mut _, write_err = io.write_file(source_path, "do main() {\n}\n")
+    mut linked, link_err = os.exec("ln", {"-s", target_path, link_path})
+    if write_err != nil || link_err != nil || linked.exit_code != 0 {
+        fail(tally, "emit-c/symlink-output", "(could not set up the project)")
+        return
+    }
+
+    // The derived name lands in the working directory, so gray runs from there.
+    mut result, err = os.exec("sh", {"-c", "cd \"$1\" && exec \"$2\" build --emit-c main.gray", "sh", temp_directory, runner.gray})
+    if err == nil && result.exit_code != 0 && !io.file_exists(target_path) && strings.contains(result.stderr, "is a symlink") {
+        pass(tally, "emit-c/refuses-symlink-output")
+    } otherwise {
+        fail(tally, "emit-c/refuses-symlink-output", "(expected an error and no file at the target)")
+    }
+    mut _, _ = io.delete_file(link_path)
+    mut _, _ = io.delete_file(target_path)
+    mut _, _ = io.delete_file(source_path)
+}
+
 // check_verbose_flag pins that the compiler shows the C compiler command under
 // both spellings of the flag. source_dir holds a program to build.
 do check_verbose_flag(tally ^Tally, source_dir string) {
@@ -820,6 +854,7 @@ do main() {
     check_doc_symlink_output(addr(tally), runner, "${test_dir}/pass/core")
     check_fmt_symlinks(addr(tally), runner)
     check_symlinked_directories(addr(tally), runner)
+    check_emit_c_symlink(addr(tally), runner)
     check_verbose_flag(addr(tally), "${test_dir}/pass/core")
     check_debug_flag(addr(tally), "${test_dir}/pass/core")
     check_quiet_all_flag(addr(tally), "${test_dir}/pass/warnings")

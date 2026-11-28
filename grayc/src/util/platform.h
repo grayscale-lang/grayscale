@@ -99,6 +99,9 @@ bool gray_path_equal(const char *left, const char *right);
 bool gray_file_readable(const char *path);
 bool gray_is_file(const char *path);
 bool gray_is_directory(const char *path);
+/* True when the entry at `path` is itself a symlink (on Windows, any reparse
+ * point), whether or not its target exists. */
+bool gray_is_symlink(const char *path);
 bool gray_remove_file(const char *path);
 bool gray_getcwd(char *directory_buffer, size_t directory_buffer_size);
 

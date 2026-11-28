@@ -5494,7 +5494,7 @@ gray build <file.gray/.grayscale> [flags]
 | Flag | Description |
 |------|-------------|
 | `-o, --output <name>` | Output binary name. Defaults to the input filename without `.gray/.grayscale`. |
-| `--emit-c` | Emit the generated C source to a file without compiling to a binary. No binary is produced. Uses `-o` for the output path, or defaults to `<input>.c` (e.g., `main.gray` → `main.c`). |
+| `--emit-c` | Emit the generated C source to a file without compiling to a binary. No binary is produced. Uses `-o` for the output path, or defaults to `<input>.c` (e.g., `main.gray` → `main.c`). A default path that is a symlink is not written to, and the command exits with an error. |
 | `--time` | Show compilation timing. |
 | `-g` | Build for a debugger. |
 | `-q, --quiet <codes>` | Suppress warnings. |

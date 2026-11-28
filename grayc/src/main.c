@@ -2639,8 +2639,16 @@ int main(int argc, char **argv) {
             c_output_path = default_c_output_path;
         }
 
-        if (!write_file(c_output_path, c_source)) {
-            fprintf(stderr, "gray: failed to write C output: %s\n", c_output_path);
+        /* A derived name is one the user did not type, so a symlink there could
+         * send the generated C anywhere. */
+        bool is_refused_symlink = default_c_output_path && gray_is_symlink(c_output_path);
+        if (is_refused_symlink) {
+            fprintf(stderr, "gray: '%s' is a symlink and is not written to; choose another path with -o <path>\n", c_output_path);
+        }
+        if (is_refused_symlink || !write_file(c_output_path, c_source)) {
+            if (!is_refused_symlink) {
+                fprintf(stderr, "gray: failed to write C output: %s\n", c_output_path);
+            }
             free(default_c_output_path);
             codegen_destroy(&codegen);
             typechecker_free(checker);
