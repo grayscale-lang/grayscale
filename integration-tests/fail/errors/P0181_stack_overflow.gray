@@ -1,0 +1,52 @@
+/*
+ * Panic Test: P0181 - stack overflow below the call depth limit
+ * Each frame holds a wide struct whose address the next call reads, so the
+ * stack runs out before 10,000 calls.
+ */
+
+const Wide struct {
+    f0 i256
+    f1 i256
+    f2 i256
+    f3 i256
+    f4 i256
+    f5 i256
+    f6 i256
+    f7 i256
+    f8 i256
+    f9 i256
+    f10 i256
+    f11 i256
+    f12 i256
+    f13 i256
+    f14 i256
+    f15 i256
+    f16 i256
+    f17 i256
+    f18 i256
+    f19 i256
+    f20 i256
+    f21 i256
+    f22 i256
+    f23 i256
+    f24 i256
+    f25 i256
+    f26 i256
+    f27 i256
+    f28 i256
+    f29 i256
+    f30 i256
+    f31 i256
+}
+
+do recurse(n i64, above ^Wide) -> i256 {
+    if n == 0 { return above^.f31 }
+    mut wide Wide = Wide{f0: i256(n), f31: above^.f0}
+    below i256 = recurse(n - 1, addr(wide))
+    return below + wide.f0
+}
+
+do main() {
+    mut first Wide = Wide{}
+    println(recurse(9998, addr(first)))
+}

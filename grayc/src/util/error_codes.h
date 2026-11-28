@@ -617,7 +617,8 @@
     GRAY_PANIC("P0177", "path",       "path: out of memory building a path") \
     GRAY_PANIC("P0178", "server",     "server: out of memory allocating router storage") \
     GRAY_PANIC("P0179", "net",        "net: out of memory buffering received data") \
-    GRAY_PANIC("P0180", "sqlite",     "sqlite.open: out of memory allocating the database handle")
+    GRAY_PANIC("P0180", "sqlite",     "sqlite.open: out of memory allocating the database handle") \
+    GRAY_PANIC("P0181", "runtime",    "stack overflow (%d calls deep); the thread has no stack left for another call")
 
 /* --- Warnings --- */
 #define GRAY_WARNINGS \

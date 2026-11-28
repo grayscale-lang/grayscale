@@ -86,7 +86,9 @@
     X(GRAY_REGEX_END_OF_LINE) \
     X(GRAY_REGEX_GROUP) \
     X(GRAY_REGEX_H) \
+    X(GRAY_REGEX_MAX_DEPTH) \
     X(GRAY_REGEX_MAX_REPEAT) \
+    X(GRAY_REGEX_MAX_STEPS) \
     X(GRAY_REGEX_SPAN_TYPE) \
     X(GRAY_REGEX_WIN_H) \
     X(GRAY_RESULT_BOOL_DEFINED) \
@@ -474,6 +476,7 @@
     X(gray_chars_to_lower) \
     X(gray_chars_to_upper) \
     X(gray_chars_width) \
+    X(gray_check_stack) \
     X(gray_crypto_constant_time_equal) \
     X(gray_crypto_crc32) \
     X(gray_crypto_entropy) \
@@ -947,6 +950,7 @@
     X(gray_sqlite_open_result) \
     X(gray_sqlite_query_params_result) \
     X(gray_sqlite_query_result) \
+    X(gray_stack_floor) \
     X(gray_state) \
     X(gray_strconv_format_i64) \
     X(gray_strconv_format_u64) \

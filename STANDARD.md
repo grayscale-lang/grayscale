@@ -5238,7 +5238,7 @@ Grayscale is **memory safe by default**. ASBAM prevents common memory errors aut
 | Map key not found | Runtime panic |
 | Division by zero | Runtime panic |
 | Integer overflow | Runtime panic (checked arithmetic); `wrap_add`, `wrap_sub`, `wrap_mult` and `wrap_div` wrap instead and are unsafe |
-| Stack overflow (deep recursion) | Detected and reported |
+| Stack overflow (deep recursion) | Runtime panic past 10,000 calls deep, or sooner when the thread's stack runs out |
 | Double-`destroy` on a `@mem` arena the checker can't trace to a named arena parameter | Runtime panic |
 | Allocating (`mem.init()`/`mem.alloc()`) from a `@mem` arena the checker can't trace as already destroyed | Runtime panic |
 | Dereferencing a `@mem` pointer after its arena was `destroy()`ed, when the checker can't trace the arena at compile time | Runtime panic whenever the variable holding the pointer was itself directly assigned from `mem.init()`/`mem.alloc()` — the same arena expression used at that call is re-checked at every dereference of that variable, however the arena is reached (global, struct field, chained pointer deref). Not caught this way if the pointer is copied into another variable, struct field, or container before being dereferenced there instead — see "Not checked" below |
