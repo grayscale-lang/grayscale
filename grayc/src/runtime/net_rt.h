@@ -25,6 +25,7 @@
 typedef int gray_socklen_t;
 
 #define gray_sock_close closesocket
+#define GRAY_SHUTDOWN_WRITE SD_SEND
 
 /* Winsock's SO_RCVTIMEO and SO_SNDTIMEO take a DWORD count of milliseconds,
  * not the struct timeval that POSIX expects. Passing a timeval here silently
@@ -58,6 +59,7 @@ static inline void gray_net_startup(void) {
 typedef socklen_t gray_socklen_t;
 
 #define gray_sock_close close
+#define GRAY_SHUTDOWN_WRITE SHUT_WR
 
 #define GRAY_SOCK_TIMEOUT_TYPE struct timeval
 #define gray_sock_timeout_value(milliseconds, out)                                                           \

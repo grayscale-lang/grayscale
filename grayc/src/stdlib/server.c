@@ -27,6 +27,7 @@
 #define GRAY_HTTP_PATH_BUFFER_SIZE_SERVER     2048
 #define GRAY_SERVER_MAX_CONNECTIONS   1024
 #define GRAY_SERVER_READ_TIMEOUT_MILLISECONDS   30000
+#define GRAY_SERVER_DRAIN_TIMEOUT_MILLISECONDS 1000
 
 static int32_t active_connections = 0;
 
@@ -351,14 +352,29 @@ static int64_t monotonic_milliseconds(void) {
     return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
+/* Ends the response and discards what the peer is still sending. Closing with
+ * unread data resets the connection, which can lose a response already sent. */
+static void drain_connection(int client_descriptor, char *buffer, int capacity) {
+    shutdown(client_descriptor, GRAY_SHUTDOWN_WRITE);
+    int64_t deadline = monotonic_milliseconds() + GRAY_SERVER_DRAIN_TIMEOUT_MILLISECONDS;
+    for (int64_t remaining = GRAY_SERVER_DRAIN_TIMEOUT_MILLISECONDS; remaining > 0;
+         remaining = deadline - monotonic_milliseconds()) {
+        GRAY_SOCK_TIMEOUT_TYPE timeout_value;
+        gray_sock_timeout_value((int)remaining, &timeout_value);
+        setsockopt(client_descriptor, SOL_SOCKET, SO_RCVTIMEO, gray_sock_timeout_arg(timeout_value), sizeof(timeout_value));
+        if (recv(client_descriptor, buffer, capacity, 0) <= 0) return;
+    }
+}
+
 /* Reads one request into `buffer`: until the headers are complete and the
  * Content-Length bytes of body after them have arrived, the buffer is full,
  * or the peer stops sending. Returns the bytes read; the buffer is
  * NUL-terminated. The whole request has GRAY_SERVER_READ_TIMEOUT_MILLISECONDS
  * to arrive: a socket timeout alone restarts with every byte, so a client
  * sending one byte at a time could hold the connection forever. A request
- * not complete by then returns 0, so the caller drops it. A request whose
- * body is cut short by the peer closing returns RECEIVE_INCOMPLETE, and one that
+ * not complete by then returns 0, so the caller drops it, and so does one whose
+ * headers are cut short by the peer closing. A request whose body is cut short
+ * that way returns RECEIVE_INCOMPLETE, and one whose headers or declared body
  * cannot fit in the buffer returns RECEIVE_TOO_LARGE. */
 #define RECEIVE_INCOMPLETE (-1)
 #define RECEIVE_TOO_LARGE  (-2)
@@ -386,7 +402,13 @@ static int64_t receive_request(int client_descriptor, char *buffer, int capacity
         }
         if (total >= needed) break;
     }
-    if (needed >= 0 && total < needed) return RECEIVE_INCOMPLETE;
+    /* The headers never ended: either they filled the buffer or the peer
+     * stopped sending them. */
+    if (needed < 0) {
+        buffer[0] = '\0';
+        return total >= capacity - 1 ? RECEIVE_TOO_LARGE : 0;
+    }
+    if (total < needed) return RECEIVE_INCOMPLETE;
     buffer[total] = '\0';
     return total;
 }
@@ -410,6 +432,7 @@ static void *handle_connection(void *argument) {
             ? "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             : "HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         send(connection_context->client_descriptor, error_text, strlen(error_text), 0);
+        drain_connection(connection_context->client_descriptor, buffer, (int)sizeof(buffer));
         return cleanup_connection(connection_context, arena);
     }
     if (bytes_received <= 0) {
