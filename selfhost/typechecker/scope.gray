@@ -41,6 +41,9 @@ const Symbol struct {
     // The same for a pointer buried in a field or element of this aggregate
     field_origin_depth i64
     field_origin_name string
+    // Holds a pointer into memory the caller owns: a copy of a pointer parameter, or a
+    // pointer read through one
+    points_to_caller_memory bool
     // Bound to a new() result: the pointee lives in the heap arena
     is_heap bool
     // The @mem arena a pointer variable points into, and the arena epoch when it was
