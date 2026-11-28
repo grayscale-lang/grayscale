@@ -535,7 +535,7 @@ void gray_server_listen_host(int64_t port, GrayString host, GrayRouter *router) 
     GrayArena *arena = get_server_arena();
     GraySocket listener = gray_net_listen(arena, port, host);
     if (listener.id == 0) {
-        fprintf(stderr, "server: failed to listen on %.*s:%d\n", host.len, host.data, (int)port);
+        fprintf(stderr, "server: failed to listen on %.*s:%lld\n", host.len, host.data, (long long)port);
         return;
     }
 

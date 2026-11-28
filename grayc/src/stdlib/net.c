@@ -21,6 +21,7 @@
 #define GRAY_NET_MAX_RECEIVE_BUFFER_SIZE     1048576
 #define GRAY_NET_LISTEN_BACKLOG   128
 #define GRAY_NET_LINE_READ_SIZE   4096
+#define GRAY_NET_MAX_PORT         65535
 /* In place of a system error number: the handle is closed. */
 #define GRAY_NET_HANDLE_CLOSED    (-1)
 
@@ -204,6 +205,10 @@ GraySocket gray_net_dial(GrayArena *arena, GrayString host, int64_t port) {
     (void)arena;
     gray_net_startup();
     GraySocket sock = {0};
+    if (port < 1 || port > GRAY_NET_MAX_PORT) {
+        errno = EINVAL;
+        return sock;
+    }
 
     char host_buffer[GRAY_NET_HOST_BUFFER_SIZE];
     net_host_cstring(host, host_buffer, sizeof(host_buffer));
@@ -410,6 +415,11 @@ GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
     (void)arena;
     gray_net_startup();
     GraySocket sock = {0};
+    /* Port 0 asks the system for a free one. */
+    if (port < 0 || port > GRAY_NET_MAX_PORT) {
+        errno = EINVAL;
+        return sock;
+    }
 
     int file_descriptor = socket(AF_INET, SOCK_STREAM, 0);
     if (file_descriptor < 0) return sock;

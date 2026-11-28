@@ -24,7 +24,7 @@ typedef struct {
  *@module net
  *@group Client
  *@sig connect(host string, port i64) -> (Socket, Error)
- *@desc Opens a TCP connection to host on port. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
+ *@desc Opens a TCP connection to host on port, which must be 1 to 65535; any other port returns an InvalidInput Error. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
  *@example
  *   import @net
  *   mut sock, err = net.connect("example.com", 80)
@@ -37,7 +37,7 @@ typedef struct {
  *@module net
  *@group Server
  *@sig listen(port i64, host string = "0.0.0.0") -> (Listener, Error)
- *@desc Opens a TCP listener on port, bound to host. Pass a host to bind a specific interface, e.g. listen(8080, "127.0.0.1"); the default "0.0.0.0" binds all interfaces. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
+ *@desc Opens a TCP listener on port, bound to host. Pass a host to bind a specific interface, e.g. listen(8080, "127.0.0.1"); the default "0.0.0.0" binds all interfaces. port must be 0 to 65535, where 0 picks a free port; any other port returns an InvalidInput Error. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
  *@example
  *   import @net
  *   mut listener, err = net.listen(8080)
