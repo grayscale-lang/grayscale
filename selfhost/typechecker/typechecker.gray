@@ -7554,6 +7554,9 @@ fn check_call_escape(checker ^TypeChecker, node ^ast.AstNode) {
                 add_diagnostic(checker, "E5064", error_registry.registry_message("E5064"), node^.tok.file, node^.tok.line, node^.tok.col)
                 opaque = false
             }
+        } otherwise {
+            // The checker does not track which function a field holds
+            opaque = call_target_is_function_field(checker, nil, nil, node)
         }
         if opaque {
             for index in range(0, len(arguments)) {
@@ -9705,35 +9708,79 @@ fn names_global_in_function(checker ^TypeChecker, signature ^FuncSig, body ^ast.
     return escape_destination_for_root(checker, signature, root, body) == ESCAPE_GLOBAL
 }
 
-// The type of a place rooted at a module-level variable, read from the declarations alone,
-// or nil when it cannot be told.
-fn global_place_type(checker ^TypeChecker, place ^ast.AstNode) -> ^types.GrayType {
-    if place == nil { return nil }
+// The type of `place`. With no `signature` a name is read from the current scope; with one,
+// from the declarations of `body` alone, for a summary walk. nil when it cannot be told.
+// `depth` bounds a chain of locals initialised from each other.
+fn declared_place_type(checker ^TypeChecker, signature ^FuncSig, body ^ast.AstNode, place ^ast.AstNode, depth i64) -> ^types.GrayType {
+    if place == nil || depth > MAX_TRACKED_PARAMETERS { return nil }
     if place^.kind == ast.NodeKind.LABEL {
-        symbol = module_level_symbol(checker, place^.label^.value)
+        name = place^.label^.value
+        if signature == nil {
+            symbol = scope.scope_lookup(checker^.current_scope, name)
+            if symbol == nil { return nil }
+            return symbol^.sym_type
+        }
+        index = parameter_index_of(signature, name)
+        if index >= 0 { return checker_type_from_name(checker, signature^.decl^.params[index].type_name) }
+        initializer = local_initializer(body, name)
+        if initializer != nil { return declared_place_type(checker, signature, body, initializer, depth + 1) }
+        if declared_in_subtree(body, name) { return nil }
+        symbol = module_level_symbol(checker, name)
         if symbol == nil { return nil }
         return symbol^.sym_type
     }
+    if place^.kind == ast.NodeKind.STRUCT_VALUE { return checker_type_from_name(checker, place^.struct_value^.name) }
+    if place^.kind == ast.NodeKind.NEW_EXPR { return checker_type_from_name(checker, "^${place^.new_expr^.type_name}") }
+    if place^.kind == ast.NodeKind.CALL_EXPR {
+        mut callee ^FuncSig = nil
+        if signature == nil { callee = resolve_call_signature(checker, place) } otherwise { callee = resolve_call_signature_in_body(checker, body, place) }
+        if callee == nil || len(callee^.return_types) == 0 { return nil }
+        return callee^.return_types[0]
+    }
     if place^.kind == ast.NodeKind.MEMBER_EXPR {
-        base = global_place_type(checker, place^.member^.object)
+        base = declared_place_type(checker, signature, body, place^.member^.object, depth + 1)
         if base == nil { return nil }
         if base^.kind == types.TypeKind.POINTER { return struct_field_type(checker, base^.element_type, place^.member^.member) }
         if base^.kind == types.TypeKind.STRUCT { return struct_field_type(checker, base^.name, place^.member^.member) }
         return nil
     }
     if place^.kind == ast.NodeKind.INDEX_EXPR {
-        base = global_place_type(checker, place^.index_data^.left)
+        base = declared_place_type(checker, signature, body, place^.index_data^.left, depth + 1)
         if base == nil { return nil }
         if base^.kind == types.TypeKind.ARRAY { return checker_type_from_name(checker, base^.element_type) }
         if base^.kind == types.TypeKind.MAP { return checker_type_from_name(checker, base^.value_type) }
         return nil
     }
     if place^.kind == ast.NodeKind.POSTFIX_EXPR && place^.postfix^.op == token.TokenKind.CARET {
-        base = global_place_type(checker, place^.postfix^.left)
+        base = declared_place_type(checker, signature, body, place^.postfix^.left, depth + 1)
         if base == nil || base^.kind != types.TypeKind.POINTER { return nil }
         return checker_type_from_name(checker, base^.element_type)
     }
     return nil
+}
+
+// True when `call` calls the value of a struct's func field. With a `signature` (a summary
+// walk) a receiver whose type cannot be told counts when any struct has a func field of that
+// name.
+fn call_target_is_function_field(checker ^TypeChecker, signature ^FuncSig, body ^ast.AstNode, call ^ast.AstNode) -> bool {
+    function_node = call^.call^.function
+    if function_node == nil || function_node^.kind != ast.NodeKind.MEMBER_EXPR { return false }
+    object = function_node^.member^.object
+    member = function_node^.member^.member
+    base = declared_place_type(checker, signature, body, object, 0)
+    if base != nil && base^.kind != types.TypeKind.UNKNOWN {
+        mut struct_name string = ""
+        if base^.kind == types.TypeKind.POINTER { struct_name = base^.element_type }
+        if base^.kind == types.TypeKind.STRUCT { struct_name = base^.name }
+        return struct_name != "" && struct_field_type(checker, struct_name, member)^.kind == types.TypeKind.FUNCTION
+    }
+    if signature == nil { return false }
+    root = escape_root_name(object)
+    if root == "" || (!declared_in_subtree(body, root) && module_level_symbol(checker, root) == nil) { return false }
+    for_each struct_name, _ in checker^.structs {
+        if struct_field_type(checker, struct_name, member)^.kind == types.TypeKind.FUNCTION { return true }
+    }
+    return false
 }
 
 // The parameters whose memory a pointer bound from `value` can reach.
@@ -9784,8 +9831,8 @@ fn value_pointer_parameter_bits(checker ^TypeChecker, signature ^FuncSig, body ^
             if index >= 0 && index < MAX_TRACKED_PARAMETERS { return 1 bit_shift_left index }
             // A pointer read out of a global points into memory that outlives every call
             if names_global_in_function(checker, signature, body, root) {
-                place_type = global_place_type(checker, value)
-                if place_type != nil && place_type^.kind == types.TypeKind.POINTER { trace.global_name = root }
+                value_type = declared_place_type(checker, signature, body, value, 0)
+                if value_type != nil && value_type^.kind == types.TypeKind.POINTER { trace.global_name = root }
             }
             return local_pointer_parameter_bits(checker, signature, body, root, trace)
         }
@@ -10212,7 +10259,7 @@ fn escape_walk(checker ^TypeChecker, signature ^FuncSig, body ^ast.AstNode, node
                     signature^.passes_parameter_to_extern = signature^.passes_parameter_to_extern bit_or return_expression_parameter_bits(checker, signature, node^.call^.args[index])
                 }
             }
-            if callee == nil && call_target_is_opaque_function(signature, node) {
+            if callee == nil && (call_target_is_opaque_function(signature, node) || call_target_is_function_field(checker, signature, body, node)) {
                 // An indirect call may forward any pointer argument anywhere
                 function_parameter = call_function_typed_parameter_index(signature, node)
                 for index in range(0, len(node^.call^.args)) {

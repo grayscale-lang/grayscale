@@ -1731,36 +1731,87 @@ static bool names_global_in_function(TypeChecker *checker, FunctionSignature *fu
     return escape_destination_for_root(checker, function_signature, root, body) == PARAMETER_ESCAPE_GLOBAL;
 }
 
-/* The type of a place rooted at a module-level variable, read from the
- * declarations alone, or NULL when it cannot be told. */
-static GrayType *global_place_type(TypeChecker *checker, AstNode *place) {
-    if (!place) return NULL;
+/* The type of `place`. With no `function_signature` a name is read from the
+ * current scope; with one, from the declarations of `body` alone, for a summary
+ * walk. NULL when it cannot be told. `depth` bounds a chain of locals
+ * initialised from each other. */
+static GrayType *declared_place_type(TypeChecker *checker, FunctionSignature *function_signature,
+                            AstNode *body, AstNode *place, int depth) {
+    if (!place || depth > MAX_TRACKED_PARAMETERS) return NULL;
     if (place->kind == NODE_LABEL) {
-        Symbol *symbol = module_level_symbol(checker, place->data.label.value);
+        const char *name = place->data.label.value;
+        if (!function_signature) {
+            Symbol *symbol = scope_lookup(checker->current_scope, name);
+            return symbol ? symbol->type : NULL;
+        }
+        AstNode *declaration = function_signature->declaration;
+        for (int i = 0; i < declaration->data.function_declaration.parameter_count; i++) {
+            Parameter *parameter = &declaration->data.function_declaration.parameters[i];
+            if (parameter->name && strcmp(parameter->name, name) == 0)
+                return parameter->type_name ? typechecker_type_from_name(checker, parameter->type_name) : NULL;
+        }
+        AstNode *initializer = local_initializer(body, name);
+        if (initializer) return declared_place_type(checker, function_signature, body, initializer, depth + 1);
+        Symbol *symbol = declared_in_subtree(body, name) ? NULL : module_level_symbol(checker, name);
         return symbol ? symbol->type : NULL;
+    }
+    if (place->kind == NODE_STRUCT_VALUE)
+        return place->data.struct_value.name ? typechecker_type_from_name(checker, place->data.struct_value.name) : NULL;
+    if (place->kind == NODE_NEW_EXPRESSION)
+        return place->data.new_expression.type_name ? type_pointer(place->data.new_expression.type_name) : NULL;
+    if (place->kind == NODE_CALL_EXPRESSION) {
+        FunctionSignature *callee = function_signature
+            ? resolve_call_signature_in_body(checker, body, place) : resolve_call_signature(checker, place);
+        return callee && callee->return_count > 0 ? callee->return_types[0] : NULL;
     }
     if (place->kind == NODE_MEMBER_EXPRESSION) {
         Symbol *member_symbol = qualified_module_symbol(checker, place);
         if (member_symbol) return member_symbol->type;
-        GrayType *base = global_place_type(checker, place->data.member.object);
+        GrayType *base = declared_place_type(checker, function_signature, body, place->data.member.object, depth + 1);
         if (!base) return NULL;
         const char *struct_name = base->kind == TYPE_KIND_POINTER ? base->element_type
                                 : base->kind == TYPE_KIND_STRUCT ? base->name : NULL;
         return struct_name ? struct_field_type(checker, struct_name, place->data.member.member) : NULL;
     }
     if (place->kind == NODE_INDEX_EXPRESSION) {
-        GrayType *base = global_place_type(checker, place->data.index_expression.left);
+        GrayType *base = declared_place_type(checker, function_signature, body, place->data.index_expression.left, depth + 1);
         if (!base) return NULL;
         const char *element = base->kind == TYPE_KIND_ARRAY ? base->element_type
                             : base->kind == TYPE_KIND_MAP ? base->value_type : NULL;
         return element ? typechecker_type_from_name(checker, element) : NULL;
     }
     if (place->kind == NODE_POSTFIX_EXPRESSION && place->data.postfix.operator == TOKEN_CARET) {
-        GrayType *base = global_place_type(checker, place->data.postfix.left);
+        GrayType *base = declared_place_type(checker, function_signature, body, place->data.postfix.left, depth + 1);
         return base && base->kind == TYPE_KIND_POINTER && base->element_type
             ? typechecker_type_from_name(checker, base->element_type) : NULL;
     }
     return NULL;
+}
+
+/* True when `call` calls the value of a struct's func field. With a
+ * `function_signature` (a summary walk) a receiver whose type cannot be told
+ * counts when any struct has a func field of that name. */
+static bool call_target_is_function_field(TypeChecker *checker, FunctionSignature *function_signature,
+                                          AstNode *body, AstNode *call) {
+    AstNode *function_node = call->data.call.function;
+    if (!function_node || function_node->kind != NODE_MEMBER_EXPRESSION) return false;
+    AstNode *object = function_node->data.member.object;
+    const char *member = function_node->data.member.member;
+    GrayType *base = declared_place_type(checker, function_signature, body, object, 0);
+    if (base && base->kind != TYPE_KIND_UNKNOWN) {
+        const char *struct_name = base->kind == TYPE_KIND_POINTER ? base->element_type
+                                : base->kind == TYPE_KIND_STRUCT ? base->name : NULL;
+        if (!struct_name) return false;
+        GrayType *field = struct_field_type(checker, struct_name, member);
+        return field && field->kind == TYPE_KIND_FUNCTION;
+    }
+    const char *root = function_signature ? escape_root_name(object) : NULL;
+    if (!root || (!declared_in_subtree(body, root) && !module_level_symbol(checker, root))) return false;
+    for (int i = 0; i < checker->struct_count; i++) {
+        GrayType *field = struct_field_type(checker, checker->structs[i].struct_name, member);
+        if (field && field->kind == TYPE_KIND_FUNCTION) return true;
+    }
+    return false;
 }
 
 /* The parameters whose memory a pointer bound from `value` can reach. */
@@ -1816,7 +1867,7 @@ static unsigned long long value_pointer_parameter_bits(TypeChecker *checker, Fun
     /* A pointer read out of a global points into memory that outlives every call. */
     if (names_global_in_function(checker, function_signature, body, root) ||
         global_place_root(checker, value)) {
-        GrayType *type = global_place_type(checker, value);
+        GrayType *type = declared_place_type(checker, function_signature, body, value, 0);
         if (type && type->kind == TYPE_KIND_POINTER) traced->global_name = root;
     }
     return local_pointer_parameter_bits(checker, function_signature, body, root, traced);
@@ -2301,7 +2352,8 @@ static void escape_walk(TypeChecker *checker, FunctionSignature *function_signat
                 function_signature->passes_parameter_to_extern |= return_expression_parameter_bits(checker, function_signature,
                     node->data.call.arguments[index]);
             }
-        } else if (!callee && call_target_is_opaque_function(function_signature, node)) {
+        } else if (!callee && (call_target_is_opaque_function(function_signature, node) ||
+                               call_target_is_function_field(checker, function_signature, body, node))) {
             int function_parameter = call_function_typed_parameter_index(function_signature, node);
             for (int i = 0; i < node->data.call.argument_count && i < MAX_TRACKED_PARAMETERS; i++) {
                 function_signature->writes_through_parameter |=
@@ -11252,6 +11304,9 @@ static GrayType *resolve_call_expression_once(TypeChecker *checker, AstNode *nod
                     NODE_ERROR(checker, node, "E5064");
                     opaque = false;
                 }
+            } else {
+                /* The checker does not track which function a field holds. */
+                opaque = call_target_is_function_field(checker, NULL, NULL, node);
             }
             if (opaque) {
                 for (int i = 0; i < argument_count && i < MAX_TRACKED_PARAMETERS; i++) {

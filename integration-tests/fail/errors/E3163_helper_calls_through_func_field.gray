@@ -1,0 +1,29 @@
+/*
+ * Error Test: E3163 - a helper passes its parameter to a function held in a struct field
+ * Expected: E3163 error
+ */
+
+mut G ^i64 = nil
+
+do save(p ^i64) {
+    G = p
+}
+
+const Hook struct {
+    f func(^i64)
+}
+
+do forward(h Hook, q ^i64) {
+    h.f(q)
+}
+
+do leak() {
+    mut x i64 = 7
+    mut h = Hook{f: ()save}
+    forward(h, addr(x))
+}
+
+do main() {
+    leak()
+    println(G^)
+}
