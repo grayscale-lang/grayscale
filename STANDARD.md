@@ -4539,6 +4539,8 @@ TCP sockets and DNS resolution.
 
 `connect`, `listen`, `accept`, `send`, `receive`, `receive_line`, and `resolve` are fallible: destructure the result (`mut v, err = ...` or `mut v, _ = ...`).
 
+`close` closes the socket or listener behind every copy of the handle, and wakes a thread blocked on it. After that, `send`, `receive`, `receive_line` and `accept` return an Error with code `Closed`, and `close` and `set_timeout` do nothing. A zero-value `Socket` or `Listener` behaves like a closed one.
+
 ### 9.21 Threads Module (`@threads`)
 
 Thread lifecycle management. Compiler-only feature; requires POSIX threads.

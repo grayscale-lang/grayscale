@@ -802,6 +802,7 @@
     X(gray_net_accept) \
     X(gray_net_accept_result) \
     X(gray_net_close) \
+    X(gray_net_detach) \
     X(gray_net_dial) \
     X(gray_net_dial_result) \
     X(gray_net_listen) \
@@ -940,6 +941,7 @@
     X(gray_sized_neg_check) \
     X(gray_sized_sub_check) \
     X(gray_sock_close) \
+    X(gray_sock_interrupt) \
     X(gray_sock_suppress_sigpipe) \
     X(gray_sock_timeout_arg) \
     X(gray_sock_timeout_value) \

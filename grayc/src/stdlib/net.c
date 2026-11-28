@@ -21,13 +21,34 @@
 #define GRAY_NET_MAX_RECEIVE_BUFFER_SIZE     1048576
 #define GRAY_NET_LISTEN_BACKLOG   128
 #define GRAY_NET_LINE_READ_SIZE   4096
+/* In place of a system error number: the handle is closed. */
+#define GRAY_NET_HANDLE_CLOSED    (-1)
+
+/* The open sockets. A handle is a slot index and that slot's generation, so a
+ * handle to a closed socket matches nothing, even once the slot and the
+ * descriptor number are reused. A descriptor is closed only when no call is
+ * using it. */
+typedef struct {
+    int file_descriptor;
+    uint32_t generation;
+    int32_t users;
+    int32_t next_free;
+    bool open;
+    bool close_descriptor;
+} NetSlot;
+
+static pthread_mutex_t net_table_lock = PTHREAD_MUTEX_INITIALIZER;
+static NetSlot *net_slots = NULL;
+static int32_t net_slot_count = 0;
+static int32_t net_slot_capacity = 0;
+static int32_t net_free_slot = -1;
 
 
 /* Bytes read past a line end by receive_line, kept per socket until the next
  * receive or receive_line takes them. An entry exists only while it holds
  * bytes, so a socket that never leaves any costs nothing. */
 typedef struct {
-    int file_descriptor;
+    uint64_t id;
     char *data;
     int32_t length;
 } NetPending;
@@ -37,13 +58,13 @@ static NetPending *net_pending_entries = NULL;
 static int32_t net_pending_count = 0;
 static int32_t net_pending_capacity = 0;
 
-/* Removes and returns the bytes held for file_descriptor (NULL when none). */
-static char *net_pending_take(int file_descriptor, int32_t *length) {
+/* Removes and returns the bytes held for a socket (NULL when none). */
+static char *net_pending_take(uint64_t id, int32_t *length) {
     char *data = NULL;
     *length = 0;
     pthread_mutex_lock(&net_pending_lock);
     for (int32_t i = 0; i < net_pending_count; i++) {
-        if (net_pending_entries[i].file_descriptor != file_descriptor) continue;
+        if (net_pending_entries[i].id != id) continue;
         data = net_pending_entries[i].data;
         *length = net_pending_entries[i].length;
         net_pending_entries[i] = net_pending_entries[--net_pending_count];
@@ -60,8 +81,8 @@ static void *net_reallocate(void *pointer, size_t size) {
     return resized;
 }
 
-/* Hands data (malloc'd, length bytes) to file_descriptor; an empty buffer is freed. */
-static void net_pending_store(int file_descriptor, char *data, int32_t length) {
+/* Hands data (malloc'd, length bytes) to a socket; an empty buffer is freed. */
+static void net_pending_store(uint64_t id, char *data, int32_t length) {
     if (length == 0) {
         free(data);
         return;
@@ -71,8 +92,101 @@ static void net_pending_store(int file_descriptor, char *data, int32_t length) {
         net_pending_capacity = net_pending_capacity ? net_pending_capacity * 2 : 8;
         net_pending_entries = net_reallocate(net_pending_entries, sizeof(NetPending) * (size_t)net_pending_capacity);
     }
-    net_pending_entries[net_pending_count++] = (NetPending){file_descriptor, data, length};
+    net_pending_entries[net_pending_count++] = (NetPending){id, data, length};
     pthread_mutex_unlock(&net_pending_lock);
+}
+
+static void net_pending_discard(uint64_t id) {
+    int32_t length;
+    free(net_pending_take(id, &length));
+}
+
+/* The slot a handle names while it is open, else NULL. Needs net_table_lock. */
+static NetSlot *net_slot_of(uint64_t id) {
+    uint32_t index = (uint32_t)id;
+    if (index == 0 || index > (uint32_t)net_slot_count) return NULL;
+    NetSlot *slot = &net_slots[index - 1];
+    return slot->open && slot->generation == (uint32_t)(id >> 32) ? slot : NULL;
+}
+
+/* Returns a slot nothing uses to the free list. Needs net_table_lock. */
+static void net_slot_free(NetSlot *slot) {
+    slot->next_free = net_free_slot;
+    net_free_slot = (int32_t)(slot - net_slots);
+}
+
+/* A handle for an open descriptor. */
+static GraySocket net_register(int file_descriptor) {
+    pthread_mutex_lock(&net_table_lock);
+    int32_t index = net_free_slot;
+    if (index >= 0) {
+        net_free_slot = net_slots[index].next_free;
+    } else {
+        if (net_slot_count == net_slot_capacity) {
+            int32_t capacity = net_slot_capacity ? net_slot_capacity * 2 : 16;
+            NetSlot *slots = realloc(net_slots, sizeof(NetSlot) * (size_t)capacity);
+            if (!slots) {
+                pthread_mutex_unlock(&net_table_lock);
+                gray_sock_close(file_descriptor);
+                gray_panic_code("P0182", "net: out of memory tracking sockets");
+            }
+            net_slots = slots;
+            net_slot_capacity = capacity;
+        }
+        index = net_slot_count++;
+        net_slots[index].generation = 0;
+    }
+    NetSlot *slot = &net_slots[index];
+    slot->file_descriptor = file_descriptor;
+    slot->generation++;
+    slot->users = 0;
+    slot->open = true;
+    slot->close_descriptor = false;
+    GraySocket sock = {((uint64_t)slot->generation << 32) | (uint32_t)(index + 1)};
+    pthread_mutex_unlock(&net_table_lock);
+    return sock;
+}
+
+/* Starts a call on a socket: false for a dead handle, otherwise the descriptor
+ * stays open until net_release. */
+static bool net_acquire(GraySocket sock, int *file_descriptor) {
+    pthread_mutex_lock(&net_table_lock);
+    NetSlot *slot = net_slot_of(sock.id);
+    if (slot) {
+        slot->users++;
+        *file_descriptor = slot->file_descriptor;
+    }
+    pthread_mutex_unlock(&net_table_lock);
+    return slot != NULL;
+}
+
+/* Ends a call. Returns true if the socket was closed while it ran. */
+static bool net_release(GraySocket sock) {
+    pthread_mutex_lock(&net_table_lock);
+    /* The slot cannot be reused while this call holds it. */
+    NetSlot *slot = &net_slots[(uint32_t)sock.id - 1];
+    bool closed = !slot->open;
+    if (--slot->users == 0 && closed) {
+        if (slot->close_descriptor) gray_sock_close(slot->file_descriptor);
+        net_slot_free(slot);
+    }
+    pthread_mutex_unlock(&net_table_lock);
+    /* A line read may have stored bytes after the close discarded them. */
+    if (closed) net_pending_discard(sock.id);
+    return closed;
+}
+
+int gray_net_detach(GraySocket sock) {
+    int file_descriptor = -1;
+    pthread_mutex_lock(&net_table_lock);
+    NetSlot *slot = net_slot_of(sock.id);
+    if (slot && slot->users == 0) {
+        file_descriptor = slot->file_descriptor;
+        slot->open = false;
+        net_slot_free(slot);
+    }
+    pthread_mutex_unlock(&net_table_lock);
+    return file_descriptor;
 }
 
 /* The resolver and bind address read a host up to its first NUL, and the
@@ -89,7 +203,7 @@ static void net_host_cstring(GrayString host, char *buffer, size_t buffer_size) 
 GraySocket gray_net_dial(GrayArena *arena, GrayString host, int64_t port) {
     (void)arena;
     gray_net_startup();
-    GraySocket sock = {-1};
+    GraySocket sock = {0};
 
     char host_buffer[GRAY_NET_HOST_BUFFER_SIZE];
     net_host_cstring(host, host_buffer, sizeof(host_buffer));
@@ -125,53 +239,61 @@ GraySocket gray_net_dial(GrayArena *arena, GrayString host, int64_t port) {
     }
 
     freeaddrinfo(address_results);
-    sock.file_descriptor = file_descriptor;
-    return sock;
+    return net_register(file_descriptor);
 }
 
 void gray_net_close(GraySocket sock) {
-    if (sock.file_descriptor >= 0) {
-        int32_t discarded_length;
-        free(net_pending_take(sock.file_descriptor, &discarded_length));
-        gray_sock_close(sock.file_descriptor);
+    pthread_mutex_lock(&net_table_lock);
+    NetSlot *slot = net_slot_of(sock.id);
+    if (slot) {
+        slot->open = false;
+        if (slot->users == 0) {
+            gray_sock_close(slot->file_descriptor);
+            net_slot_free(slot);
+        } else {
+            slot->close_descriptor = gray_sock_interrupt(slot->file_descriptor);
+        }
     }
+    pthread_mutex_unlock(&net_table_lock);
+    if (slot) net_pending_discard(sock.id);
 }
 
-/* Writes all of data, looping over short writes. Returns false when the
- * system reports an error; *written then holds the bytes sent before it. */
-static bool net_send_all(GraySocket sock, GrayString data, int64_t *written) {
+/* Writes all of data, looping over short writes. Returns 0 on success, else
+ * the system error or GRAY_NET_HANDLE_CLOSED; *written holds the bytes sent. */
+static int net_send_all(GraySocket sock, GrayString data, int64_t *written) {
     *written = 0;
-    if (sock.file_descriptor < 0 || !data.data) return false;
-    gray_sock_suppress_sigpipe(sock.file_descriptor);
-    while (*written < data.len) {
-        int64_t sent = (int64_t)send(sock.file_descriptor, data.data + *written, (int)(data.len - *written), GRAY_SEND_FLAGS);
-        if (sent < 0) {
-            if (errno == EINTR) continue;
-            return false;
-        }
-        *written += sent;
+    int file_descriptor;
+    if (!net_acquire(sock, &file_descriptor)) return GRAY_NET_HANDLE_CLOSED;
+    int error_number = data.data ? 0 : EINVAL;
+    gray_sock_suppress_sigpipe(file_descriptor);
+    while (!error_number && *written < data.len) {
+        int64_t sent = (int64_t)send(file_descriptor, data.data + *written, (int)(data.len - *written), GRAY_SEND_FLAGS);
+        if (sent >= 0) *written += sent;
+        else if (errno != EINTR) error_number = errno;
     }
-    return true;
+    if (net_release(sock) && error_number) error_number = GRAY_NET_HANDLE_CLOSED;
+    return error_number;
 }
 
 int64_t gray_net_send(GraySocket sock, GrayString data) {
     int64_t written;
-    return net_send_all(sock, data, &written) ? written : -1;
+    int error_number = net_send_all(sock, data, &written);
+    if (error_number > 0) errno = error_number;
+    return error_number ? -1 : written;
 }
 
-/* Reads up to maximum_bytes. An empty result sets *error_number to the
- * system error that ended the read, or 0 when the peer closed cleanly. */
-GrayString gray_net_recv_status(GrayArena *arena, GraySocket sock, int64_t maximum_bytes, int *error_number) {
-    *error_number = 0;
-    if (sock.file_descriptor < 0 || maximum_bytes <= 0) return (GrayString){"", 0};
+/* The body of a receive on an acquired socket. */
+static GrayString net_receive(GrayArena *arena, uint64_t id, int file_descriptor, int64_t maximum_bytes,
+                              int *error_number) {
+    if (maximum_bytes <= 0) return (GrayString){"", 0};
 
     int32_t pending_length;
-    char *pending = net_pending_take(sock.file_descriptor, &pending_length);
+    char *pending = net_pending_take(id, &pending_length);
     if (pending) {
         int32_t taken = pending_length < maximum_bytes ? pending_length : (int32_t)maximum_bytes;
         GrayString result = gray_string_new(arena, pending, taken);
         memmove(pending, pending + taken, (size_t)(pending_length - taken));
-        net_pending_store(sock.file_descriptor, pending, pending_length - taken);
+        net_pending_store(id, pending, pending_length - taken);
         return result;
     }
 
@@ -181,7 +303,7 @@ GrayString gray_net_recv_status(GrayArena *arena, GraySocket sock, int64_t maxim
 
     int64_t bytes_received;
     do {
-        bytes_received = (int64_t)recv(sock.file_descriptor, buffer, (int)buffer_size, 0);
+        bytes_received = (int64_t)recv(file_descriptor, buffer, (int)buffer_size, 0);
     } while (bytes_received < 0 && errno == EINTR);
     if (bytes_received <= 0) {
         if (bytes_received < 0) *error_number = errno;
@@ -192,31 +314,60 @@ GrayString gray_net_recv_status(GrayArena *arena, GraySocket sock, int64_t maxim
     return (GrayString){buffer, (int32_t)bytes_received};
 }
 
+/* Reads up to maximum_bytes. An empty result sets *error_number to the system
+ * error that ended the read, GRAY_NET_HANDLE_CLOSED, or 0 when the peer closed
+ * cleanly. */
+GrayString gray_net_recv_status(GrayArena *arena, GraySocket sock, int64_t maximum_bytes, int *error_number) {
+    *error_number = 0;
+    int file_descriptor;
+    if (!net_acquire(sock, &file_descriptor)) {
+        *error_number = GRAY_NET_HANDLE_CLOSED;
+        return (GrayString){"", 0};
+    }
+    GrayString result = net_receive(arena, sock.id, file_descriptor, maximum_bytes, error_number);
+    if (net_release(sock) && result.len == 0) *error_number = GRAY_NET_HANDLE_CLOSED;
+    return result;
+}
+
 GrayString gray_net_recv(GrayArena *arena, GraySocket sock, int64_t maximum_bytes) {
     int error_number;
     return gray_net_recv_status(arena, sock, maximum_bytes, &error_number);
 }
 
-GraySocket gray_net_accept(GrayArena *arena, GraySocket listener) {
-    (void)arena;
-    GraySocket sock = {-1};
-    if (listener.file_descriptor < 0) return sock;
+/* Accepts one connection. On failure returns the zero handle and sets
+ * *error_number to the system error or GRAY_NET_HANDLE_CLOSED. */
+static GraySocket net_accept(GraySocket listener, int *error_number) {
+    GraySocket sock = {0};
+    int listener_descriptor;
+    *error_number = GRAY_NET_HANDLE_CLOSED;
+    if (!net_acquire(listener, &listener_descriptor)) return sock;
 
     struct sockaddr_in client_addr;
     gray_socklen_t client_length = sizeof(client_addr);
-    int file_descriptor = accept(listener.file_descriptor, (struct sockaddr *)&client_addr, &client_length);
-    if (file_descriptor < 0) return sock;
+    int file_descriptor = accept(listener_descriptor, (struct sockaddr *)&client_addr, &client_length);
+    *error_number = file_descriptor < 0 ? errno : 0;
+    if (net_release(listener)) {
+        if (file_descriptor >= 0) gray_sock_close(file_descriptor);
+        *error_number = GRAY_NET_HANDLE_CLOSED;
+        return sock;
+    }
+    return file_descriptor < 0 ? sock : net_register(file_descriptor);
+}
 
-    sock.file_descriptor = file_descriptor;
-    return sock;
+GraySocket gray_net_accept(GrayArena *arena, GraySocket listener) {
+    (void)arena;
+    int error_number;
+    return net_accept(listener, &error_number);
 }
 
 void gray_net_set_timeout(GraySocket sock, int64_t milliseconds) {
-    if (sock.file_descriptor < 0) return;
+    int file_descriptor;
+    if (!net_acquire(sock, &file_descriptor)) return;
     GRAY_SOCK_TIMEOUT_TYPE timeout_value;
     gray_sock_timeout_value(milliseconds, &timeout_value);
-    setsockopt(sock.file_descriptor, SOL_SOCKET, SO_RCVTIMEO, gray_sock_timeout_arg(timeout_value), sizeof(timeout_value));
-    setsockopt(sock.file_descriptor, SOL_SOCKET, SO_SNDTIMEO, gray_sock_timeout_arg(timeout_value), sizeof(timeout_value));
+    setsockopt(file_descriptor, SOL_SOCKET, SO_RCVTIMEO, gray_sock_timeout_arg(timeout_value), sizeof(timeout_value));
+    setsockopt(file_descriptor, SOL_SOCKET, SO_SNDTIMEO, gray_sock_timeout_arg(timeout_value), sizeof(timeout_value));
+    net_release(sock);
 }
 
 GrayString gray_net_resolve(GrayArena *arena, GrayString hostname) {
@@ -246,7 +397,7 @@ GrayString gray_net_resolve(GrayArena *arena, GrayString hostname) {
 GrayResult_socket gray_net_dial_result(GrayArena *arena, GrayString host, int64_t port) {
     GrayResult_socket result;
     result.v0 = gray_net_dial(arena, host, port);
-    if (result.v0.file_descriptor < 0) {
+    if (result.v0.id == 0) {
         result.v1 = gray_error_new(arena, gray_errno_code(errno), gray_string_format(arena, "cannot connect to '%.*s:%lld'",
             host.len, host.data, (long long)port));
     } else {
@@ -258,7 +409,7 @@ GrayResult_socket gray_net_dial_result(GrayArena *arena, GrayString host, int64_
 GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
     (void)arena;
     gray_net_startup();
-    GraySocket sock = {-1};
+    GraySocket sock = {0};
 
     int file_descriptor = socket(AF_INET, SOCK_STREAM, 0);
     if (file_descriptor < 0) return sock;
@@ -289,14 +440,13 @@ GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
         return sock;
     }
 
-    sock.file_descriptor = file_descriptor;
-    return sock;
+    return net_register(file_descriptor);
 }
 
 GrayResult_socket gray_net_listen_result(GrayArena *arena, int64_t port, GrayString host) {
     GrayResult_socket result;
     result.v0 = gray_net_listen(arena, port, host);
-    if (result.v0.file_descriptor < 0) {
+    if (result.v0.id == 0) {
         result.v1 = gray_error_new(arena, gray_errno_code(errno), gray_string_format(arena, "cannot listen on %.*s:%lld",
             host.len, host.data, (long long)port));
     } else {
@@ -305,29 +455,39 @@ GrayResult_socket gray_net_listen_result(GrayArena *arena, int64_t port, GrayStr
     return result;
 }
 
+/* The Error for a call on a dead handle, or one closed while it ran. */
+static GrayError *net_closed_error(GrayArena *arena) {
+    return gray_error_new(arena, GRAY_ERR_Closed, gray_string_format(arena, "socket is closed"));
+}
+
 GrayResult_socket gray_net_accept_result(GrayArena *arena, GraySocket listener) {
     GrayResult_socket result;
-    result.v0 = gray_net_accept(arena, listener);
-    if (result.v0.file_descriptor < 0) {
-        result.v1 = gray_error_new(arena, gray_errno_code(errno), gray_string_format(arena, "accept failed on fd %d", listener.file_descriptor));
-    } else {
-        result.v1 = NULL;
+    int error_number;
+    result.v0 = net_accept(listener, &error_number);
+    result.v1 = NULL;
+    if (error_number == GRAY_NET_HANDLE_CLOSED) {
+        result.v1 = net_closed_error(arena);
+    } else if (error_number != 0) {
+        result.v1 = gray_error_new(arena, gray_errno_code(error_number), gray_string_format(arena, "accept failed"));
     }
     return result;
 }
 
 GrayResult_i64 gray_net_send_result(GrayArena *arena, GraySocket sock, GrayString data) {
     GrayResult_i64 result;
-    if (!net_send_all(sock, data, &result.v0)) {
-        result.v1 = gray_error_new(arena, gray_errno_code(errno), gray_string_format(arena, "send failed on fd %d", sock.file_descriptor));
-    } else {
-        result.v1 = NULL;
+    int error_number = net_send_all(sock, data, &result.v0);
+    result.v1 = NULL;
+    if (error_number == GRAY_NET_HANDLE_CLOSED) {
+        result.v1 = net_closed_error(arena);
+    } else if (error_number != 0) {
+        result.v1 = gray_error_new(arena, gray_errno_code(error_number), gray_string_format(arena, "send failed"));
     }
     return result;
 }
 
 /* The Error for a read that ended with error_number: 0 is a clean peer close. */
 static GrayError *net_receive_error(GrayArena *arena, int error_number) {
+    if (error_number == GRAY_NET_HANDLE_CLOSED) return net_closed_error(arena);
     if (error_number == 0)
         return gray_error_new(arena, GRAY_ERR_Closed, gray_string_format(arena, "connection closed by peer"));
     if (error_number == EAGAIN || error_number == EWOULDBLOCK || error_number == ETIMEDOUT) {
@@ -342,19 +502,22 @@ GrayResult_string gray_net_recv_result(GrayArena *arena, GraySocket sock, int64_
     int error_number;
     result.v0 = gray_net_recv_status(arena, sock, maximum_bytes, &error_number);
     result.v1 = NULL;
-    if (result.v0.len > 0 || sock.file_descriptor < 0) return result;
+    if (result.v0.len > 0) return result;
+    /* A request for no bytes reads nothing and fails only on a dead handle. */
+    if (maximum_bytes <= 0 && error_number == 0) return result;
     result.v1 = net_receive_error(arena, error_number);
     return result;
 }
 
-GrayResult_string gray_net_receive_line_result(GrayArena *arena, GraySocket sock, int64_t maximum_bytes) {
+/* The body of receive_line on an acquired socket. */
+static GrayResult_string net_receive_line(GrayArena *arena, uint64_t id, int file_descriptor,
+                                          int64_t maximum_bytes) {
     GrayResult_string result = {{"", 0}, NULL};
-    if (sock.file_descriptor < 0) return result;
     if (maximum_bytes < 0) maximum_bytes = 0;
     if (maximum_bytes > GRAY_NET_MAX_RECEIVE_BUFFER_SIZE) maximum_bytes = GRAY_NET_MAX_RECEIVE_BUFFER_SIZE;
 
     int32_t length;
-    char *buffer = net_pending_take(sock.file_descriptor, &length);
+    char *buffer = net_pending_take(id, &length);
     for (;;) {
         char *newline = length > 0 ? memchr(buffer, '\n', (size_t)length) : NULL;
         if (newline) {
@@ -363,7 +526,7 @@ GrayResult_string gray_net_receive_line_result(GrayArena *arena, GraySocket sock
             if (content_length > maximum_bytes) break;
             result.v0 = gray_string_new(arena, buffer, content_length);
             memmove(buffer, buffer + line_length + 1, (size_t)(length - line_length - 1));
-            net_pending_store(sock.file_descriptor, buffer, length - line_length - 1);
+            net_pending_store(id, buffer, length - line_length - 1);
             return result;
         }
         /* No terminator yet: the content plus a possible '\r' already exceeds the limit. */
@@ -372,7 +535,7 @@ GrayResult_string gray_net_receive_line_result(GrayArena *arena, GraySocket sock
         buffer = net_reallocate(buffer, (size_t)length + GRAY_NET_LINE_READ_SIZE);
         int64_t received;
         do {
-            received = (int64_t)recv(sock.file_descriptor, buffer + length, GRAY_NET_LINE_READ_SIZE, 0);
+            received = (int64_t)recv(file_descriptor, buffer + length, GRAY_NET_LINE_READ_SIZE, 0);
         } while (received < 0 && errno == EINTR);
         if (received > 0) {
             length += (int32_t)received;
@@ -390,13 +553,22 @@ GrayResult_string gray_net_receive_line_result(GrayArena *arena, GraySocket sock
         } else {
             break;
         }
-        net_pending_store(sock.file_descriptor, buffer, length);
+        net_pending_store(id, buffer, length);
         return result;
     }
 
     /* The line is longer than max_bytes; its bytes stay buffered. */
     result.v1 = gray_error_new(arena, GRAY_ERR_OutOfRange, gray_string_format(arena, "line is longer than max_bytes"));
-    net_pending_store(sock.file_descriptor, buffer, length);
+    net_pending_store(id, buffer, length);
+    return result;
+}
+
+GrayResult_string gray_net_receive_line_result(GrayArena *arena, GraySocket sock, int64_t maximum_bytes) {
+    int file_descriptor;
+    if (!net_acquire(sock, &file_descriptor))
+        return (GrayResult_string){{"", 0}, net_closed_error(arena)};
+    GrayResult_string result = net_receive_line(arena, sock.id, file_descriptor, maximum_bytes);
+    if (net_release(sock)) result = (GrayResult_string){{"", 0}, net_closed_error(arena)};
     return result;
 }
 

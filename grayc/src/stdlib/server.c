@@ -534,7 +534,7 @@ static void *handle_connection(void *argument) {
 void gray_server_listen_host(int64_t port, GrayString host, GrayRouter *router) {
     GrayArena *arena = get_server_arena();
     GraySocket listener = gray_net_listen(arena, port, host);
-    if (listener.file_descriptor < 0) {
+    if (listener.id == 0) {
         fprintf(stderr, "server: failed to listen on %.*s:%d\n", host.len, host.data, (int)port);
         return;
     }
@@ -543,25 +543,26 @@ void gray_server_listen_host(int64_t port, GrayString host, GrayRouter *router) 
     fflush(stdout);
 
     while (1) {
-        GraySocket client = gray_net_accept(arena, listener);
-        if (client.file_descriptor < 0) continue;
+        /* The connection's thread owns the descriptor from here on. */
+        int client_descriptor = gray_net_detach(gray_net_accept(arena, listener));
+        if (client_descriptor < 0) continue;
 
         int32_t previous_value = gray_atomic_add32(&active_connections, 1);
         if (previous_value >= GRAY_SERVER_MAX_CONNECTIONS) {
             gray_atomic_sub32(&active_connections, 1);
             const char *service_unavailable_response = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            send_all(client.file_descriptor, service_unavailable_response, strlen(service_unavailable_response));
-            gray_sock_close(client.file_descriptor);
+            send_all(client_descriptor, service_unavailable_response, strlen(service_unavailable_response));
+            gray_sock_close(client_descriptor);
             continue;
         }
 
         ConnCtx *connection_context = malloc(sizeof(ConnCtx));
         if (!connection_context) {
             gray_atomic_sub32(&active_connections, 1);
-            gray_sock_close(client.file_descriptor);
+            gray_sock_close(client_descriptor);
             continue;
         }
-        connection_context->client_descriptor = client.file_descriptor;
+        connection_context->client_descriptor = client_descriptor;
         connection_context->router = router;
 
         pthread_t thread;
@@ -569,7 +570,7 @@ void gray_server_listen_host(int64_t port, GrayString host, GrayRouter *router) 
             gray_atomic_sub32(&active_connections, 1);
             fprintf(stderr, "server: failed to create thread\n");
             free(connection_context);
-            gray_sock_close(client.file_descriptor);
+            gray_sock_close(client_descriptor);
             continue;
         }
         pthread_detach(thread);

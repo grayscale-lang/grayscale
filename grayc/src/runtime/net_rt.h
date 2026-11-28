@@ -37,6 +37,15 @@ typedef int gray_socklen_t;
 #define GRAY_SEND_FLAGS 0
 static inline void gray_sock_suppress_sigpipe(int file_descriptor) { (void)file_descriptor; }
 
+/* Wakes the calls other threads are blocked in on a socket being closed.
+ * Returns true if the descriptor still has to be closed. Only closesocket wakes
+ * a blocked accept here. */
+static inline bool gray_sock_interrupt(int file_descriptor) {
+    shutdown(file_descriptor, SD_BOTH);
+    closesocket(file_descriptor);
+    return false;
+}
+
 /* Winsock needs process-wide initialization before any socket call, and every
  * public entry point in these modules may be the first one reached. */
 static inline void gray_net_startup(void) {
@@ -50,6 +59,7 @@ static inline void gray_net_startup(void) {
 #else /* POSIX */
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -70,6 +80,21 @@ typedef socklen_t gray_socklen_t;
 #define gray_sock_timeout_arg(timeout) (&(timeout))
 
 static inline void gray_net_startup(void) {}
+
+/* Wakes the calls other threads are blocked in on a socket being closed.
+ * Returns true if the descriptor still has to be closed. shutdown wakes them,
+ * except an accept on macOS and the BSDs, which wakes when the descriptor stops
+ * naming the socket: pointing it at /dev/null does that without freeing the
+ * number for another socket to take. */
+static inline bool gray_sock_interrupt(int file_descriptor) {
+    shutdown(file_descriptor, SHUT_RDWR);
+    int null_descriptor = open("/dev/null", O_RDWR);
+    if (null_descriptor >= 0) {
+        dup2(null_descriptor, file_descriptor);
+        close(null_descriptor);
+    }
+    return true;
+}
 
 /* A write to a peer that has gone must come back as an error, not kill the
  * process with SIGPIPE. Linux takes a per-call flag; macOS and the BSDs take a

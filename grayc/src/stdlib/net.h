@@ -14,9 +14,10 @@
 #include "../runtime/runtime.h"
 #include "io.h" /* GrayResult_string */
 
-/* Opaque socket handle */
+/* Opaque socket handle: names an entry in the net module's socket table, so
+ * closing it kills every copy. Zero names no socket. */
 typedef struct {
-    int file_descriptor;
+    uint64_t id;
 } GraySocket;
 
 /*@man connect
@@ -101,7 +102,7 @@ typedef struct {
  *@module net
  *@group Lifecycle
  *@sig close(sock Socket)
- *@desc Closes a socket or listener. No return value.
+ *@desc Closes a socket or listener, and every copy of the handle with it. A call blocked on it returns a Closed Error, as does any later send, receive, receive_line or accept; closing it again does nothing. No return value.
  *@example
  *   import @net
  *   mut listener, _ = net.listen(8080)
@@ -137,6 +138,10 @@ typedef struct {
 /* TCP client */
 GraySocket gray_net_dial(GrayArena *arena, GrayString host, int64_t port);
 void gray_net_close(GraySocket sock);
+
+/* Removes sock from the table and returns its descriptor, which the caller
+ * now owns, or -1 for a dead handle. */
+int gray_net_detach(GraySocket sock);
 
 /* Send/receive raw data */
 int64_t gray_net_send(GraySocket sock, GrayString data);

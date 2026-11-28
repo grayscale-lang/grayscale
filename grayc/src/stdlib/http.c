@@ -365,7 +365,7 @@ static GrayHttpResponse do_request(GrayArena *arena, const char *method,
     /* Connect */
     GrayString host_text = gray_string_new(arena, host, (int32_t)strlen(host));
     GraySocket sock = gray_net_dial(arena, host_text, port);
-    if (sock.file_descriptor < 0) {
+    if (sock.id == 0) {
         return request_failure(arena, error_response, error_code, gray_errno_code(errno), "connection failed");
     }
 

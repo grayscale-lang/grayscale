@@ -3,7 +3,7 @@
 > Auto-generated from `grayc/src/util/error_codes.h`. Do not edit manually.
 > Run `make grayc generate-errors` to regenerate.
 
-**Total: 591 codes** (410 errors, 17 warnings, 164 panics)
+**Total: 592 codes** (410 errors, 17 warnings, 165 panics)
 
 ---
 
@@ -618,6 +618,7 @@ Runtime panics are fatal errors that terminate the program immediately. They are
 | `P0179` | net | net: out of memory buffering received data |
 | `P0180` | sqlite | sqlite.open: out of memory allocating the database handle |
 | `P0181` | runtime | stack overflow (%d calls deep); the thread has no stack left for another call |
+| `P0182` | net | net: out of memory tracking sockets |
 
 ---
 
@@ -642,4 +643,4 @@ Runtime panics are fatal errors that terminate the program immediately. They are
 
 ---
 
-*Generated on 2026-11-28 01:43:14 UTC*
+*Generated on 2026-11-28 19:53:18 UTC*
