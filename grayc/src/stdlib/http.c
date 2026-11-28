@@ -162,10 +162,34 @@ static bool decode_chunked_body(GrayArena *arena, const char *data, int32_t data
     return true;
 }
 
-/* Parse HTTP response: extract status code, headers, body. *malformed is set
- * when a chunked body cannot be decoded. */
-static GrayHttpResponse parse_response(GrayArena *arena, const char *data, int data_length, bool *malformed) {
-    *malformed = false;
+/* True when the Content-Length header declares more than `received` bytes. A
+ * value that is not a number declares nothing. */
+static bool body_is_short(GrayMap *headers, int32_t received) {
+    for (int32_t i = 0; i < headers->order_len; i++) {
+        int32_t slot = headers->order[i];
+        if (slot < 0) continue;
+        GrayString *key = (GrayString *)gray_map_key_at(headers, slot);
+        GrayString *value = (GrayString *)gray_map_value_at(headers, slot);
+        if (!key || !value || !http_ascii_equal_ignore_case(key->data, key->len, "content-length")) continue;
+        int64_t declared = 0;
+        int32_t position = 0;
+        while (position < value->len && value->data[position] >= '0' && value->data[position] <= '9') {
+            declared = declared * 10 + (value->data[position++] - '0');
+            /* Already past what can have arrived, so stop before overflow. */
+            if (declared > received) return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+/* Parse HTTP response: extract status code, headers, body. `is_head` marks the
+ * reply to a HEAD request, which carries no body. *failure is set to a fixed
+ * message when the response is cut short or its chunked body cannot be
+ * decoded. */
+static GrayHttpResponse parse_response(GrayArena *arena, const char *data, int data_length, bool is_head,
+                                       const char **failure) {
+    *failure = NULL;
     GrayHttpResponse resp;
     resp.status = 0;
     resp.body = (GrayString){"", 0};
@@ -223,14 +247,22 @@ static GrayHttpResponse parse_response(GrayArena *arena, const char *data, int d
     }
 
     /* Body */
-    if (body_start) {
-        int32_t body_length = (int32_t)(data_length - (int)(body_start - data));
-        if (body_length > 0 && response_is_chunked(&resp.headers)) {
-            if (!decode_chunked_body(arena, body_start, body_length, &resp.body)) *malformed = true;
-        } else if (body_length > 0) {
-            resp.body = gray_string_new(arena, body_start, body_length);
-        }
+    if (!body_start) {
+        *failure = "response ended before the end of its headers";
+        return resp;
     }
+    /* A HEAD reply and these statuses end at the headers, whatever they declare. */
+    bool carries_body = !is_head && resp.status >= 200 && resp.status != 204 && resp.status != 304;
+    int32_t body_length = (int32_t)(data_length - (int)(body_start - data));
+    if (response_is_chunked(&resp.headers)) {
+        if ((carries_body || body_length > 0) &&
+            !decode_chunked_body(arena, body_start, body_length, &resp.body))
+            *failure = "malformed chunked response body";
+        return resp;
+    }
+    if (carries_body && body_is_short(&resp.headers, body_length))
+        *failure = "response body is shorter than its Content-Length";
+    if (body_length > 0) resp.body = gray_string_new(arena, body_start, body_length);
 
     return resp;
 }
@@ -454,16 +486,16 @@ static GrayHttpResponse do_request(GrayArena *arena, const char *method,
             "response exceeds the 1 MB limit");
     }
 
-    bool malformed;
-    GrayHttpResponse result = parse_response(arena, response_buffer, total, &malformed);
+    const char *response_failure;
+    GrayHttpResponse result = parse_response(arena, response_buffer, total, strcmp(method, "HEAD") == 0,
+                                             &response_failure);
     free(response_buffer);
     if (result.status == 0) {
         return request_failure(arena, error_response, error_code, GRAY_ERR_ParseFailure,
             "response is not an HTTP response");
     }
-    if (malformed) {
-        return request_failure(arena, error_response, error_code, GRAY_ERR_ParseFailure,
-            "malformed chunked response body");
+    if (response_failure) {
+        return request_failure(arena, error_response, error_code, GRAY_ERR_ParseFailure, response_failure);
     }
     return result;
 }

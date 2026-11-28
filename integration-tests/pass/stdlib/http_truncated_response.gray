@@ -1,0 +1,100 @@
+/*
+ * Test: a response cut short, in its headers or its body, is a ParseFailure,
+ * and a response that carries no body is not held to its Content-Length
+ */
+
+import @net
+import @http
+import @threads
+
+const TEST_PORT i64 = 47242
+const URL string = "http://127.0.0.1:47242/"
+
+mut canned string = ""
+mut listener Listener
+
+do serve() {
+    mut conn, _ = net.accept(listener)
+    mut _, _ = net.receive(conn, 65536)
+    mut _, _ = net.send(conn, canned)
+    net.close(conn)
+}
+
+unsafe do fetch(response string, is_head bool) -> (HttpResponse, Error) {
+    canned = response
+    mut server_thread = threads.spawn(()serve)
+    mut no_headers map[string:string] = {:}
+    mut resp HttpResponse
+    mut err Error = nil
+    if is_head {
+        mut head_resp, head_err = http.head(URL, no_headers)
+        resp = head_resp
+        err = head_err
+    } otherwise {
+        mut get_resp, get_err = http.get(URL, no_headers)
+        resp = get_resp
+        err = get_err
+    }
+    threads.join(server_thread)
+    return resp, err
+}
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut bound, _ = net.listen(TEST_PORT, "127.0.0.1")
+    listener = bound
+
+    truncated map[string:string] = {
+        "headers cut short": "HTTP/1.1 200 OK\r\nContent-Ty",
+        "headers without the blank line": "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n",
+        "body shorter than Content-Length": "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhello",
+        "body missing": "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n",
+        "chunked body missing": "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+    }
+    for_each name, response in truncated {
+        mut _, err = fetch(response, false)
+        if err != nil && err.code == .ParseFailure {
+            println("  [PASS] ${name} returns ParseFailure")
+            passed += 1
+        } otherwise {
+            println("  [FAIL] ${name} did not return ParseFailure")
+            failed += 1
+        }
+    }
+
+    complete map[string:string] = {
+        "exact Content-Length": "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello",
+        "no Content-Length": "HTTP/1.1 200 OK\r\n\r\nhello",
+        "status 204": "HTTP/1.1 204 No Content\r\nContent-Length: 100\r\n\r\n",
+        "status 304": "HTTP/1.1 304 Not Modified\r\nContent-Length: 100\r\n\r\n",
+    }
+    for_each name, response in complete {
+        mut _, err = fetch(response, false)
+        if err == nil {
+            println("  [PASS] ${name} succeeds")
+            passed += 1
+        } otherwise {
+            println("  [FAIL] ${name}: ${err.message}")
+            failed += 1
+        }
+    }
+
+    mut _, head_err = fetch("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n", true)
+    if head_err == nil {
+        println("  [PASS] head reply succeeds")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] head reply: ${head_err.message}")
+        failed += 1
+    }
+
+    net.close(listener)
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}
