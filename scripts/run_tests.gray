@@ -707,6 +707,42 @@ do check_planted_temp_directory(tally ^Tally, source_dir string) {
     }
 }
 
+// check_filename_escaping pins that a quote, backslash or newline in a source
+// file's name builds, and adds no code to the generated C.
+do check_filename_escaping(tally ^Tally) {
+    // Windows allows none of these characters in a file name.
+    if os.current_os() == os.WINDOWS {
+        return
+    }
+    mut temp_directory, temp_err = io.temp_dir()
+    if temp_err != nil {
+        fail(tally, "filename-escaping", "(no temp directory)")
+        return
+    }
+    mut compiler string = os.get_env("GRAY_COMPILER_PATH")
+    // The sum is overflow checked, so the file name reaches a panic location too.
+    mut program string = "do main() {\n    mut total i64 = 1\n    total += 1\n    println(total)\n}\n"
+    names map[string:string] = {"quote": "a\"q.gray", "backslash": "a\\q??=.gray", "newline": "b\nint injected_zz;\n.gray"}
+    for_each kind, name in names {
+        mut label string = "filename-escaping/${kind}"
+        mut source string = "${temp_directory}/${name}"
+        mut c_path string = "${temp_directory}/${kind}.c"
+        mut binary_path string = "${temp_directory}/${kind}.bin"
+        mut _, write_err = io.write_file(source, program)
+        mut emitted, emit_err = os.exec(compiler, {"build", source, "-c", "-o", c_path})
+        mut generated, read_err = io.read_file(c_path)
+        mut built, build_err = os.exec(compiler, {"build", source, "-o", binary_path})
+        if write_err == nil && emit_err == nil && emitted.exit_code == 0 && read_err == nil && !strings.contains(generated, "\nint injected_zz;") && build_err == nil && built.exit_code == 0 {
+            pass(tally, label)
+        } otherwise {
+            fail(tally, label, "(expected a build with the name escaped)")
+        }
+        mut _, _ = io.delete_file(source)
+        mut _, _ = io.delete_file(c_path)
+        mut _, _ = io.delete_file(binary_path)
+    }
+}
+
 // check_verbose_flag pins that the compiler shows the C compiler command under
 // both spellings of the flag. source_dir holds a program to build.
 do check_verbose_flag(tally ^Tally, source_dir string) {
@@ -898,6 +934,7 @@ do main() {
     check_symlinked_directories(addr(tally), runner)
     check_emit_c_symlink(addr(tally), runner)
     check_planted_temp_directory(addr(tally), "${test_dir}/pass/core")
+    check_filename_escaping(addr(tally))
     check_verbose_flag(addr(tally), "${test_dir}/pass/core")
     check_debug_flag(addr(tally), "${test_dir}/pass/core")
     check_quiet_all_flag(addr(tally), "${test_dir}/pass/warnings")

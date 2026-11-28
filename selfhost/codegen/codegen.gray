@@ -131,6 +131,8 @@ const CodeGen struct {
     deferred_texts [string]
     indent i64
     file string
+    // `file` escaped for the inside of a C string literal
+    file_literal string
     // The file and line the last `#line` directive named
     last_line_file string
     last_line_number i64
@@ -214,9 +216,16 @@ fn next_id(generator ^CodeGen) -> i64 {
     return current_id
 }
 
+// Sets the file the code being generated comes from. The raw path is kept for comparisons; every
+// place that writes it into the C output uses the escaped copy.
+fn set_source_file(generator ^CodeGen, file string) {
+    generator^.file = file
+    generator^.file_literal = c_literal_body(file)
+}
+
 fn codegen_create(file string) -> ^CodeGen {
     generator = new(CodeGen)
-    generator^.file = file
+    set_source_file(generator, file)
     return generator
 }
 
@@ -330,7 +339,7 @@ fn gen_coerced(generator ^CodeGen, target_written string, node ^ast.AstNode) -> 
     target = eff(generator, target_written)
     // a bare func value stored into a typed func slot is checked against the slot's signature
     if strings.starts_with(target, "func(") && expr_type(generator, node) == "func" {
-        return "gray_func_check((void *)(${gen_expr(generator, node)}), \"${strings.replace(target, " ", "")}\", \"${generator^.file}\", ${node^.tok.line})"
+        return "gray_func_check((void *)(${gen_expr(generator, node)}), \"${strings.replace(target, " ", "")}\", \"${generator^.file_literal}\", ${node^.tok.line})"
     }
     if is_float_name(target) && is_wide_name(expr_type(generator, node)) && wide_literal_text(node) == "" {
         return "(${ctype(generator, target)})${wide_prefix(expr_type(generator, node))}_to_f64(${gen_expr(generator, node)})"
@@ -645,7 +654,7 @@ fn op_text(operator token.TokenKind) -> string {
 
 // The source location argument pair the runtime's checked operations take.
 fn location_args(generator ^CodeGen, node ^ast.AstNode) -> string {
-    return "\"${generator^.file}\", ${node^.tok.line}"
+    return "\"${generator^.file_literal}\", ${node^.tok.line}"
 }
 
 fn gen_expr(generator ^CodeGen, node ^ast.AstNode) -> string {
@@ -659,7 +668,7 @@ fn gen_expr(generator ^CodeGen, node ^ast.AstNode) -> string {
         node^.runtime_fixed_length = 0
         fixed_source = gen_expr(generator, node)
         node^.runtime_fixed_length = expected_length
-        return "({ GrayArray _fixed_arr = ${fixed_source}; if (_fixed_arr.len != ${expected_length}) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0131\", \"fixed-size array field needs exactly %d elements, but the assigned array has %d\", ${expected_length}, (int)_fixed_arr.len); } _fixed_arr; })"
+        return "({ GrayArray _fixed_arr = ${fixed_source}; if (_fixed_arr.len != ${expected_length}) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0131\", \"fixed-size array field needs exactly %d elements, but the assigned array has %d\", ${expected_length}, (int)_fixed_arr.len); } _fixed_arr; })"
     }
     if node^.zero_fill_length > 0 {
         fixed_length = node^.zero_fill_length
@@ -751,7 +760,7 @@ fn gen_expr(generator ^CodeGen, node ^ast.AstNode) -> string {
         is ast.NodeKind.NEW_EXPR { return gen_new(generator, node) }
         is ast.NodeKind.CAST_EXPR { return gen_cast(generator, node) }
         is ast.NodeKind.RANGE_EXPR { return gen_range_value(generator, node) }
-        default { return "0 /* unsupported expression kind ${cast(node^.kind, i64)} at ${node^.tok.file}:${node^.tok.line} */" }
+        default { return "0 /* unsupported expression kind ${cast(node^.kind, i64)} on line ${node^.tok.line} */" }
     }
 }
 
@@ -887,7 +896,7 @@ fn gen_member(generator ^CodeGen, node ^ast.AstNode) -> string {
     if expr_type(generator, object) == "Error" {
         mut field = member
         if member == "message" { field = "msg" }
-        return "({ __auto_type _err_v = ${gen_expr(generator, object)}; if (!_err_v) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0115\", \"read of '%s' on a nil Error; check the error is non-nil before reading its fields\", \"${member}\"); } _err_v->${field}; })"
+        return "({ __auto_type _err_v = ${gen_expr(generator, object)}; if (!_err_v) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0115\", \"read of '%s' on a nil Error; check the error is non-nil before reading its fields\", \"${member}\"); } _err_v->${field}; })"
     }
     if object^.kind == ast.NodeKind.LABEL && is_tagged_enum(generator, object^.label^.value) {
         return unit_variant_value(object^.label^.value, member)
@@ -1019,7 +1028,7 @@ fn gen_array_cast(generator ^CodeGen, node ^ast.AstNode) -> string {
     mut conversion string = "(${target_c})_cv${id}"
     if is_wide_name(target_element) {
         // into a wide integer: a wide source is range-checked, a float truncated, a scalar widened
-        wide_place = "${generator^.file}\", ${node^.tok.line}"
+        wide_place = "${generator^.file_literal}\", ${node^.tok.line}"
         if is_wide_name(source_element) {
             conversion = "_cv${id}"
             if source_element != target_element { conversion = "gray_cast_${source_element}_to_${target_element}(_cv${id}, \"${wide_place})" }
@@ -1038,11 +1047,11 @@ fn gen_array_cast(generator ^CodeGen, node ^ast.AstNode) -> string {
         if is_float_name(target_element) {
             conversion = "(${target_c})${source_prefix}_to_f64(_cv${id})"
         } or target_element == "u64" || target_element == "i64" {
-            conversion = "(${target_c})${source_prefix}_to_${target_element}(_cv${id}, \"${generator^.file}\", ${node^.tok.line})"
+            conversion = "(${target_c})${source_prefix}_to_${target_element}(_cv${id}, \"${generator^.file_literal}\", ${node^.tok.line})"
         } or is_unsigned_int_name(target_element) {
-            conversion = "(${target_c})gray_ucast_check_u64(${source_prefix}_to_u64(_cv${id}, \"${generator^.file}\", ${node^.tok.line}), ${array_cast_bounds(target_element, generator^.file, node^.tok.line)})"
+            conversion = "(${target_c})gray_ucast_check_u64(${source_prefix}_to_u64(_cv${id}, \"${generator^.file_literal}\", ${node^.tok.line}), ${array_cast_bounds(target_element, generator^.file_literal, node^.tok.line)})"
         } otherwise {
-            conversion = "(${target_c})gray_cast_check(${source_prefix}_to_i64(_cv${id}, \"${generator^.file}\", ${node^.tok.line}), ${array_cast_bounds(target_element, generator^.file, node^.tok.line)})"
+            conversion = "(${target_c})gray_cast_check(${source_prefix}_to_i64(_cv${id}, \"${generator^.file_literal}\", ${node^.tok.line}), ${array_cast_bounds(target_element, generator^.file_literal, node^.tok.line)})"
         }
     } or array_narrowing_maximum(target_element, source_element) != "" {
         narrow_minimum, narrow_maximum = sized_bounds(target_element)
@@ -1067,7 +1076,7 @@ fn gen_array_cast(generator ^CodeGen, node ^ast.AstNode) -> string {
     } or is_float_name(source_element) && !is_float_name(target_element) {
         helper = "gray_f64_to_i64"
         if target_element == "u64" { helper = "gray_f64_to_u64" }
-        conversion = "(${target_c})${helper}((double)_cv${id}, \"${generator^.file}\", ${node^.tok.line})"
+        conversion = "(${target_c})${helper}((double)_cv${id}, \"${generator^.file_literal}\", ${node^.tok.line})"
     }
     return "({ GrayArray _ca${id} = ${gen_expr(generator, source_node)}; GrayArray _cr${id} = GRAY_ARRAY_NEW_OF(gray_default_arena, ${target_c}, _ca${id}.len); for (int32_t _ci${id} = 0; _ci${id} < _ca${id}.len; _ci${id}++) { ${source_c} _cv${id} = ((${source_c}*)_ca${id}.data)[_ci${id}]; ((${target_c}*)_cr${id}.data)[_ci${id}] = ${conversion}; } _cr${id}.len = _ca${id}.len; _cr${id}; })"
 }
@@ -1080,7 +1089,7 @@ fn gen_cast(generator ^CodeGen, node ^ast.AstNode) -> string {
     if source == "" && (value_node^.kind == ast.NodeKind.STRING_VALUE || value_node^.kind == ast.NodeKind.INTERPOLATED_STRING) { source = "string" }
     if source == "string" && is_string_enum(generator, target) {
         string_variant_count = len(generator^.enums[target]^.enum_decl^.values)
-        return "gray_enum_cast_check_string(${gen_expr(generator, value_node)}, (const GrayString[${string_variant_count}]){${enum_variant_constants(generator, target)}}, ${string_variant_count}, \"${display_type_name(generator, target)}\", \"${generator^.file}\", ${node^.tok.line})"
+        return "gray_enum_cast_check_string(${gen_expr(generator, value_node)}, (const GrayString[${string_variant_count}]){${enum_variant_constants(generator, target)}}, ${string_variant_count}, \"${display_type_name(generator, target)}\", \"${generator^.file_literal}\", ${node^.tok.line})"
     }
     if source == "string" && target != "string" && !maps.contains_key(generator^.enums, target) {
         // string -> number: parsed, and range-checked at run time
@@ -1113,16 +1122,16 @@ fn is_conversion_name(name string) -> bool {
 
 // The checked-cast bounds arguments: `max, "T", "file", line` when unsigned, else `min, max, ...`.
 fn cast_bounds_arguments(generator ^CodeGen, minimum_text string, maximum_text string, is_unsigned bool, type_name string, line i64) -> string {
-    if is_unsigned { return "${maximum_text}, \"${type_name}\", \"${generator^.file}\", ${line}" }
-    return "${minimum_text}, ${maximum_text}, \"${type_name}\", \"${generator^.file}\", ${line}"
+    if is_unsigned { return "${maximum_text}, \"${type_name}\", \"${generator^.file_literal}\", ${line}" }
+    return "${minimum_text}, ${maximum_text}, \"${type_name}\", \"${generator^.file_literal}\", ${line}"
 }
 
 // The value of a C interop expression as an i64 or u64: its C type decides the sign.
 fn c_value_as(generator ^CodeGen, value string, is_unsigned_target bool, line i64) -> string {
     if is_unsigned_target {
-        return "({ __auto_type _c_value = (${value}); (__typeof__(_c_value))-1 < 0 ? gray_ucast_check(_c_value, 18446744073709551615ULL, \"u64\", \"${generator^.file}\", ${line}) : (uint64_t)_c_value; })"
+        return "({ __auto_type _c_value = (${value}); (__typeof__(_c_value))-1 < 0 ? gray_ucast_check(_c_value, 18446744073709551615ULL, \"u64\", \"${generator^.file_literal}\", ${line}) : (uint64_t)_c_value; })"
     }
-    return "({ __auto_type _c_value = (${value}); (__typeof__(_c_value))-1 < 0 ? (int64_t)_c_value : gray_u64_to_i64_check((uint64_t)_c_value, \"${generator^.file}\", ${line}); })"
+    return "({ __auto_type _c_value = (${value}); (__typeof__(_c_value))-1 < 0 ? (int64_t)_c_value : gray_u64_to_i64_check((uint64_t)_c_value, \"${generator^.file_literal}\", ${line}); })"
 }
 
 // The variant constants of a plain or string enum as a C initializer list.
@@ -1139,8 +1148,8 @@ fn gen_checked_numeric_cast(generator ^CodeGen, node ^ast.AstNode, target string
     is_c_value = source == "a C interop value" || source == "unknown" || source == ""
     if source == "string" || source == "bool" { return "" }
     value = gen_expr(generator, value_node)
-    if target == "i64" && is_float_name(source) { return "gray_f64_to_i64((double)(${value}), \"${generator^.file}\", ${line})" }
-    if target == "u64" && is_float_name(source) { return "gray_f64_to_u64((double)(${value}), \"${generator^.file}\", ${line})" }
+    if target == "i64" && is_float_name(source) { return "gray_f64_to_i64((double)(${value}), \"${generator^.file_literal}\", ${line})" }
+    if target == "u64" && is_float_name(source) { return "gray_f64_to_u64((double)(${value}), \"${generator^.file_literal}\", ${line})" }
     sized_minimum, sized_maximum = sized_bounds(target)
     mut is_unsigned = is_unsigned_int_name(target)
     if target == "char" && source != "char" {
@@ -1165,14 +1174,14 @@ fn gen_checked_numeric_cast(generator ^CodeGen, node ^ast.AstNode, target string
     if target == "u64" && is_c_value { return c_value_as(generator, value, true, line) }
     if target == "i64" && is_c_value { return c_value_as(generator, value, false, line) }
     if target == "u64" && is_signed_int_name(source) {
-        return "(uint64_t)gray_ucast_check((int64_t)(${value}), 18446744073709551615ULL, \"u64\", \"${generator^.file}\", ${line})"
+        return "(uint64_t)gray_ucast_check((int64_t)(${value}), 18446744073709551615ULL, \"u64\", \"${generator^.file_literal}\", ${line})"
     }
-    if target == "i64" && source == "u64" { return "(int64_t)gray_u64_to_i64_check((uint64_t)(${value}), \"${generator^.file}\", ${line})" }
+    if target == "i64" && source == "u64" { return "(int64_t)gray_u64_to_i64_check((uint64_t)(${value}), \"${generator^.file_literal}\", ${line})" }
     if maps.contains_key(generator^.enums, target) && !is_string_enum(generator, target) && !is_tagged_enum(generator, target) {
         mut flags_text = "false"
         if generator^.enums[target]^.enum_decl^.is_flags { flags_text = "true" }
         variant_count = len(generator^.enums[target]^.enum_decl^.values)
-        return "(${ctype(generator, target)})gray_enum_cast_check((int64_t)(${value}), (const int64_t[${variant_count}]){${enum_variant_constants(generator, target)}}, ${variant_count}, ${flags_text}, \"${display_type_name(generator, target)}\", \"${generator^.file}\", ${line})"
+        return "(${ctype(generator, target)})gray_enum_cast_check((int64_t)(${value}), (const int64_t[${variant_count}]){${enum_variant_constants(generator, target)}}, ${variant_count}, ${flags_text}, \"${display_type_name(generator, target)}\", \"${generator^.file_literal}\", ${line})"
     }
     return ""
 }
@@ -1376,6 +1385,11 @@ fn c_octal_escape(code i64) -> string {
     return "\\${code / 64}${(code / 8) % 8}${code % 8}"
 }
 
+// `text` escaped as c_quote() escapes it, without the surrounding quotes.
+fn c_literal_body(text string) -> string {
+    return strings.remove_suffix(strings.remove_prefix(c_quote(text), "\""), "\"")
+}
+
 fn c_quote(text string) -> string {
     mut quoted = "\""
     // byte by byte: a string may hold bytes that are not valid UTF-8
@@ -1526,8 +1540,8 @@ fn gen_interpolation(generator ^CodeGen, node ^ast.AstNode) -> string {
 // The overflow-checked negation of `operand` for a signed non-wide integer type.
 fn checked_negation(generator ^CodeGen, type_name string, operand string, line i64) -> string {
     sized_minimum, sized_maximum = sized_bounds(type_name)
-    if sized_minimum != "" { return "gray_sized_neg_check(${operand}, ${sized_minimum}, ${sized_maximum}, \"${type_name}\", \"${generator^.file}\", ${line})" }
-    return "gray_neg_check(${operand}, \"${generator^.file}\", ${line})"
+    if sized_minimum != "" { return "gray_sized_neg_check(${operand}, ${sized_minimum}, ${sized_maximum}, \"${type_name}\", \"${generator^.file_literal}\", ${line})" }
+    return "gray_neg_check(${operand}, \"${generator^.file_literal}\", ${line})"
 }
 
 fn gen_prefix(generator ^CodeGen, node ^ast.AstNode) -> string {
@@ -1604,7 +1618,7 @@ fn gen_shift(generator ^CodeGen, node ^ast.AstNode, operator token.TokenKind) ->
     }
     mut width_type = c_name
     if operator == token.TokenKind.BIT_SHIFT_LEFT { width_type = unsigned_name }
-    return "({ ${c_name} _sv = (${gen_expr(generator, left_node)}); int64_t _sa = ${shift_amount(generator, right_node, bits - 1)}; if (_sa < 0 || _sa >= ${bits}) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0092\", \"shift amount %lld is out of range; must be in [0, %d] for this operand type\", (long long)_sa, ${bits - 1}); } (${c_name})((${width_type})(_sv) ${op_text(operator)} (int)_sa); })"
+    return "({ ${c_name} _sv = (${gen_expr(generator, left_node)}); int64_t _sa = ${shift_amount(generator, right_node, bits - 1)}; if (_sa < 0 || _sa >= ${bits}) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0092\", \"shift amount %lld is out of range; must be in [0, %d] for this operand type\", (long long)_sa, ${bits - 1}); } (${c_name})((${width_type})(_sv) ${op_text(operator)} (int)_sa); })"
 }
 
 // The wide integer type an operation on operands of these types runs in, or ""
@@ -1643,7 +1657,7 @@ fn gen_membership(generator ^CodeGen, node ^ast.AstNode) -> string {
         id = next_id(generator)
         mut subject_c = "int64_t"
         if element != "i64" { subject_c = "gray_${element}" }
-        return "${negation}({ ${subject_c} _gray_subject_${id} = ${gen_expr(generator, left_node)}; ${range_c} _gray_range_${id} = ${gen_expr(generator, right_node)}; if (${range_c}_has_zero_step(_gray_range_${id})) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0090\", \"range step cannot be zero\"); } ${range_c}_contains(_gray_range_${id}, _gray_subject_${id}, ${location_args(generator, node)}); })"
+        return "${negation}({ ${subject_c} _gray_subject_${id} = ${gen_expr(generator, left_node)}; ${range_c} _gray_range_${id} = ${gen_expr(generator, right_node)}; if (${range_c}_has_zero_step(_gray_range_${id})) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0090\", \"range step cannot be zero\"); } ${range_c}_contains(_gray_range_${id}, _gray_subject_${id}, ${location_args(generator, node)}); })"
     }
     if strings.starts_with(right_type, "map[") {
         generator^.needs_maps_header = true
@@ -1690,7 +1704,7 @@ fn checked_arithmetic(generator ^CodeGen, node ^ast.AstNode, type_name string, o
         if !is_division { return "" }
         mut float_c_name = "double"
         if type_name == "f32" { float_c_name = "float" }
-        return "({ ${float_c_name} _dn = (${float_c_name})(${left}); ${float_c_name} _dv = ${right}; if (_dv == 0) { gray_panic_code_at(\"${generator^.file}\", ${line}, \"P0078\", \"division by zero\"); } _dn / _dv; })"
+        return "({ ${float_c_name} _dn = (${float_c_name})(${left}); ${float_c_name} _dv = ${right}; if (_dv == 0) { gray_panic_code_at(\"${generator^.file_literal}\", ${line}, \"P0078\", \"division by zero\"); } _dn / _dv; })"
     }
     is_unsigned = is_unsigned_int_name(type_name) && !is_wide_name(type_name)
     is_signed = (is_signed_int_name(type_name) && !is_wide_name(type_name)) || type_name == "char"
@@ -1708,11 +1722,11 @@ fn checked_arithmetic(generator ^CodeGen, node ^ast.AstNode, type_name string, o
             c_operator = "/"
         }
         if is_unsigned {
-            return "({ ${c_name} _dn = ${left}; ${c_name} _dv = ${right}; if (!_dv) { gray_panic_code_at(\"${generator^.file}\", ${line}, \"P0078\", \"division by zero\"); } _dn ${c_operator} _dv; })"
+            return "({ ${c_name} _dn = ${left}; ${c_name} _dv = ${right}; if (!_dv) { gray_panic_code_at(\"${generator^.file_literal}\", ${line}, \"P0078\", \"division by zero\"); } _dn ${c_operator} _dv; })"
         }
         mut minimum_text = "(-9223372036854775807LL - 1)"
         if is_sized { minimum_text = sized_minimum }
-        return "({ ${c_name} _dn = ${left}; ${c_name} _dv = ${right}; if (!_dv) { gray_panic_code_at(\"${generator^.file}\", ${line}, \"P0078\", \"division by zero\"); } if ((int64_t)_dn == ${minimum_text} && _dv == -1) { gray_panic_code_at(\"${generator^.file}\", ${line}, \"P0079\", \"%s result is too large; value exceeds the range of this type\", \"${what}\"); } _dn ${c_operator} _dv; })"
+        return "({ ${c_name} _dn = ${left}; ${c_name} _dv = ${right}; if (!_dv) { gray_panic_code_at(\"${generator^.file_literal}\", ${line}, \"P0078\", \"division by zero\"); } if ((int64_t)_dn == ${minimum_text} && _dv == -1) { gray_panic_code_at(\"${generator^.file_literal}\", ${line}, \"P0079\", \"%s result is too large; value exceeds the range of this type\", \"${what}\"); } _dn ${c_operator} _dv; })"
     }
     mut verb = "mul"
     if operator == token.TokenKind.PLUS { verb = "add" }
@@ -1724,11 +1738,11 @@ fn checked_arithmetic(generator ^CodeGen, node ^ast.AstNode, type_name string, o
         first = "_ln"
         second = "_rn"
     }
-    mut checked = "gray_${verb}_check(${first}, ${second}, \"${generator^.file}\", ${line})"
-    if is_unsigned { checked = "gray_u${verb}_check(${first}, ${second}, \"${generator^.file}\", ${line})" }
+    mut checked = "gray_${verb}_check(${first}, ${second}, \"${generator^.file_literal}\", ${line})"
+    if is_unsigned { checked = "gray_u${verb}_check(${first}, ${second}, \"${generator^.file_literal}\", ${line})" }
     if is_sized {
-        checked = "gray_sized_${verb}_check(${first}, ${second}, ${sized_minimum}, ${sized_maximum}, \"${type_name}\", \"${generator^.file}\", ${line})"
-        if is_unsigned { checked = "gray_usized_${verb}_check(${first}, ${second}, ${sized_maximum}, \"${type_name}\", \"${generator^.file}\", ${line})" }
+        checked = "gray_sized_${verb}_check(${first}, ${second}, ${sized_minimum}, ${sized_maximum}, \"${type_name}\", \"${generator^.file_literal}\", ${line})"
+        if is_unsigned { checked = "gray_usized_${verb}_check(${first}, ${second}, ${sized_maximum}, \"${type_name}\", \"${generator^.file_literal}\", ${line})" }
     }
     if sequenced { return "({ ${c_name} _ln = ${left}; ${c_name} _rn = ${right}; ${checked}; })" }
     return checked
@@ -1949,7 +1963,7 @@ fn gen_map_literal(generator ^CodeGen, node ^ast.AstNode) -> string {
     keys = node^.map_value^.keys
     values = node^.map_value^.values
     for i in range(0, len(keys)) {
-        arrays.append(sets, "{ ${key_c} _mk = ${gen_stored(generator, map_key_type(expr_type(generator, node)), keys[i])}; ${value_c} _mv = ${gen_stored(generator, map_value_type(expr_type(generator, node)), values[i])}; gray_map_set(gray_default_arena, &_ml${id}, &_mk, &_mv, \"${generator^.file}\", ${node^.tok.line}); }")
+        arrays.append(sets, "{ ${key_c} _mk = ${gen_stored(generator, map_key_type(expr_type(generator, node)), keys[i])}; ${value_c} _mv = ${gen_stored(generator, map_value_type(expr_type(generator, node)), values[i])}; gray_map_set(gray_default_arena, &_ml${id}, &_mk, &_mv, \"${generator^.file_literal}\", ${node^.tok.line}); }")
     }
     mut joined_sets = strings.join(sets, " ")
     if joined_sets != "" { joined_sets = "${joined_sets} " }
@@ -2000,7 +2014,7 @@ fn gen_index(generator ^CodeGen, node ^ast.AstNode) -> string {
     left_type = expr_type(generator, left)
     if is_array_type(left_type) {
         element_c = array_slot_c(generator, array_element_type(left_type))
-        panic_text = "gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0080\", \"nil pointer dereference\")"
+        panic_text = "gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0080\", \"nil pointer dereference\")"
         // an array held in a field of a pointee, or a pointee itself: the nil check is hoisted and
         // the element's address taken off the pointer
         mut pointer_object ^ast.AstNode = nil
@@ -2050,7 +2064,7 @@ fn gen_index(generator ^CodeGen, node ^ast.AstNode) -> string {
             if strings.starts_with(expr_type(generator, member_object), "^") || is_deref(member_object) { map_is_rvalue = true }
         }
         if !map_is_rvalue && is_deref(left) { map_is_rvalue = true }
-        panic_text = "gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0081\", \"key not found in map\")"
+        panic_text = "gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0081\", \"key not found in map\")"
         if map_is_rvalue {
             left_text = gen_expr(generator, left)
             key_text = gen_coerced(generator, map_key_type(left_type), node^.index_data^.index_expr)
@@ -2061,7 +2075,7 @@ fn gen_index(generator ^CodeGen, node ^ast.AstNode) -> string {
     }
     index = gen_expr(generator, node^.index_data^.index_expr)
     if left_type == "string" {
-        return "({ GrayString _es = ${gen_expr(generator, left)}; int64_t _ei = (int64_t)(${index}); if (_ei < 0 || _ei >= _es.len) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0082\", \"string index %lld out of bounds (length %d)\", (long long)_ei, _es.len); } (int32_t)(unsigned char)_es.data[_ei]; })"
+        return "({ GrayString _es = ${gen_expr(generator, left)}; int64_t _ei = (int64_t)(${index}); if (_ei < 0 || _ei >= _es.len) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0082\", \"string index %lld out of bounds (length %d)\", (long long)_ei, _es.len); } (int32_t)(unsigned char)_es.data[_ei]; })"
     }
     return "${gen_expr(generator, left)}[${index}]"
 }
@@ -2097,7 +2111,7 @@ fn address_of_arg(generator ^CodeGen, arg ^ast.AstNode) -> string {
         if is_raw && len(field_path) == 0 { return gen_expr(generator, pointer_expression) }
         id = next_id(generator)
         mut held = "({ __auto_type _ap${id} = ${gen_expr(generator, pointer_expression)}; "
-        if !is_raw { held = "${held}if (!_ap${id}) { gray_panic_code_at(\"${generator^.file}\", ${arg^.tok.line}, \"P0080\", \"nil pointer dereference\"); } " }
+        if !is_raw { held = "${held}if (!_ap${id}) { gray_panic_code_at(\"${generator^.file_literal}\", ${arg^.tok.line}, \"P0080\", \"nil pointer dereference\"); } " }
         if len(field_path) > 0 {
             mut path_text = "&_ap${id}"
             mut position = len(field_path) - 1
@@ -2833,14 +2847,14 @@ fn gen_call(generator ^CodeGen, node ^ast.AstNode) -> string {
         if is_deref(field_object) && field_object^.postfix^.left^.kind == ast.NodeKind.LABEL && !arrays.contains(generator^.raw_names, field_object^.postfix^.left^.label^.value) {
             field_text = "({ __auto_type _dp = ${checked_pointer_text(generator, field_object^.postfix^.left, field_object)}; if (!_dp) { gray_panic_code_at(${location_args(generator, field_object)}, \"P0080\", \"nil pointer dereference\"); } *_dp; }).${callee^.member^.member}"
         }
-        return gen_func_value_call(generator, node, "({ void *_fp = (void *)(${field_text}); if (!_fp) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0118\", \"call through a nil function value\"); } _fp; })")
+        return gen_func_value_call(generator, node, "({ void *_fp = (void *)(${field_text}); if (!_fp) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0118\", \"call through a nil function value\"); } _fp; })")
     }
     if callee^.kind == ast.NodeKind.MEMBER_EXPR && callee^.member^.object^.kind == ast.NodeKind.LABEL {
         struct_function = "${resolve_alias(generator, callee^.member^.object^.label^.value)}_${callee^.member^.member}"
         if maps.contains_key(generator^.funcs, struct_function) { return gen_declared_call_scoped(generator, node, struct_function, arguments) }
         return gen_module_call(generator, node, callee^.member^.object^.label^.value, callee^.member^.member)
     }
-    return "0 /* unsupported call at ${node^.tok.file}:${node^.tok.line} */"
+    return "0 /* unsupported call on line ${node^.tok.line} */"
 }
 
 // --- printf-family calls ---
@@ -3243,7 +3257,7 @@ fn gen_wrapping_call(generator ^CodeGen, node ^ast.AstNode, name string) -> stri
         mut wide_operation = operation
         if operation == "mult" { wide_operation = "mul" }
         mut location = ""
-        if is_division { location = ", \"${generator^.file}\", ${node^.tok.line}" }
+        if is_division { location = ", \"${generator^.file_literal}\", ${node^.tok.line}" }
         return "${wide_prefix(operation_type)}_${wide_operation}(${gen_coerced(generator, operation_type, left)}, ${gen_coerced(generator, operation_type, right)}${location})"
     }
     width = integer_bit_width(operation_type)
@@ -3255,7 +3269,7 @@ fn gen_wrapping_call(generator ^CodeGen, node ^ast.AstNode, name string) -> stri
     }
     mut tail = "(${c_name})(_wn / _wd)"
     if is_signed_int_name(operation_type) { tail = "_wd == -1 ? (${c_name})(uint${width}_t)(0 - (uint64_t)(uint${width}_t)_wn) : (${c_name})(_wn / _wd)" }
-    return "({ ${c_name} _wd = (${gen_expr(generator, right)}); if (!_wd) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0078\", \"division by zero\"); } ${c_name} _wn = (${gen_expr(generator, left)}); ${tail}; })"
+    return "({ ${c_name} _wd = (${gen_expr(generator, right)}); if (!_wd) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0078\", \"division by zero\"); } ${c_name} _wn = (${gen_expr(generator, left)}); ${tail}; })"
 }
 
 // The name function_name() reports for the declared function `name`: `Type.func`
@@ -3315,7 +3329,7 @@ fn gen_array_closure_call(generator ^CodeGen, node ^ast.AstNode, function_name s
             return "({ GrayArray _fd_src = ${source}; bool (*_fd_fn)(${element_c}) = (void *)${callback}; ${element_c} _fd_v0 = (${element_c}){0}; bool _fd_ok = false; for (int32_t _fd_i = 0; _fd_i < _fd_src.len; _fd_i++) { ${element_c} _fd_e = ((${element_c} *)_fd_src.data)[_fd_i]; if (_fd_fn(_fd_e)) { _fd_v0 = _fd_e; _fd_ok = true; break; } } (struct { ${element_c} v0; bool v1; }){ _fd_v0, _fd_ok }; })"
         }
         is "sort_by" {
-            return "({ GrayArray *_sb_arr = ${address_of_arg(generator, arguments[0])}; if (gray_atomic_load32(&_sb_arr->iterating) > 0) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0034\", \"cannot modify array during for_each iteration\"); } bool (*_sb_fn)(${element_c}, ${element_c}) = (void *)${callback}; int32_t _sb_n = _sb_arr->len; if (_sb_n > 1) { ${element_c} *_sb_d = (${element_c} *)gray_arena_alloc_uninitialized(gray_default_arena, 2 * sizeof(${element_c}) * (size_t)_sb_n); ${element_c} *_sb_t = _sb_d + _sb_n; memcpy(_sb_d, _sb_arr->data, sizeof(${element_c}) * (size_t)_sb_n); for (int32_t _sb_w = 1; _sb_w < _sb_n; _sb_w *= 2) { for (int32_t _sb_lo = 0; _sb_lo < _sb_n; _sb_lo += 2 * _sb_w) { int32_t _sb_mid = _sb_lo + _sb_w < _sb_n ? _sb_lo + _sb_w : _sb_n; int32_t _sb_hi = _sb_lo + 2 * _sb_w < _sb_n ? _sb_lo + 2 * _sb_w : _sb_n; int32_t _sb_i = _sb_lo, _sb_j = _sb_mid, _sb_k = _sb_lo; while (_sb_i < _sb_mid && _sb_j < _sb_hi) _sb_t[_sb_k++] = _sb_fn(_sb_d[_sb_j], _sb_d[_sb_i]) ? _sb_d[_sb_j++] : _sb_d[_sb_i++]; while (_sb_i < _sb_mid) _sb_t[_sb_k++] = _sb_d[_sb_i++]; while (_sb_j < _sb_hi) _sb_t[_sb_k++] = _sb_d[_sb_j++]; } memcpy(_sb_d, _sb_t, sizeof(*_sb_d) * (size_t)_sb_n); } memcpy(_sb_arr->data, _sb_d, sizeof(${element_c}) * (size_t)(_sb_arr->len < _sb_n ? _sb_arr->len : _sb_n)); } })"
+            return "({ GrayArray *_sb_arr = ${address_of_arg(generator, arguments[0])}; if (gray_atomic_load32(&_sb_arr->iterating) > 0) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0034\", \"cannot modify array during for_each iteration\"); } bool (*_sb_fn)(${element_c}, ${element_c}) = (void *)${callback}; int32_t _sb_n = _sb_arr->len; if (_sb_n > 1) { ${element_c} *_sb_d = (${element_c} *)gray_arena_alloc_uninitialized(gray_default_arena, 2 * sizeof(${element_c}) * (size_t)_sb_n); ${element_c} *_sb_t = _sb_d + _sb_n; memcpy(_sb_d, _sb_arr->data, sizeof(${element_c}) * (size_t)_sb_n); for (int32_t _sb_w = 1; _sb_w < _sb_n; _sb_w *= 2) { for (int32_t _sb_lo = 0; _sb_lo < _sb_n; _sb_lo += 2 * _sb_w) { int32_t _sb_mid = _sb_lo + _sb_w < _sb_n ? _sb_lo + _sb_w : _sb_n; int32_t _sb_hi = _sb_lo + 2 * _sb_w < _sb_n ? _sb_lo + 2 * _sb_w : _sb_n; int32_t _sb_i = _sb_lo, _sb_j = _sb_mid, _sb_k = _sb_lo; while (_sb_i < _sb_mid && _sb_j < _sb_hi) _sb_t[_sb_k++] = _sb_fn(_sb_d[_sb_j], _sb_d[_sb_i]) ? _sb_d[_sb_j++] : _sb_d[_sb_i++]; while (_sb_i < _sb_mid) _sb_t[_sb_k++] = _sb_d[_sb_i++]; while (_sb_j < _sb_hi) _sb_t[_sb_k++] = _sb_d[_sb_j++]; } memcpy(_sb_d, _sb_t, sizeof(*_sb_d) * (size_t)_sb_n); } memcpy(_sb_arr->data, _sb_d, sizeof(${element_c}) * (size_t)(_sb_arr->len < _sb_n ? _sb_arr->len : _sb_n)); } })"
         }
     }
     return ""
@@ -3506,9 +3520,9 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
         if arguments[0]^.kind == ast.NodeKind.LABEL || arguments[0]^.kind == ast.NodeKind.MEMBER_EXPR || arguments[0]^.kind == ast.NodeKind.INDEX_EXPR {
             first_text = gen_expr(generator, arguments[0])
             second_text = gen_expr(generator, arguments[0])
-            return "({ int32_t _ri = gray_random_choice_index(${first_text}.len, \"${generator^.file}\", ${node^.tok.line}); *(${element_c} *)gray_array_get_ptr(&${second_text}, _ri, \"${generator^.file}\", ${node^.tok.line}); })"
+            return "({ int32_t _ri = gray_random_choice_index(${first_text}.len, \"${generator^.file_literal}\", ${node^.tok.line}); *(${element_c} *)gray_array_get_ptr(&${second_text}, _ri, \"${generator^.file_literal}\", ${node^.tok.line}); })"
         }
-        return "({ __auto_type _ra = ${gen_expr(generator, arguments[0])}; int32_t _ri = gray_random_choice_index(_ra.len, \"${generator^.file}\", ${node^.tok.line}); *(${element_c} *)gray_array_get_ptr(&_ra, _ri, \"${generator^.file}\", ${node^.tok.line}); })"
+        return "({ __auto_type _ra = ${gen_expr(generator, arguments[0])}; int32_t _ri = gray_random_choice_index(_ra.len, \"${generator^.file_literal}\", ${node^.tok.line}); *(${element_c} *)gray_array_get_ptr(&_ra, _ri, \"${generator^.file_literal}\", ${node^.tok.line}); })"
     }
     if module_name == "maps" && function_name == "get_values" && len(arguments) == 1 {
         // An id is reserved here whether or not the values need copying
@@ -3839,7 +3853,7 @@ fn statement_needs_panic_location(generator ^CodeGen, node ^ast.AstNode) -> bool
 
 // `#line N "file"` at column 0 (a directive must not be indented).
 fn emit_line_directive(generator ^CodeGen, file string, line i64) {
-    emit(generator, "#line ${line} \"${file}\"\n")
+    emit(generator, "#line ${line} ${c_quote(file)}\n")
 }
 
 // Points the generated C that follows at a synthetic marker, so scaffolding with no source
@@ -3854,7 +3868,7 @@ fn reset_line_directive(generator ^CodeGen) {
 fn stmt_prelude(generator ^CodeGen, node ^ast.AstNode) {
     if generator^.indent <= 0 || generator^.file == "" || node^.tok.line <= 0 { return }
     if statement_needs_panic_location(generator, node) {
-        emit_line(generator, "gray_set_panic_call(\"${generator^.file}\", ${node^.tok.line});")
+        emit_line(generator, "gray_set_panic_call(\"${generator^.file_literal}\", ${node^.tok.line});")
     }
     if generator^.last_line_file != generator^.file || generator^.last_line_number != node^.tok.line {
         emit_line_directive(generator, generator^.file, node^.tok.line)
@@ -3893,7 +3907,7 @@ fn gen_labeled_jump(generator ^CodeGen, node ^ast.AstNode, is_break bool) {
     mut index i64 = len(generator^.labeled_loops) - 1
     as_long_as index >= 0 && generator^.labeled_loops[index].label != name { index = index - 1 }
     if index < 0 {
-        emit_line(generator, "/* labeled jump names no enclosing loop at ${node^.tok.file}:${node^.tok.line} */")
+        emit_line(generator, "/* labeled jump names no enclosing loop on line ${node^.tok.line} */")
         return
     }
     mut release = labeled_exit_unwind(generator, generator^.labeled_loops[index])
@@ -3989,7 +4003,7 @@ fn gen_statement(generator ^CodeGen, node ^ast.AstNode) {
             }
         }
         is ast.NodeKind.USING_STMT {}
-        default { emit_line(generator, "/* unsupported statement kind ${cast(node^.kind, i64)} at ${node^.tok.file}:${node^.tok.line} */") }
+        default { emit_line(generator, "/* unsupported statement kind ${cast(node^.kind, i64)} on line ${node^.tok.line} */") }
     }
 }
 
@@ -4202,7 +4216,7 @@ fn gen_assign(generator ^CodeGen, node ^ast.AstNode) {
         element_left = data^.target^.index_data^.left
         element_checks = enclosing_iteration_checks(generator, node, element_left)
         if data^.op != token.TokenKind.ASSIGN && !is_number_type_name(expr_type(generator, data^.target)) && expr_type(generator, data^.target) != "string" && !expression_calls_function(element_left) {
-            element_checks = "if (gray_atomic_load32(&(${gen_expr(generator, element_left)}).iterating) > 0) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0034\", \"cannot modify array during for_each iteration\"); } ${element_checks}"
+            element_checks = "if (gray_atomic_load32(&(${gen_expr(generator, element_left)}).iterating) > 0) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0034\", \"cannot modify array during for_each iteration\"); } ${element_checks}"
         }
         if element_checks != "" { emit_line_prefix(generator, element_checks) }
     }
@@ -4235,7 +4249,7 @@ fn gen_assign(generator ^CodeGen, node ^ast.AstNode) {
         }
         mut whole_test = "gray_atomic_load32(&(${gen_expr(generator, data^.target)}).iterating) > 0"
         if is_map_type(target_type) { whole_test = "gray_map_iterating(&(${gen_expr(generator, data^.target)}))" }
-        emit_line(generator, "if (${whole_test}) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"${whole_code}\", \"${whole_text}\"); }")
+        emit_line(generator, "if (${whole_test}) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"${whole_code}\", \"${whole_text}\"); }")
     }
     // the array indexes of a plain store into a field are worked out before the value
     mut hoisted_prefix = ""
@@ -4308,7 +4322,7 @@ fn assign_operator_text(operator token.TokenKind) -> string {
 fn pointer_capture(generator ^CodeGen, node ^ast.AstNode, pointer ^ast.AstNode) -> string {
     is_raw = pointer^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.raw_names, pointer^.label^.value)
     mut text = "{ __auto_type _dp = ${gen_expr(generator, pointer)}; "
-    if !is_raw { text = "${text}if (!_dp) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0080\", \"nil pointer dereference\"); } " }
+    if !is_raw { text = "${text}if (!_dp) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0080\", \"nil pointer dereference\"); } " }
     return text
 }
 
@@ -4430,7 +4444,7 @@ fn gen_value_assignment(generator ^CodeGen, node ^ast.AstNode) -> bool {
             opener = "GrayArena *_esc_a = gray_default_arena; gray_default_arena = _gray_outer_arena; "
             closer = "; gray_default_arena = _esc_a; }"
         }
-        emit_line(generator, "{ GrayArray _dtop${id} = ${value_text}; if (gray_atomic_load32(&${target_text}.iterating) > 0) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0034\", \"cannot modify array during for_each iteration\"); } ${opener}${target_text} = ${value_deep_copy(generator, copied_type, "_dtop${id}")}${closer}")
+        emit_line(generator, "{ GrayArray _dtop${id} = ${value_text}; if (gray_atomic_load32(&${target_text}.iterating) > 0) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0034\", \"cannot modify array during for_each iteration\"); } ${opener}${target_text} = ${value_deep_copy(generator, copied_type, "_dtop${id}")}${closer}")
         return true
     }
     if is_map_type(target_type) {
@@ -4443,7 +4457,7 @@ fn gen_value_assignment(generator ^CodeGen, node ^ast.AstNode) -> bool {
             opener = "GrayArena *_esc_m = gray_default_arena; gray_default_arena = _gray_outer_arena; "
             closer = "; gray_default_arena = _esc_m; }"
         }
-        emit_line(generator, "{ GrayMap _ma${id} = ${value_text}; if (gray_map_iterating(&${target_text})) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0035\", \"cannot modify map during for_each iteration\"); } ${opener}${target_text} = ${value_deep_copy(generator, target_type, "_ma${id}")}${closer}")
+        emit_line(generator, "{ GrayMap _ma${id} = ${value_text}; if (gray_map_iterating(&${target_text})) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0035\", \"cannot modify map during for_each iteration\"); } ${opener}${target_text} = ${value_deep_copy(generator, target_type, "_ma${id}")}${closer}")
         return true
     }
     is_struct_target = maps.contains_key(generator^.structs, target_type)
@@ -4517,8 +4531,8 @@ fn gen_map_store(generator ^CodeGen, node ^ast.AstNode, left ^ast.AstNode, left_
     escapes = map_in_heap || (!generator^.is_module_store && generator^.loop_scope_depth > 0)
     mut text = "{ ${key_c} _mk = ${gen_coerced(generator, key_type, index_node)}; "
     if escapes { text = "${text}${map_store_copy(generator, key_type, "_mk", store_arena)}" }
-    nil_panic = "gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0080\", \"nil pointer dereference\")"
-    missing_panic = "gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0081\", \"key not found in map\")"
+    nil_panic = "gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0080\", \"nil pointer dereference\")"
+    missing_panic = "gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0081\", \"key not found in map\")"
     is_compound = data^.op == token.TokenKind.PLUS_ASSIGN
     mut held_pointer ^ast.AstNode = nil
     if map_pointer != nil { held_pointer = map_pointer } or direct_deref { held_pointer = left^.postfix^.left }
@@ -4575,7 +4589,7 @@ fn gen_array_element_store(generator ^CodeGen, node ^ast.AstNode) {
     if generator^.is_element_write_back { macro = "GRAY_ARRAY_STORE_BACK_AT" }
     is_compound = data^.op == token.TokenKind.PLUS_ASSIGN
     index_node = data^.target^.index_data^.index_expr
-    nil_panic = "gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0080\", \"nil pointer dereference\")"
+    nil_panic = "gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0080\", \"nil pointer dereference\")"
     // the store itself, with the array named `reference`
     mut hold = ""
     mut reference = ""
@@ -5200,7 +5214,7 @@ fn gen_for_each_inner(generator ^CodeGen, node ^ast.AstNode) {
         return
     }
     if !is_array_type(collection_type) {
-        emit_line(generator, "/* unsupported for_each over ${collection_type} at ${node^.tok.file}:${node^.tok.line} */")
+        emit_line(generator, "/* unsupported for_each over ${collection_type} on line ${node^.tok.line} */")
         return
     }
     id = next_id(generator)
@@ -5295,7 +5309,7 @@ fn gen_for_inner(generator ^CodeGen, node ^ast.AstNode, no_arena bool) {
             advance = "gray_${element}_range_advance"
         }
         emit_line(generator, "${range_c} _gray_range_${id} = ${gen_expr(generator, iterable)};")
-        emit_line(generator, "if (${range_c}_has_zero_step(_gray_range_${id})) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0090\", \"range step cannot be zero\"); }")
+        emit_line(generator, "if (${range_c}_has_zero_step(_gray_range_${id})) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0090\", \"range step cannot be zero\"); }")
         emit_line(generator, "for (${loop_c} ${stored_variable} = _gray_range_${id}.start; ${range_c}_continues(_gray_range_${id}, ${stored_variable}); ${stored_variable} = ${advance}(${stored_variable}, _gray_range_${id}.step, _gray_range_${id}.stop)) {")
         generator^.indent = generator^.indent + 1
         gen_loop_body(generator, node, data^.body, no_arena)
@@ -5329,7 +5343,7 @@ fn gen_for_inner(generator ^CodeGen, node ^ast.AstNode, no_arena bool) {
             mut condition = "${prefix}_lt(${variable}, _gray_end_${id})"
             if step != nil {
                 emit_line(generator, "${c_wide} _gray_step_${id} = ${gen_coerced(generator, wide_type, step)};")
-                emit_line(generator, "if (${prefix}_eq(_gray_step_${id}, ${prefix}_from_u64(0))) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0090\", \"range step cannot be zero\"); }")
+                emit_line(generator, "if (${prefix}_eq(_gray_step_${id}, ${prefix}_from_u64(0))) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0090\", \"range step cannot be zero\"); }")
                 advance = "_gray_step_${id}"
                 if strings.starts_with(wide_type, "i") {
                     condition = "${prefix}_gt(_gray_step_${id}, ${prefix}_from_u64(0)) ? ${prefix}_lt(${variable}, _gray_end_${id}) : ${prefix}_gt(${variable}, _gray_end_${id})"
@@ -5352,10 +5366,10 @@ fn gen_for_inner(generator ^CodeGen, node ^ast.AstNode, no_arena bool) {
             id = next_id(generator)
             start_id = hoist_range_start(generator, range_data^.start_expr, "", "")
             emit_line(generator, "int64_t _gray_end_${id} = ${gen_expr(generator, range_data^.end_expr)}, _gray_step_${id} = ${gen_expr(generator, step)};")
-            emit_line(generator, "if (_gray_step_${id} == 0) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0090\", \"range step cannot be zero\"); }")
+            emit_line(generator, "if (_gray_step_${id} == 0) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0090\", \"range step cannot be zero\"); }")
             header = "for (int64_t ${variable} = ${range_start_text(generator, range_data^.start_expr, start_id)}; _gray_step_${id} > 0 ? ${variable} < _gray_end_${id} : ${variable} > _gray_end_${id}; ${variable} = gray_range_advance(${variable}, _gray_step_${id}, _gray_end_${id})"
         } or step != nil && step^.kind == ast.NodeKind.INT_VALUE && step^.int_value^.value == 0 {
-            emit_line(generator, "gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0090\", \"range step cannot be zero\");")
+            emit_line(generator, "gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0090\", \"range step cannot be zero\");")
             header = "for (int64_t ${variable} = 0; 0; (void)0"
         } otherwise {
             // the end (and a step that is not a literal) is evaluated once, before the loop
@@ -5384,7 +5398,7 @@ fn gen_for_inner(generator ^CodeGen, node ^ast.AstNode, no_arena bool) {
         end_loop(generator, node)
         return
     }
-    emit_line(generator, "/* unsupported for loop at ${node^.tok.file}:${node^.tok.line} */")
+    emit_line(generator, "/* unsupported for loop on line ${node^.tok.line} */")
 }
 
 // A when case value as the C comparison against the subject.
@@ -5396,7 +5410,7 @@ fn when_condition(generator ^CodeGen, subject string, subject_type string, value
         id = next_id(generator)
         mut subject_c = "int64_t"
         if element != "i64" { subject_c = "gray_${element}" }
-        return "({ ${subject_c} _gray_subject_${id} = ${subject}; ${range_c} _gray_range_${id} = ${gen_expr(generator, value)}; if (${range_c}_has_zero_step(_gray_range_${id})) { gray_panic_code_at(\"${generator^.file}\", ${generator^.when_line}, \"P0090\", \"range step cannot be zero\"); } ${range_c}_contains(_gray_range_${id}, _gray_subject_${id}, \"${generator^.file}\", ${generator^.when_line}); })"
+        return "({ ${subject_c} _gray_subject_${id} = ${subject}; ${range_c} _gray_range_${id} = ${gen_expr(generator, value)}; if (${range_c}_has_zero_step(_gray_range_${id})) { gray_panic_code_at(\"${generator^.file_literal}\", ${generator^.when_line}, \"P0090\", \"range step cannot be zero\"); } ${range_c}_contains(_gray_range_${id}, _gray_subject_${id}, \"${generator^.file_literal}\", ${generator^.when_line}); })"
     }
     if value^.kind == ast.NodeKind.WHEN_PATTERN {
         pattern = value^.when_pattern
@@ -5565,7 +5579,7 @@ fn gen_function(generator ^CodeGen, node ^ast.AstNode, concrete string, owner st
     function_data = node^.func_decl
     // panic locations name the file the function's code lives in
     saved_file = generator^.file
-    if node^.tok.file != "" { generator^.file = node^.tok.file }
+    if node^.tok.file != "" { set_source_file(generator, node^.tok.file) }
     mut fn_name = function_data^.name
     if concrete != "" {
         fn_name = mangle_generic_name(function_data^.name, concrete)
@@ -5617,7 +5631,7 @@ fn gen_function(generator ^CodeGen, node ^ast.AstNode, concrete string, owner st
         runtime_name = "${display_type_name(generator, owner)}.${strings.slice(runtime_name, len(owner) + 1, len(runtime_name))}"
     }
     generator^.function_runtime_name = runtime_name
-    emit_line(generator, "gray_enter_func(\"${generator^.file}\", ${node^.tok.line}, \"${runtime_name}\");")
+    emit_line(generator, "gray_enter_func(\"${generator^.file_literal}\", ${node^.tok.line}, \"${runtime_name}\");")
     saved_ensures = generator^.ensures
     saved_reached = generator^.ensure_reached
     generator^.ensures = {}
@@ -5647,7 +5661,7 @@ fn gen_function(generator ^CodeGen, node ^ast.AstNode, concrete string, owner st
     emit(generator, "\n")
     reset_line_directive(generator)
     generator^.generics = ast.GenericBindings{}
-    generator^.file = saved_file
+    set_source_file(generator, saved_file)
 }
 
 // The program-wide open ErrorCode enum: the builtin slots, then the variants of
@@ -5758,7 +5772,7 @@ fn c_interop_includes(program ^ast.AstNode) -> string {
                 if resolve_error == nil { header = resolved } otherwise { header = "${directory}${header}" }
             }
             if arrays.contains(seen, header) { continue }
-            if strings.contains(header, "\"") || strings.contains(header, ">") || strings.contains(header, "\\") || strings.contains(header, "\n") { continue }
+            if strings.contains(header, "\"") || strings.contains(header, ">") || strings.contains(header, "\\") || strings.contains(header, "\n") || strings.contains(header, "\r") { continue }
             arrays.append(seen, header)
             if quoted {
                 arrays.append(includes, "#include \"${header}\"")
@@ -6175,7 +6189,7 @@ fn generate_program(program ^ast.AstNode, file string) -> string {
             test_decl = test_function^.func_decl
             mut test_name string = test_decl^.original_name
             if test_name == "" { test_name = test_decl^.name }
-            emit(generator, "    gray_test_run(\"${test_name}\", gray_fn_${test_decl^.name}, \"${generator^.file}\", ${test_function^.tok.line});\n")
+            emit(generator, "    gray_test_run(\"${test_name}\", gray_fn_${test_decl^.name}, \"${generator^.file_literal}\", ${test_function^.tok.line});\n")
         }
         emit(generator, "    int _gray_test_rc = gray_test_end();\n")
         emit(generator, "    return _gray_test_rc;\n")
@@ -6226,13 +6240,13 @@ fn gen_address_call(generator ^CodeGen, node ^ast.AstNode, name string, argument
     if pointer_expression != nil && field_name != "" {
         if name == "raw" { return "${cast_text}&(${gen_expr(generator, pointer_expression)})->${field_name}" }
         id = next_id(generator)
-        return "({ __auto_type _aadp${id} = ${gen_expr(generator, pointer_expression)}; if (!_aadp${id}) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0080\", \"nil pointer dereference\"); } &_aadp${id}->${field_name}; })"
+        return "({ __auto_type _aadp${id} = ${gen_expr(generator, pointer_expression)}; if (!_aadp${id}) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0080\", \"nil pointer dereference\"); } &_aadp${id}->${field_name}; })"
     }
     if is_deref(argument) {
         inner = argument^.postfix^.left
         if name == "raw" { return "${cast_text}${gen_expr(generator, inner)}" }
         id = next_id(generator)
-        return "({ __auto_type _aadp${id} = ${gen_expr(generator, inner)}; if (!_aadp${id}) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0080\", \"nil pointer dereference\"); } _aadp${id}; })"
+        return "({ __auto_type _aadp${id} = ${gen_expr(generator, inner)}; if (!_aadp${id}) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0080\", \"nil pointer dereference\"); } _aadp${id}; })"
     }
     if name == "raw" { return "${cast_text}&${gen_expr(generator, argument)}" }
     return "&${gen_expr(generator, argument)}"
@@ -6697,10 +6711,10 @@ fn json_key_lookup(key string) -> string {
 
 // The statement that decodes the array element text `_es` into `_e`.
 fn json_element_decode(generator ^CodeGen, element_type string, line i64) -> string {
-    if element_type == "string" { return "            _e = gray_json_element_as_string(arena, _es, _k, \"${generator^.file}\", ${line});\n" }
-    if element_type == "bool" { return "            _e = gray_json_field_as_bool(_es, _k, \"${generator^.file}\", ${line});\n" }
+    if element_type == "string" { return "            _e = gray_json_element_as_string(arena, _es, _k, \"${generator^.file_literal}\", ${line});\n" }
+    if element_type == "bool" { return "            _e = gray_json_field_as_bool(_es, _k, \"${generator^.file_literal}\", ${line});\n" }
     if json_is_number(element_type) {
-        return "            gray_json_field_decode(_es, GRAY_ELEM_KIND_OF(${ctype(generator, element_type)}), &_e, \"${generator^.file}\", ${line});\n"
+        return "            gray_json_field_decode(_es, GRAY_ELEM_KIND_OF(${ctype(generator, element_type)}), &_e, \"${generator^.file_literal}\", ${line});\n"
     }
     return "            if (!gray_json_is_null(_es)) _e = gray_json_parse_${eff(generator, element_type)}(arena, _es);\n"
 }
@@ -6722,7 +6736,7 @@ fn gen_json_struct_helpers(generator ^CodeGen, statement ^ast.AstNode) -> string
     name = statement^.struct_decl^.name
     struct_members = statement^.struct_decl^.struct_fields
     line = statement^.tok.line
-    file = generator^.file
+    file = generator^.file_literal
     // --- parse: JSON text -> struct ---
     mut text = "static GrayStruct_${name} gray_json_parse_${name}(GrayArena *arena, GrayString text) {\n    GrayStruct_${name} _r = {0};\n"
     for_each field in struct_members {
@@ -7595,7 +7609,7 @@ fn emit_struct_map_iteration_checks(generator ^CodeGen, node ^ast.AstNode, targe
     for_each field in generator^.structs[struct_name]^.struct_decl^.struct_fields {
         field_path = "${field_prefix}.${field.name}"
         if is_map_type(field.type_name) {
-            emit_line(generator, "if (gray_map_iterating(&((${gen_expr(generator, target)})${field_path}))) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"P0035\", \"cannot modify map during for_each iteration\"); }")
+            emit_line(generator, "if (gray_map_iterating(&((${gen_expr(generator, target)})${field_path}))) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0035\", \"cannot modify map during for_each iteration\"); }")
         } otherwise {
             emit_struct_map_iteration_checks(generator, node, target, field.type_name, field_path, depth + 1)
         }
@@ -7626,7 +7640,7 @@ fn enclosing_iteration_checks(generator ^CodeGen, node ^ast.AstNode, array_expre
             }
             mut container_test = "gray_atomic_load32(&(${gen_expr(generator, container)}).iterating) > 0"
             if is_map_type(container_type) { container_test = "gray_map_iterating(&(${gen_expr(generator, container)}))" }
-            checks = "${checks}if (${container_test}) { gray_panic_code_at(\"${generator^.file}\", ${node^.tok.line}, \"${panic_code}\", \"${panic_text}\"); } "
+            checks = "${checks}if (${container_test}) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"${panic_code}\", \"${panic_text}\"); } "
             current = container
         } otherwise {
             return checks
@@ -7924,7 +7938,7 @@ fn place_address(generator ^CodeGen, target ^ast.AstNode) -> string {
         if is_map_type(left_type) {
             place_key_text = gen_coerced(generator, map_key_type(left_type), target^.index_data^.index_expr)
             place_map_text = place_address(generator, left)
-            return "({ ${map_slot_c(generator, map_key_type(left_type))} _pk = ${place_key_text}; void *_pv = gray_map_get(${place_map_text}, &_pk); if (!_pv) { gray_panic_code_at(\"${generator^.file}\", ${target^.tok.line}, \"P0081\", \"key not found in map\"); } (${map_slot_c(generator, map_value_type(left_type))} *)_pv; })"
+            return "({ ${map_slot_c(generator, map_key_type(left_type))} _pk = ${place_key_text}; void *_pv = gray_map_get(${place_map_text}, &_pk); if (!_pv) { gray_panic_code_at(\"${generator^.file_literal}\", ${target^.tok.line}, \"P0081\", \"key not found in map\"); } (${map_slot_c(generator, map_value_type(left_type))} *)_pv; })"
         }
     }
     if target^.kind == ast.NodeKind.MEMBER_EXPR {
