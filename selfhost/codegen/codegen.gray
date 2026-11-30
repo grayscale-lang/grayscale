@@ -2224,8 +2224,8 @@ fn map_deep_copy(generator ^CodeGen, type_name string, source string) -> string 
     value_type = map_value_type(type_name)
     if !needs_copy_walk(generator, value_type, true) { return "gray_map_copy(gray_default_arena, &${source})" }
     id = next_id(generator)
-    c_key = ctype(generator, key_type)
-    c_value = ctype(generator, value_type)
+    c_key = map_slot_c(generator, key_type)
+    c_value = map_slot_c(generator, value_type)
     mut key_copy = ""
     if key_type == "string" { key_copy = "_mk${id} = gray_string_new(gray_default_arena, _mk${id}.data, _mk${id}.len); " }
     return "({ GrayMap _ms${id} = ${source}; GrayMap _md${id} = gray_map_new_kind(gray_default_arena, _ms${id}.key_size, _ms${id}.value_size, _ms${id}.order_len > 4 ? _ms${id}.order_len * 2 : 8, _ms${id}.key_kind, _ms${id}.value_kind); for (int32_t _mi${id} = 0; _mi${id} < _ms${id}.order_len; _mi${id}++) { int32_t _mslot${id} = _ms${id}.order[_mi${id}]; if (_mslot${id} < 0) continue; ${c_key} _mk${id} = *(${c_key} *)gray_map_key_at(&_ms${id}, _mslot${id}); ${c_value} _mvs${id} = *(${c_value} *)gray_map_value_at(&_ms${id}, _mslot${id}); ${c_value} _mvd${id} = ${value_deep_copy(generator, value_type, "_mvs${id}")}; ${key_copy}gray_map_set(gray_default_arena, &_md${id}, &_mk${id}, &_mvd${id}, __FILE__, __LINE__); } _md${id}; })"
