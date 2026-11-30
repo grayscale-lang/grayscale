@@ -2171,7 +2171,7 @@ fn needs_copy_walk(generator ^CodeGen, written_type string, count_strings bool) 
             return enum_found
         }
         // the stdlib HttpResponse holds a string and a headers map
-        return type_name == "HttpResponse"
+        return is_http_response_type(type_name)
     }
     if arrays.contains(generator^.copy_walk, type_name) { return false }
     arrays.append(generator^.copy_walk, type_name)
@@ -2206,7 +2206,7 @@ fn value_deep_copy(generator ^CodeGen, written_type string, source string) -> st
     if is_array_type(type_name) { return array_deep_copy(generator, type_name, source) }
     if is_map_type(type_name) { return map_deep_copy(generator, type_name, source) }
     if !maps.contains_key(generator^.structs, type_name) && is_tagged_enum(generator, type_name) { return enum_deep_copy(generator, type_name, source) }
-    if !maps.contains_key(generator^.structs, type_name) && type_name == "HttpResponse" { return http_response_deep_copy(generator, source) }
+    if !maps.contains_key(generator^.structs, type_name) && is_http_response_type(type_name) { return http_response_deep_copy(generator, source) }
     return struct_deep_copy(generator, type_name, source)
 }
 
@@ -2285,6 +2285,13 @@ fn is_composite_print_type(generator ^CodeGen, type_name string) -> bool {
     if type_name == "UUID" { return false }
     if is_array_type(type_name) || is_map_type(type_name) || strings.starts_with(type_name, "^") { return true }
     return maps.contains_key(generator^.structs, type_name) || type_name == "SourceLocation" || is_handle_type(type_name)
+}
+
+// True for the stdlib HttpResponse, written bare or through a module (`server.HttpResponse`).
+// A program cannot declare the name, so any qualified spelling of it is the stdlib one.
+fn is_http_response_type(type_name string) -> bool {
+    if type_name == "HttpResponse" { return true }
+    return strings.ends_with(type_name, ".HttpResponse") && !strings.contains(type_name, "(")
 }
 
 // The runtime handle types, which print as an empty struct.
@@ -4051,7 +4058,7 @@ fn register_reference(generator ^CodeGen, name string, value ^ast.AstNode) -> bo
 // arithmetic expression that is not a string, float or bool.
 // True for a struct the program declares and for the stdlib types that are structs in C.
 fn is_struct_kind_type(generator ^CodeGen, type_name string) -> bool {
-    return maps.contains_key(generator^.structs, type_name) || is_handle_type(type_name) || type_name == "UUID" || type_name == "ExecResult" || type_name == "HttpResponse"
+    return maps.contains_key(generator^.structs, type_name) || is_handle_type(type_name) || type_name == "UUID" || type_name == "ExecResult" || is_http_response_type(type_name)
 }
 
 fn declares_auto_type(generator ^CodeGen, value ^ast.AstNode) -> bool {
