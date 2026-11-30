@@ -1,5 +1,91 @@
 # Changelog
 
+## experimental-20261130-build9 (2026-11-30)
+
+### Features
+
+* feat(cli): run selected tests with gray test --filter (#3548)
+* feat(cli): output diagnostics as JSON from check (#3536)
+* feat(cli): support -g in gray build and remove the -O flags (#3557)
+* feat(cli): show error, warning and panic codes with gray man (#3546)
+* feat(cli): format source from stdin with gray fmt (#3539)
+
+### Bug Fixes
+
+* fix(typechecker): size fixed arrays from the nearest const binding (#3599)
+* fix(codegen): copy nested enum-keyed maps at their stored slot size (#3596)
+* fix(stdlib): skip interim 1xx responses in the http client (#3600)
+* fix(codegen): copy server.HttpResponse returns out of the function arena (#3595)
+* fix(stdlib): return no body for HEAD, 204 and 304 responses (#3594)
+* fix(codegen): declare arithmetic temporaries with their C type (#3564)
+* fix(driver): stop Clang fusing floating-point multiply-add (#3563)
+* fix(typechecker): recognize declared types by name, not by capitalization (#3562)
+* fix(codegen): generate wide integer operands once (#3565)
+* fix(runtime): panic when recursion runs out of stack (#3561)
+* fix(driver): read the all of -q all as the flag's value (#3559)
+* fix(driver): raise Clang's bracket depth limit for generated C (#3560)
+* fix(cli): drop the channel label for experimental builds in gray report (#3556)
+* fix(driver): accept --verbose as well as -v (#3558)
+* fix(cli): exit non-zero on an unknown help, completion or cross subcommand (#3555)
+* fix(cli): keep gray doc from overwriting a file it did not generate (#3554)
+* fix(benchmarks): decode json_roundtrip into a #json struct array (#3553)
+* fix(runtime): fail the running test when a spawned thread panics (#3552)
+* fix(runtime): report exit() inside a #test function as a test failure (#3551)
+* fix(cli): apply -define: in gray test and reject it on commands that compile nothing (#3549)
+* fix(typechecker): report E3061 for a by-value cycle of any length (#3547)
+* fix(stdlib): sort io.list_dir entries like io.walk (#3535)
+* fix(stdlib): parse subnormal and underflowing values in strconv.to_f64 (#3534)
+* fix(typechecker): reject a map target for json.parse (#3533)
+* fix(typechecker): reject calls nested inside builtins in constant initializers (#3531)
+* fix(stdlib): panic on an invalid name in os.set_env and os.unset_env (#3530)
+* fix(driver): report the source path as os.args()[0] under run mode (#3529)
+
+### Security
+
+* security(typechecker): enforce the 64-level type nesting limit (#3598)
+* security(driver): refuse a symlinked default --emit-c output (#3597)
+* security(codegen): keep values stored in globals alive after the function returns (#3582)
+* security(runtime): move the response header panic test to the handler panic test (#3585)
+* security(stdlib): reject an out-of-range port instead of using a different one (#3586)
+* security(stdlib): stop a closed socket from reaching another connection (#3587)
+* security(runtime): end only the request when a server handler panics (#3585)
+* security(stdlib): keep the server running when a client disconnects during a response (#3584)
+* security(typechecker): track arena pointers stored in arrays by arrays inserts (#3581)
+* security(stdlib): require one sqlite parameter per placeholder (#3580)
+* security(stdlib): reject a second statement in sqlite query
+* security(stdlib): reject a second statement in sqlite exec_params and query_params (#3579)
+* security(stdlib): return an error for a truncated http response (#3578)
+* security(stdlib): run no handler for a request with incomplete or oversized headers (#3577)
+* security(typechecker): check addresses passed through a struct func field call (#3576)
+* security(typechecker): treat a local aliasing a global as the global in the escape check (#3575)
+* security(codegen): escape the source filename in selfhost C output (#3574)
+* security(typechecker): track pointers into caller memory through copies and helpers in selfhost (#3573)
+* security(driver): require a private temp directory in selfhost (#3572)
+* security(driver): refuse a symlinked default output file in --emit-c (#3571)
+* security(cli): do not enter symlinked directories in gray check and gray watch (#3570)
+* security(cli): refuse a symlinked output path in gray doc (#3569)
+* security(cli): skip symlinked sources when expanding a directory argument (#3567)
+* security(cli): refuse glob URLs in gray update and limit downloads to HTTPS (#3566)
+* security(typechecker): follow caller pointers held in containers, bindings and loops (#3550)
+* security(typechecker): check stores through a local copy of a pointer parameter (#3550)
+* security(grayc): hold names of any legal length without truncating (#3545)
+* security(typechecker): reject a helper storing addr(local) into caller memory (#3544)
+* security(stdlib): panic on failed allocations in path, server, net and sqlite
+* security(stdlib): panic when sync.mutex() cannot allocate (#3541)
+* security(grayc): bound type nesting and stop cycle guards writing out of bounds (#3540)
+
+### Performance
+
+* perf(cli): delete old extracted runtimes from ~/.gray/runtime (#3543)
+
+### Other
+
+* bug(stdlib): drop path parameters from non-matching server routes (#3592)
+* bug(stdlib): accept hostnames in net.listen and server.listen (#3591)
+* bug(stdlib): answer HEAD, CORS preflight and wrong methods correctly in the server (#3590)
+* bug(stdlib): decode paths and query strings in the server (#3589)
+* bug(stdlib): panic when server.listen cannot listen (#3588)
+
 ## experimental-20261122-build8 (2026-11-22)
 
 ### Bug Fixes
