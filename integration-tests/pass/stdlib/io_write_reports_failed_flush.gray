@@ -45,8 +45,14 @@ do main() {
     }
 
     println("=== IO Write Failed Flush Test ===")
+    mut binary_path, path_err = os.executable_path()
+    if path_err != nil {
+        println("  [FAIL] could not find the running binary")
+        println("SOME TESTS FAILED")
+        exit(1)
+    }
     mut script string = "trap '' XFSZ; ulimit -f 1; ${CHILD_ENV}=1 exec \"$0\""
-    mut result, err = os.exec("sh", {"-c", script, os.args()[0]})
+    mut result, err = os.exec("sh", {"-c", script, binary_path})
     if err == nil && result.exit_code == 0 {
         println("  [PASS] write_file, append_file, write_bytes, append_bytes report failed flush")
         println("ALL TESTS PASSED")
