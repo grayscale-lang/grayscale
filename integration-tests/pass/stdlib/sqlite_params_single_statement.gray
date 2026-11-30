@@ -1,0 +1,67 @@
+/*
+ * sqlite_params_single_statement.gray - Parameterized calls reject trailing statements
+ */
+
+import @sqlite
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut db, _ = sqlite.open(":memory:")
+    mut _, _ = sqlite.exec(db, "CREATE TABLE sessions (user TEXT); CREATE TABLE audit (note TEXT); INSERT INTO sessions VALUES ('mallory')")
+
+    mut ok, err = sqlite.exec_params(db, "INSERT INTO audit VALUES (?); DELETE FROM sessions", {"revoke"})
+    if !ok && err != nil && err.code == ErrorCode.InvalidInput {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("FAIL: exec_params accepted a second statement")
+    }
+
+    mut rows, query_err = sqlite.query_params(db, "SELECT user FROM sessions WHERE user = ?; DELETE FROM sessions", {"mallory"})
+    if len(rows) == 0 && query_err != nil && query_err.code == ErrorCode.InvalidInput {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("FAIL: query_params accepted a second statement")
+    }
+
+    mut _, pragma_err = sqlite.exec_params(db, "PRAGMA foreign_keys = ON; SELECT 1", {})
+    mut pragma_rows, _ = sqlite.query(db, "PRAGMA foreign_keys")
+    if pragma_err != nil && pragma_rows[0]["foreign_keys"] == "0" {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("FAIL: a rejected PRAGMA still applied")
+    }
+
+    mut audit_rows, _ = sqlite.query(db, "SELECT note FROM audit")
+    mut session_rows, _ = sqlite.query(db, "SELECT user FROM sessions")
+    if len(audit_rows) == 0 && len(session_rows) == 1 {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("FAIL: a rejected call ran a statement")
+    }
+
+    mut trailing_ok, trailing_err = sqlite.exec_params(db, " ; INSERT INTO audit VALUES (?) ;; -- note; here\n /* block; comment */ ; ", {"a;b"})
+    mut literal_rows, literal_err = sqlite.query_params(db, "SELECT note, ';' AS mark FROM audit WHERE note = ? /* unterminated; comment", {"a;b"})
+    println("${trailing_ok} ${trailing_err} ${len(literal_rows)} ${literal_err}")
+
+    mut trigger_ok, trigger_err = sqlite.exec_params(db, "CREATE TRIGGER log_logout AFTER DELETE ON sessions BEGIN INSERT INTO audit VALUES ('a'); INSERT INTO audit VALUES ('b'); END;", {})
+    if trigger_ok && trigger_err == nil {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("FAIL: a trigger body was read as several statements: ${trigger_err}")
+    }
+
+    sqlite.close(db)
+
+    println("passed: ${passed}, failed: ${failed}")
+    if failed > 0 {
+        panic("Some tests failed!")
+    }
+    println("ALL TESTS PASSED")
+}

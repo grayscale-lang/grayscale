@@ -42,6 +42,7 @@
 #define GRAY_VERSION "unknown"
 #endif
 #define PATH_BUFFER_SIZE 2048
+#define CLANG_BRACKET_DEPTH "4096"
 #define COMPILER_ARENA_SIZE (1024 * 1024)
 #define MAX_ARENA_LIMIT 9223372036854775807ULL
 
@@ -64,8 +65,7 @@ static void print_usage(void) {
     fprintf(stderr, "\nOptions:\n");
     fprintf(stderr, "  -o <file>       Output binary name (default: based on input filename)\n");
     fprintf(stderr, "  -c              Emit C source only (don't compile)\n");
-    fprintf(stderr, "  -O0, -O1, -O2, -O3  Optimization level (default: -O3 for GCC, -O2 otherwise)\n");
-    fprintf(stderr, "  -g              Include debug symbols\n");
+    fprintf(stderr, "  -g              Build for a debugger (no optimization)\n");
     fprintf(stderr, "  -v, --verbose   Show compilation commands\n");
     fprintf(stderr, "  --time          Show compilation timing\n");
     fprintf(stderr, "  --quiet         Suppress all warnings\n");
@@ -470,18 +470,16 @@ static void c_compiler_banner(const char *c_compiler, bool is_command, char *ban
     arena_destroy(arena);
 }
 
+/* Clang otherwise fuses a multiply and an add into one instruction, which
+ * rounds once, so f32 and f64 results would differ from GCC's and TinyCC's. */
+#define FP_CONTRACT_FLAG "-ffp-contract=off"
+
 /* GCC runs array-heavy loops about 25% faster at -O3 than at -O2 and Clang does
  * not, so GCC gets -O3 by default. Asks the compiler itself, since on macOS
  * /usr/bin/gcc is Clang. */
 static bool c_compiler_banner_is_gcc(const char *banner) {
     return banner[0] && strstr(banner, "clang") == NULL &&
            (strstr(banner, "gcc") != NULL || strstr(banner, "GCC") != NULL || strncmp(banner, "cc (", 4) == 0);
-}
-
-static bool c_compiler_is_gcc(const char *c_compiler, bool is_command) {
-    char banner[256];
-    c_compiler_banner(c_compiler, is_command, banner, sizeof(banner));
-    return c_compiler_banner_is_gcc(banner);
 }
 
 /* libgrayrt.a is built by the system Clang. On macOS a different compiler
@@ -545,8 +543,8 @@ static bool ensure_runtime_archive(const char *c_compiler, bool is_command, cons
     const bool is_gcc = c_compiler_banner_is_gcc(banner);
     const char *const key_parts[] = {c_compiler, banner, runtime_directory,
                                      uses_zig_archiver ? "zig-ar" : uses_tinycc_archiver ? "tcc-ar" : "",
-                                     is_gcc ? "-O3" : ""};
-    for (size_t part = 0; part < 5; part++)
+                                     is_gcc ? "-O3" : "", FP_CONTRACT_FLAG};
+    for (size_t part = 0; part < 6; part++)
         for (const char *cursor = key_parts[part]; *cursor; cursor++)
             key = (key ^ (unsigned char)*cursor) * 1099511628211ULL;
     char cache_directory[PATH_BUFFER_SIZE];
@@ -601,6 +599,7 @@ static bool ensure_runtime_archive(const char *c_compiler, bool is_command, cons
         argument_vector_push(&compile, "-D_POSIX_C_SOURCE=200809L");
         argument_vector_push(&compile, "-D_DARWIN_C_SOURCE");
         argument_vector_push(&compile, is_gcc ? "-O3" : "-O2");
+        argument_vector_push(&compile, FP_CONTRACT_FLAG);
         argument_vector_push(&compile, "-w");
         argument_vector_push(&compile, "-ffunction-sections");
         argument_vector_push(&compile, "-fdata-sections");
@@ -2018,7 +2017,6 @@ static void validate_c_extern_signatures(AstNode *program, TypeChecker *checker,
 typedef struct {
     const char *input_file;
     const char *output_file;
-    const char *optimization_level;
     const char *c_compiler_override;
     const char *quiet_codes_argument;  /* comma-separated W-codes from -q, or NULL */
     char **program_arguments;     /* run mode: everything after "--", passed to the program */
@@ -2077,15 +2075,11 @@ static ArgumentsStatus parse_arguments(int argc, char **argv, CompilerOptions *o
             options->should_emit_c_only = true;
             continue;
         }
-        if (strcmp(argv[i], "-O0") == 0) { options->optimization_level = "-O0"; continue; }
-        if (strcmp(argv[i], "-O1") == 0) { options->optimization_level = "-O1"; continue; }
-        if (strcmp(argv[i], "-O2") == 0) { options->optimization_level = "-O2"; continue; }
-        if (strcmp(argv[i], "-O3") == 0) { options->optimization_level = "-O3"; continue; }
         if (strcmp(argv[i], "-g") == 0) {
             options->should_emit_debug_symbols = true;
             continue;
         }
-        if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--opts->verbose") == 0) {
+        if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--verbose") == 0) {
             options->is_verbose = true;
             continue;
         }
@@ -2099,7 +2093,10 @@ static ArgumentsStatus parse_arguments(int argc, char **argv, CompilerOptions *o
         }
         if (strcmp(argv[i], "--quiet") == 0 || strcmp(argv[i], "-q") == 0) {
             /* --quiet / -q with optional next argument for specific codes */
-            if (i + 1 < argc && argv[i + 1][0] == 'W') {
+            if (i + 1 < argc && strcmp(argv[i + 1], "all") == 0) {
+                options->is_quiet_all = true;
+                i++;
+            } else if (i + 1 < argc && argv[i + 1][0] == 'W') {
                 options->quiet_codes_argument = argv[++i];
             } else if (i + 1 < argc && argv[i + 1][0] == 'E') {
                 fprintf(stderr, "gray: '-q' only accepts warning codes (W-prefixed), not error code '%s'\n", argv[i + 1]);
@@ -2601,7 +2598,7 @@ int main(int argc, char **argv) {
     }
 
     /* Write generated C to a temp file. The name carries the output's base name
-     * for readability under --options.verbose, plus a pid and counter so concurrent
+     * for readability under --verbose, plus a pid and counter so concurrent
      * builds in different directories cannot collide. */
     char c_path_prefix[PATH_BUFFER_SIZE];
     snprintf(c_path_prefix, sizeof(c_path_prefix), "gray_%s_", gray_path_basename(options.output_file));
@@ -2642,8 +2639,16 @@ int main(int argc, char **argv) {
             c_output_path = default_c_output_path;
         }
 
-        if (!write_file(c_output_path, c_source)) {
-            fprintf(stderr, "gray: failed to write C output: %s\n", c_output_path);
+        /* A derived name is one the user did not type, so a symlink there could
+         * send the generated C anywhere. */
+        bool is_refused_symlink = default_c_output_path && gray_is_symlink(c_output_path);
+        if (is_refused_symlink) {
+            fprintf(stderr, "gray: '%s' is a symlink and is not written to; choose another path with -o <path>\n", c_output_path);
+        }
+        if (is_refused_symlink || !write_file(c_output_path, c_source)) {
+            if (!is_refused_symlink) {
+                fprintf(stderr, "gray: failed to write C output: %s\n", c_output_path);
+            }
             free(default_c_output_path);
             codegen_destroy(&codegen);
             typechecker_free(checker);
@@ -2839,10 +2844,16 @@ int main(int argc, char **argv) {
 #endif
     const bool is_tinycc = c_compiler_is_tinycc(c_compiler_command);
     if (options.should_emit_debug_symbols) argument_vector_push(&c_compiler_arguments, "-g");
-    const char *optimization_level = options.optimization_level;
-    if (!optimization_level)
-        optimization_level = c_compiler_is_gcc(c_compiler_command, options.c_compiler_override != NULL) ? "-O3" : "-O2";
+    char compiler_banner[256];
+    c_compiler_banner(c_compiler_command, options.c_compiler_override != NULL, compiler_banner, sizeof(compiler_banner));
+    const char *optimization_level = c_compiler_banner_is_gcc(compiler_banner) ? "-O3" : "-O2";
+    if (options.should_emit_debug_symbols) optimization_level = "-O0";
     argument_vector_push(&c_compiler_arguments, optimization_level);
+    argument_vector_push(&c_compiler_arguments, FP_CONTRACT_FLAG);
+    /* The generated C nests brackets for each operator of an expression, so a
+     * long one passes Clang's default limit of 256. */
+    if (strstr(compiler_banner, "clang"))
+        argument_vector_push(&c_compiler_arguments, "-fbracket-depth=" CLANG_BRACKET_DEPTH);
     /* One section per function/variable so the linker's dead-strip pass (added
      * below) can drop the runtime and stdlib code the program never calls —
      * a trivial program links a fraction of libgrayrt.a instead of all of it.
@@ -2961,7 +2972,9 @@ int main(int argc, char **argv) {
     /* A large program is split so the units compile on every core at once. */
     char *lowered_source = is_tinycc ? lower_auto_type(c_source) : NULL;
     const char *program_c = lowered_source ? lowered_source : c_source;
-    int unit_count = chosen_unit_count(options.unit_count, program_c, is_tinycc);
+    /* A debug build is one unit: on macOS the debug info of separately compiled
+     * units stays in their objects, which are removed after the link. */
+    int unit_count = options.should_emit_debug_symbols ? 1 : chosen_unit_count(options.unit_count, program_c, is_tinycc);
     char **unit_sources = unit_count > 1 ? split_c_units(program_c, unit_count) : NULL;
     free(lowered_source);
 
@@ -3064,6 +3077,7 @@ int main(int argc, char **argv) {
             run_argument_vector[i + 1] = options.program_arguments[i];
         run_argument_vector[options.program_argument_count + 1] = NULL;
         int term_signal = 0;
+        gray_set_environment("GRAY_RUN_PROGRAM_NAME", options.input_file);
         compiler_status = gray_spawn_exact(run_argument_vector, &term_signal);
         free(run_argument_vector);
         if (compiler_status < 0) {

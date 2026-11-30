@@ -9,7 +9,7 @@
  * Licensed under the MIT License. See LICENSE for details.
  */
 
-import @io, @os, @path, @strings, @arrays, @strconv
+import @io, @os, @path, @strings, @arrays, @strconv, @json
 import "./args"
 import "./driver"
 import "./sources"
@@ -157,7 +157,7 @@ do compiler_flag_args(invocation args.Invocation, defines [string]) -> ([string]
 
 // build_options reads the flags shared by build and cross build.
 do build_options(invocation args.Invocation, defines [string]) -> (driver.BuildOptions, Error) {
-    mut options driver.BuildOptions = driver.BuildOptions{output: args.flag_text(invocation, "output", ""), optimization_level: "", debug: false, verbose: false, emit_c: flag_is_set(invocation, "emit-c"), no_color: flag_is_set(invocation, "no-color"), show_time: flag_is_set(invocation, "time"), quiet: false, quiet_codes: "", c_compiler: "", arena_limit: 0, test: false, defines: defines}
+    mut options driver.BuildOptions = driver.BuildOptions{output: args.flag_text(invocation, "output", ""), debug: flag_is_set(invocation, "g"), verbose: false, emit_c: flag_is_set(invocation, "emit-c"), no_color: flag_is_set(invocation, "no-color"), show_time: flag_is_set(invocation, "time"), quiet: false, quiet_codes: "", c_compiler: "", arena_limit: 0, test: false, defines: defines}
 
     quiet_err Error = validate_quiet(invocation)
     if quiet_err != nil {
@@ -261,6 +261,9 @@ do run_check(invocation args.Invocation, defines [string]) -> i64 {
         eprintln(flag_err.message)
         return 1
     }
+    if flag_is_set(invocation, "json") {
+        return check_targets_as_json(targets, compiler_args)
+    }
     mut exit_code i64 = 0
     for_each target in targets {
         code, check_err = driver.check(target, compiler_args)
@@ -271,6 +274,34 @@ do run_check(invocation args.Invocation, defines [string]) -> i64 {
         if code != 0 && exit_code == 0 {
             exit_code = code
         }
+    }
+    return exit_code
+}
+
+// check_targets_as_json is gray check --json: the diagnostics of every target
+// are printed as one document.
+do check_targets_as_json(targets [string], compiler_args [string]) -> i64 {
+    mut combined driver.DiagnosticReport = driver.DiagnosticReport{diagnostics: {}}
+    mut has_any_report bool = false
+    mut exit_code i64 = 0
+    for_each target in targets {
+        code, report, has_report, check_err = driver.check_json(target, compiler_args)
+        if check_err != nil {
+            eprintln("error: ${check_err.message}")
+            return 1
+        }
+        if code != 0 && exit_code == 0 {
+            exit_code = code
+        }
+        if has_report {
+            has_any_report = true
+            for_each diagnostic in report.diagnostics {
+                arrays.append(combined.diagnostics, diagnostic)
+            }
+        }
+    }
+    if has_any_report {
+        println(json.encode(combined))
     }
     return exit_code
 }
@@ -316,7 +347,8 @@ do check_targets(argument string) -> ([string], Error) {
 
 // module_directories lists directory and every directory below it that
 // directly holds a source file, parents before children and each directory's
-// entries in sorted order.
+// entries in sorted order. A symlinked directory below it is not entered, so a
+// link back into the tree cannot make the walk grow without end.
 do module_directories(directory string) -> [string] {
     mut found [string] = {}
     mut entries, list_err = io.list_dir(directory)
@@ -329,7 +361,9 @@ do module_directories(directory string) -> [string] {
     for_each entry in entries {
         entry_path string = path.join_parts({directory, entry})
         if io.is_directory(entry_path) {
-            arrays.append(subdirectories, entry_path)
+            if !sources.is_symlink(entry_path) {
+                arrays.append(subdirectories, entry_path)
+            }
         } or sources.has_source_extension(entry) {
             holds_source = true
         }

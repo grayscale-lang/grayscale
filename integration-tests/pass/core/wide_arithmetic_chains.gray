@@ -1,0 +1,118 @@
+/*
+ * A long chain of wide integer arithmetic compiles and evaluates.
+ */
+
+do main() {
+    println("=== Wide Arithmetic Chains ===")
+    mut passed i64 = 0
+    mut failed i64 = 0
+    one_i128 i128 = 1
+    hundred_i128 i128 = 100
+    one_u128 u128 = 1
+    hundred_u128 u128 = 100
+    one_i256 i256 = 1
+    hundred_i256 i256 = 100
+    one_u256 u256 = 1
+    hundred_u256 u256 = 100
+
+    sum_i128 i128 = one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128 + one_i128
+    if sum_i128 == 40 {
+        println("  PASS: i128 sum chain")
+        passed++
+    } otherwise {
+        println("  FAIL: i128 sum chain")
+        failed++
+    }
+    diff_i128 i128 = hundred_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128 - one_i128
+    if diff_i128 == 61 {
+        println("  PASS: i128 diff chain")
+        passed++
+    } otherwise {
+        println("  FAIL: i128 diff chain")
+        failed++
+    }
+    product_i128 i128 = one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128 * one_i128
+    if product_i128 == 1 {
+        println("  PASS: i128 product chain")
+        passed++
+    } otherwise {
+        println("  FAIL: i128 product chain")
+        failed++
+    }
+    sum_u128 u128 = one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128 + one_u128
+    if sum_u128 == 40 {
+        println("  PASS: u128 sum chain")
+        passed++
+    } otherwise {
+        println("  FAIL: u128 sum chain")
+        failed++
+    }
+    diff_u128 u128 = hundred_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128 - one_u128
+    if diff_u128 == 61 {
+        println("  PASS: u128 diff chain")
+        passed++
+    } otherwise {
+        println("  FAIL: u128 diff chain")
+        failed++
+    }
+    product_u128 u128 = one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128 * one_u128
+    if product_u128 == 1 {
+        println("  PASS: u128 product chain")
+        passed++
+    } otherwise {
+        println("  FAIL: u128 product chain")
+        failed++
+    }
+    sum_i256 i256 = one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256 + one_i256
+    if sum_i256 == 40 {
+        println("  PASS: i256 sum chain")
+        passed++
+    } otherwise {
+        println("  FAIL: i256 sum chain")
+        failed++
+    }
+    diff_i256 i256 = hundred_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256 - one_i256
+    if diff_i256 == 61 {
+        println("  PASS: i256 diff chain")
+        passed++
+    } otherwise {
+        println("  FAIL: i256 diff chain")
+        failed++
+    }
+    product_i256 i256 = one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256 * one_i256
+    if product_i256 == 1 {
+        println("  PASS: i256 product chain")
+        passed++
+    } otherwise {
+        println("  FAIL: i256 product chain")
+        failed++
+    }
+    sum_u256 u256 = one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256 + one_u256
+    if sum_u256 == 40 {
+        println("  PASS: u256 sum chain")
+        passed++
+    } otherwise {
+        println("  FAIL: u256 sum chain")
+        failed++
+    }
+    diff_u256 u256 = hundred_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256 - one_u256
+    if diff_u256 == 61 {
+        println("  PASS: u256 diff chain")
+        passed++
+    } otherwise {
+        println("  FAIL: u256 diff chain")
+        failed++
+    }
+    product_u256 u256 = one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256 * one_u256
+    if product_u256 == 1 {
+        println("  PASS: u256 product chain")
+        passed++
+    } otherwise {
+        println("  FAIL: u256 product chain")
+        failed++
+    }
+
+    println("")
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

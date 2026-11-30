@@ -1,0 +1,57 @@
+/*
+ * Test: a port outside the accepted range is InvalidInput, never a different
+ * port
+ */
+
+import @net
+
+const WRAPPED_PORT i64 = 4464
+
+do check(name string, condition bool, &passed i64, &failed i64) {
+    if condition {
+        println("  [PASS] ${name}")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${name}")
+        failed += 1
+    }
+}
+
+do is_invalid(failure Error) -> bool {
+    return failure != nil && failure.code == .InvalidInput
+}
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    // 70000 and 4294971760 would both become 4464 if truncated
+    mut _, high_listen = net.listen(70000, "127.0.0.1")
+    check("listen above 65535", is_invalid(high_listen), passed, failed)
+    mut _, negative_listen = net.listen(-1, "127.0.0.1")
+    check("listen below 0", is_invalid(negative_listen), passed, failed)
+
+    mut _, unopened = net.connect("127.0.0.1", WRAPPED_PORT)
+    check("no truncated port was opened", unopened != nil, passed, failed)
+
+    mut listener, listen_err = net.listen(WRAPPED_PORT, "127.0.0.1")
+    check("the truncated port was left free", listen_err == nil, passed, failed)
+    mut _, huge_connect = net.connect("127.0.0.1", 4294971760)
+    check("connect above 65535", is_invalid(huge_connect), passed, failed)
+    mut _, zero_connect = net.connect("127.0.0.1", 0)
+    check("connect to port 0", is_invalid(zero_connect), passed, failed)
+    mut _, negative_connect = net.connect("127.0.0.1", -1)
+    check("connect below 0", is_invalid(negative_connect), passed, failed)
+    net.close(listener)
+
+    mut any_port, any_err = net.listen(0, "127.0.0.1")
+    check("listen on port 0 still works", any_err == nil, passed, failed)
+    net.close(any_port)
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

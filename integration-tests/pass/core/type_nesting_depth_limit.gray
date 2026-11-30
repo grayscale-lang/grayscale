@@ -1,0 +1,536 @@
+/*
+ * Pass Test: copying and printing types nested to the 64-level limit
+ *
+ * Plain chains, chains through maps and arrays, and a ring of structs that
+ * reach each other through arrays all compile and run.
+ */
+
+const S0 struct {
+    items [i64]
+}
+
+const S1 struct {
+    inner S0
+}
+
+const S2 struct {
+    inner S1
+}
+
+const S3 struct {
+    inner S2
+}
+
+const S4 struct {
+    inner S3
+}
+
+const S5 struct {
+    inner S4
+}
+
+const S6 struct {
+    inner S5
+}
+
+const S7 struct {
+    inner S6
+}
+
+const S8 struct {
+    inner S7
+}
+
+const S9 struct {
+    inner S8
+}
+
+const S10 struct {
+    inner S9
+}
+
+const S11 struct {
+    inner S10
+}
+
+const S12 struct {
+    inner S11
+}
+
+const S13 struct {
+    inner S12
+}
+
+const S14 struct {
+    inner S13
+}
+
+const S15 struct {
+    inner S14
+}
+
+const S16 struct {
+    inner S15
+}
+
+const S17 struct {
+    inner S16
+}
+
+const S18 struct {
+    inner S17
+}
+
+const S19 struct {
+    inner S18
+}
+
+const S20 struct {
+    inner S19
+}
+
+const S21 struct {
+    inner S20
+}
+
+const S22 struct {
+    inner S21
+}
+
+const S23 struct {
+    inner S22
+}
+
+const S24 struct {
+    inner S23
+}
+
+const S25 struct {
+    inner S24
+}
+
+const S26 struct {
+    inner S25
+}
+
+const S27 struct {
+    inner S26
+}
+
+const S28 struct {
+    inner S27
+}
+
+const S29 struct {
+    inner S28
+}
+
+const S30 struct {
+    inner S29
+}
+
+const S31 struct {
+    inner S30
+}
+
+const S32 struct {
+    inner S31
+}
+
+const S33 struct {
+    inner S32
+}
+
+const S34 struct {
+    inner S33
+}
+
+const S35 struct {
+    inner S34
+}
+
+const S36 struct {
+    inner S35
+}
+
+const S37 struct {
+    inner S36
+}
+
+const S38 struct {
+    inner S37
+}
+
+const S39 struct {
+    inner S38
+}
+
+const S40 struct {
+    inner S39
+}
+
+const S41 struct {
+    inner S40
+}
+
+const S42 struct {
+    inner S41
+}
+
+const S43 struct {
+    inner S42
+}
+
+const S44 struct {
+    inner S43
+}
+
+const S45 struct {
+    inner S44
+}
+
+const S46 struct {
+    inner S45
+}
+
+const S47 struct {
+    inner S46
+}
+
+const S48 struct {
+    inner S47
+}
+
+const S49 struct {
+    inner S48
+}
+
+const S50 struct {
+    inner S49
+}
+
+const S51 struct {
+    inner S50
+}
+
+const S52 struct {
+    inner S51
+}
+
+const S53 struct {
+    inner S52
+}
+
+const S54 struct {
+    inner S53
+}
+
+const S55 struct {
+    inner S54
+}
+
+const S56 struct {
+    inner S55
+}
+
+const S57 struct {
+    inner S56
+}
+
+const S58 struct {
+    inner S57
+}
+
+const S59 struct {
+    inner S58
+}
+
+const S60 struct {
+    inner S59
+}
+
+const S61 struct {
+    inner S60
+}
+
+const S62 struct {
+    inner S61
+}
+
+const M0 struct {
+    items [i64]
+}
+
+const M1 struct {
+    inner map[string:M0]
+}
+
+const M2 struct {
+    inner map[string:M1]
+}
+
+const M3 struct {
+    inner map[string:M2]
+}
+
+const M4 struct {
+    inner map[string:M3]
+}
+
+const M5 struct {
+    inner map[string:M4]
+}
+
+const M6 struct {
+    inner map[string:M5]
+}
+
+const M7 struct {
+    inner map[string:M6]
+}
+
+const M8 struct {
+    inner map[string:M7]
+}
+
+const M9 struct {
+    inner map[string:M8]
+}
+
+const M10 struct {
+    inner map[string:M9]
+}
+
+const M11 struct {
+    inner map[string:M10]
+}
+
+const M12 struct {
+    inner map[string:M11]
+}
+
+const M13 struct {
+    inner map[string:M12]
+}
+
+const M14 struct {
+    inner map[string:M13]
+}
+
+const M15 struct {
+    inner map[string:M14]
+}
+
+const M16 struct {
+    inner map[string:M15]
+}
+
+const M17 struct {
+    inner map[string:M16]
+}
+
+const M18 struct {
+    inner map[string:M17]
+}
+
+const M19 struct {
+    inner map[string:M18]
+}
+
+const M20 struct {
+    inner map[string:M19]
+}
+
+const M21 struct {
+    inner map[string:M20]
+}
+
+const M22 struct {
+    inner map[string:M21]
+}
+
+const M23 struct {
+    inner map[string:M22]
+}
+
+const M24 struct {
+    inner map[string:M23]
+}
+
+const M25 struct {
+    inner map[string:M24]
+}
+
+const M26 struct {
+    inner map[string:M25]
+}
+
+const M27 struct {
+    inner map[string:M26]
+}
+
+const M28 struct {
+    inner map[string:M27]
+}
+
+const M29 struct {
+    inner map[string:M28]
+}
+
+const M30 struct {
+    inner map[string:M29]
+}
+
+const M31 struct {
+    inner map[string:M30]
+}
+
+const R0 struct {
+    next [R1]
+}
+
+const R1 struct {
+    next [R2]
+}
+
+const R2 struct {
+    next [R3]
+}
+
+const R3 struct {
+    next [R4]
+}
+
+const R4 struct {
+    next [R5]
+}
+
+const R5 struct {
+    next [R6]
+}
+
+const R6 struct {
+    next [R7]
+}
+
+const R7 struct {
+    next [R8]
+}
+
+const R8 struct {
+    next [R9]
+}
+
+const R9 struct {
+    next [R10]
+}
+
+const R10 struct {
+    next [R11]
+}
+
+const R11 struct {
+    next [R12]
+}
+
+const R12 struct {
+    next [R13]
+}
+
+const R13 struct {
+    next [R14]
+}
+
+const R14 struct {
+    next [R15]
+}
+
+const R15 struct {
+    next [R16]
+}
+
+const R16 struct {
+    next [R17]
+}
+
+const R17 struct {
+    next [R18]
+}
+
+const R18 struct {
+    next [R19]
+}
+
+const R19 struct {
+    next [R20]
+}
+
+const R20 struct {
+    next [R21]
+}
+
+const R21 struct {
+    next [R22]
+}
+
+const R22 struct {
+    next [R23]
+}
+
+const R23 struct {
+    next [R24]
+}
+
+const R24 struct {
+    next [R25]
+}
+
+const R25 struct {
+    next [R26]
+}
+
+const R26 struct {
+    next [R27]
+}
+
+const R27 struct {
+    next [R28]
+}
+
+const R28 struct {
+    next [R29]
+}
+
+const R29 struct {
+    next [R30]
+}
+
+const R30 struct {
+    next [R31]
+}
+
+const R31 struct {
+    next [R0]
+}
+
+do main() {
+    mut passed i64 = 0
+
+    mut first S62
+    mut second S62 = first
+    println(second)
+    passed += 1
+
+    mut first_map M31
+    mut second_map M31 = first_map
+    println(second_map)
+    passed += 1
+
+    mut first_ring R0
+    mut second_ring R0 = first_ring
+    println(second_ring)
+    passed += 1
+
+    println("passed: ${passed}, failed: 0")
+    println("ALL TESTS PASSED")
+}

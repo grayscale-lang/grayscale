@@ -1,0 +1,45 @@
+/*
+ * Test: strconv.to_f64 parses subnormal and underflowing values as cast does
+ */
+
+import @strconv
+
+do check_bool(label string, got bool) -> i64 {
+    if got {
+        println("  [PASS] ${label}")
+        return 1
+    }
+    println("  [FAIL] ${label}")
+    return 0
+}
+
+do main() {
+    mut passed i64 = 0
+
+    smallest, smallest_err = strconv.to_f64("5e-324")
+    passed += check_bool("smallest subnormal", smallest_err == nil && smallest > 0.0 && smallest == cast("5e-324", f64))
+
+    subnormal, subnormal_err = strconv.to_f64("-1e-310")
+    passed += check_bool("negative subnormal", subnormal_err == nil && subnormal < 0.0 && subnormal == cast("-1e-310", f64))
+
+    zero, zero_err = strconv.to_f64("1e-400")
+    passed += check_bool("underflow to zero", zero_err == nil && zero == 0.0)
+
+    back, back_err = strconv.to_f64(strconv.from_f64(smallest))
+    passed += check_bool("round trip", back_err == nil && back == smallest)
+
+    _, large_err = strconv.to_f64("1e400")
+    passed += check_bool("overflow is an error", large_err != nil)
+
+    _, negative_large_err = strconv.to_f64("-1e400")
+    passed += check_bool("negative overflow is an error", negative_large_err != nil)
+
+    println("")
+    println("Results: ${passed}/6 passed")
+    if passed == 6 {
+        println("ALL TESTS PASSED")
+    } otherwise {
+        println("SOME TESTS FAILED")
+        exit(1)
+    }
+}

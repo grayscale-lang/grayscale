@@ -131,9 +131,10 @@ typedef struct {
      *
      * parameter_escape_into[i]: where an address reaching this function through
      * parameter i ends up living — PARAMETER_ESCAPE_NONE, PARAMETER_ESCAPE_GLOBAL, or
-     * the index of the parameter whose container/aggregate receives it (a
-     * by-reference container/struct parameter, a module-level variable, a
-     * stdlib container insert, or transitively another escaping call).
+     * the index of the first parameter found to receive it (a by-reference or
+     * pointer parameter, a stdlib container insert, or transitively another
+     * escaping call). parameter_escape_destinations[i] has a bit set for every
+     * parameter that receives it.
      *
      * Together these let the return and assignment escape checks (E3162,
      * E3163) follow an address through a function call and through a helper
@@ -141,6 +142,7 @@ typedef struct {
     unsigned char escape_state;
     unsigned long long returns_parameter_address;
     signed char parameter_escape_into[64];
+    unsigned long long parameter_escape_destinations[64];
     /* parameter_escape_global_name[i]: when parameter_escape_into[i] is
      * PARAMETER_ESCAPE_GLOBAL because parameter i's address is stored into a
      * *named* module-level variable, that variable's name, so the E3163 at
@@ -174,6 +176,10 @@ typedef struct {
      * module-level const-declared variable (`return addr(DEFAULTS)`), or the
      * result of another function that does. */
     bool can_return_const_pointer;
+
+    /* returned_global_name: a module-level variable whose memory a returned
+     * value can reach, or NULL. */
+    const char *returned_global_name;
 
     /* Pointer checker: cross-function @mem summary, filled lazily by
      * pointer_checker_ensure_mem_summary(). mem_state: 0 = not computed, 1 = in progress,

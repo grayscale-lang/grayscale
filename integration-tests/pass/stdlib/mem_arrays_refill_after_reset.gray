@@ -1,0 +1,26 @@
+/*
+ * mem_arrays_refill_after_reset.gray - An array emptied after mem.reset() may be refilled and read
+ */
+
+import @mem
+import @arrays
+
+unsafe do main() {
+    mut a = mem.arena(1024)
+
+    mut cleared [^i64] = {}
+    arrays.append(cleared, mem.alloc(a, 1))
+    mem.reset(a)
+    arrays.clear(cleared)
+    arrays.append(cleared, mem.alloc(a, 2))
+    println(cleared[0]^)
+
+    mut reassigned [^i64] = {}
+    arrays.append(reassigned, mem.alloc(a, 5))
+    mem.reset(a)
+    reassigned = {}
+    arrays.append(reassigned, mem.alloc(a, 6))
+    println(reassigned[0]^)
+
+    mem.destroy(a)
+}

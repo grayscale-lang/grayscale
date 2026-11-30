@@ -99,6 +99,9 @@ bool gray_path_equal(const char *left, const char *right);
 bool gray_file_readable(const char *path);
 bool gray_is_file(const char *path);
 bool gray_is_directory(const char *path);
+/* True when the entry at `path` is itself a symlink (on Windows, any reparse
+ * point), whether or not its target exists. */
+bool gray_is_symlink(const char *path);
 bool gray_remove_file(const char *path);
 bool gray_getcwd(char *directory_buffer, size_t directory_buffer_size);
 
@@ -162,6 +165,9 @@ int gray_spawn_path(const char *const *argv);
  * dies from a signal, the return value is 128 + the signal number and
  * *termination_signal is set to the signal (0 otherwise; always 0 on Windows). */
 int gray_spawn_exact(const char *const *argv, int *termination_signal);
+
+/* Set an environment variable that child processes spawned afterwards inherit. */
+void gray_set_environment(const char *name, const char *value);
 
 /* Human-readable name of a signal number. Windows has no strsignal(), so it
  * returns a fixed string there. */

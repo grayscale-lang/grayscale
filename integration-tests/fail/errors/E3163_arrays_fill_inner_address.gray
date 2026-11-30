@@ -1,0 +1,15 @@
+/*
+ * Error Test: E3163 - arrays.fill() stores an inner-scope address in an outer array
+ */
+
+import @arrays
+
+do main() {
+    mut l [^i64] = {}
+    if len(l) == 0 {
+        mut inner i64 = 1
+        mut p = addr(inner)
+        arrays.fill(l, p, 2)
+    }
+    println(len(l))
+}

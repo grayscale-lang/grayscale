@@ -73,6 +73,7 @@ typedef struct {
     int panic_call_line;
     int call_depth;
     const char *call_names[GRAY_MAX_CALL_DEPTH + 1];
+    uintptr_t stack_floor;
 } GrayThreadState;
 
 GrayThreadState *gray_thread_state(void);
@@ -83,6 +84,7 @@ GrayThreadState *gray_thread_state(void);
 #define gray_panic_call_line (gray_thread_state()->panic_call_line)
 #define gray_call_depth (gray_thread_state()->call_depth)
 #define gray_call_names (gray_thread_state()->call_names)
+#define gray_stack_floor (gray_thread_state()->stack_floor)
 /* One accessor call for the pair; generated code stamps the location before
  * every statement that can panic. */
 #define gray_set_panic_call(file, line) \
@@ -270,6 +272,14 @@ void gray_panic_code(const char *code, const char *format, ...)
 void gray_panic_code_at(const char *file, int line, const char *code, const char *format, ...)
     __attribute__((format(printf, 4, 5), noreturn));
 
+/* --- Recoverable threads (see runtime.c) --- */
+/* Marks the calling thread: until released, a panic on it ends the thread. */
+void gray_recoverable_thread_begin(void);
+/* Unmarks the thread and destroys the capped arenas it still holds. */
+void gray_recoverable_thread_release(void);
+/* Ends the calling thread if it is marked; returns otherwise. */
+void gray_end_recoverable_thread(void);
+
 /* --- Test-runner failure hook (see runtime/test.c) ---
  * While a #test function is executing under `gray test`, gray_test_active is
  * true and any panic or failed assert is redirected here instead of exit(1):
@@ -277,6 +287,9 @@ void gray_panic_code_at(const char *file, int line, const char *code, const char
  * remaining tests still run. In every other program these are inert. */
 extern bool gray_test_active;
 extern jmp_buf gray_test_env;
+/* True only on the thread that runs the tests, the one gray_test_env belongs to.
+ * A failure on any other thread is recorded and ends that thread. */
+bool gray_test_on_runner_thread(void);
 
 _Noreturn void gray_test_vfail(const char *code, const char *file, int line,
                                const char *format, va_list arguments);
@@ -323,13 +336,22 @@ static inline void *gray_mem_check_live_epoch(GrayArena *arena, uint64_t epoch, 
 #if !defined(__TINYC__)
 extern _Thread_local int gray_call_depth;
 extern _Thread_local const char *gray_call_names[GRAY_MAX_CALL_DEPTH + 1];
+/* Lowest frame address a call may start at on this thread; UINTPTR_MAX until
+ * the thread's first call measures its stack. */
+extern _Thread_local uintptr_t gray_stack_floor;
 #endif
+
+/* Slow path of the guard, for a frame below gray_stack_floor: panics unless
+ * this is the thread's first call and the measured stack still has room. */
+void gray_check_stack(uintptr_t frame, const char *file, int line);
 
 static inline void gray_enter_func(const char *file, int line, const char *name) {
     if (++gray_call_depth > GRAY_MAX_CALL_DEPTH) {
         gray_panic_code_at(file, line, "P0003", "maximum recursion depth exceeded (%d calls deep)",
             GRAY_MAX_CALL_DEPTH);
     }
+    uintptr_t frame = (uintptr_t)__builtin_frame_address(0);
+    if (frame < gray_stack_floor) gray_check_stack(frame, file, line);
     gray_call_names[gray_call_depth] = name;
 }
 

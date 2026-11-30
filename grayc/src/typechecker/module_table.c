@@ -487,19 +487,15 @@ const char *module_resolve_type_name(ModuleTable *table, const ResolveScope *sco
         }
         const char *element_type = module_resolve_type_name(table, scope, inner);
         if (element_type == inner && !size_suffix) return written;
-        char name_buffer[MESSAGE_BUFFER_SIZE];
-        if (size_suffix) snprintf(name_buffer, sizeof(name_buffer), "[%s,%s]", element_type, size_suffix);
-        else             snprintf(name_buffer, sizeof(name_buffer), "[%s]", element_type);
-        return arena_copy_string(arena, name_buffer);
+        if (size_suffix) return arena_format(arena, "[%s,%s]", element_type, size_suffix);
+        return arena_format(arena, "[%s]", element_type);
     }
 
     /* Pointer: ^T */
     if (written[0] == '^') {
         const char *pointee = module_resolve_type_name(table, scope, written + 1);
         if (pointee == written + 1) return written;
-        char name_buffer[MESSAGE_BUFFER_SIZE];
-        snprintf(name_buffer, sizeof(name_buffer), "^%s", pointee);
-        return arena_copy_string(arena, name_buffer);
+        return arena_format(arena, "^%s", pointee);
     }
 
     /* Map: map[K:V] */
@@ -514,9 +510,7 @@ const char *module_resolve_type_name(ModuleTable *table, const ResolveScope *sco
         const char *resolved_key = module_resolve_type_name(table, scope, key_type_name);
         const char *resolved_value = module_resolve_type_name(table, scope, value_type_name);
         if (resolved_key == key_type_name && resolved_value == value_type_name) return written;
-        char name_buffer[MESSAGE_BUFFER_SIZE];
-        snprintf(name_buffer, sizeof(name_buffer), "map[%s:%s]", resolved_key, resolved_value);
-        return arena_copy_string(arena, name_buffer);
+        return arena_format(arena, "map[%s:%s]", resolved_key, resolved_value);
     }
 
     /* Typed function reference: func(P1,&P2,...)->R, ->(R1,R2), or a bare
@@ -533,40 +527,32 @@ const char *module_resolve_type_name(ModuleTable *table, const ResolveScope *sco
         if (!function_type || function_type->kind != TYPE_KIND_FUNCTION || !function_type->function_signature) return written;
         GrayFunctionSignature *function_signature = function_type->function_signature;
         bool was_changed = false;
-        char parameter_list[MESSAGE_BUFFER_SIZE];
-        parameter_list[0] = '\0';
+        const char *parameter_list = "";
         for (int i = 0; i < function_signature->parameter_count; i++) {
             const char *parameter_type_name = function_signature->parameter_types[i];
             const char *resolved = module_resolve_type_name(table, scope, parameter_type_name);
             if (resolved != parameter_type_name) was_changed = true;
-            size_t used = strlen(parameter_list);
-            snprintf(parameter_list + used, sizeof(parameter_list) - used, "%s%s%s", i ? "," : "",
+            parameter_list = arena_format(arena, "%s%s%s%s", parameter_list, i ? "," : "",
                 function_signature->is_parameter_mutable[i] ? "&" : "", resolved);
         }
-        char return_list[MESSAGE_BUFFER_SIZE];
-        return_list[0] = '\0';
+        const char *return_list = "";
         if (function_signature->return_count == 1) {
             const char *return_type_name = function_signature->return_types[0];
-            const char *resolved = module_resolve_type_name(table, scope, return_type_name);
-            if (resolved != return_type_name) was_changed = true;
-            snprintf(return_list, sizeof(return_list), "%s", resolved);
+            return_list = module_resolve_type_name(table, scope, return_type_name);
+            if (return_list != return_type_name) was_changed = true;
         } else if (function_signature->return_count > 1) {
-            char parts[MESSAGE_BUFFER_SIZE];
-            parts[0] = '\0';
+            const char *parts = "";
             for (int i = 0; i < function_signature->return_count; i++) {
                 const char *return_type_name = function_signature->return_types[i];
                 const char *resolved = module_resolve_type_name(table, scope, return_type_name);
                 if (resolved != return_type_name) was_changed = true;
-                size_t used = strlen(parts);
-                snprintf(parts + used, sizeof(parts) - used, "%s%s", i ? "," : "", resolved);
+                parts = arena_format(arena, "%s%s%s", parts, i ? "," : "", resolved);
             }
-            snprintf(return_list, sizeof(return_list), "(%s)", parts);
+            return_list = arena_format(arena, "(%s)", parts);
         }
         if (!was_changed) return written;
-        char name_buffer[MESSAGE_BUFFER_SIZE];
-        if (function_signature->return_count > 0) snprintf(name_buffer, sizeof(name_buffer), "func(%s)->%s", parameter_list, return_list);
-        else                        snprintf(name_buffer, sizeof(name_buffer), "func(%s)", parameter_list);
-        return arena_copy_string(arena, name_buffer);
+        if (function_signature->return_count > 0) return arena_format(arena, "func(%s)->%s", parameter_list, return_list);
+        return arena_format(arena, "func(%s)", parameter_list);
     }
 
     /* Leaf. Only type declarations name a type; a function or constant that

@@ -1,0 +1,53 @@
+/*
+ * A multiply followed by an add or subtract rounds twice under every C
+ * compiler; only math.fma() rounds once.
+ */
+import @math
+
+do main() {
+    println("=== No Fused Multiply-Add ===")
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut tenth f64 = 0.1
+    difference f64 = tenth * 10.0 - 1.0
+    if difference == 0.0 {
+        println("  PASS: f64 multiply-subtract")
+        passed++
+    } otherwise {
+        println("  FAIL: f64 multiply-subtract gave ${difference}")
+        failed++
+    }
+
+    mut narrow_tenth f32 = 0.1
+    narrow_difference f32 = narrow_tenth * 10.0 - 1.0
+    if narrow_difference == 0.0 {
+        println("  PASS: f32 multiply-subtract")
+        passed++
+    } otherwise {
+        println("  FAIL: f32 multiply-subtract gave ${narrow_difference}")
+        failed++
+    }
+
+    mut total f64 = -1.0
+    total += tenth * 10.0
+    if total == 0.0 {
+        println("  PASS: compound assignment")
+        passed++
+    } otherwise {
+        println("  FAIL: compound assignment gave ${total}")
+        failed++
+    }
+
+    if math.fma(tenth, 10.0, -1.0) != 0.0 {
+        println("  PASS: math.fma rounds once")
+        passed++
+    } otherwise {
+        println("  FAIL: math.fma rounds once")
+        failed++
+    }
+
+    println("")
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

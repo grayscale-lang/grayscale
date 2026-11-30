@@ -310,7 +310,7 @@ bool gray_io_move_file(GrayString source, GrayString destination);
  *@module io
  *@group Directory Operations
  *@sig list_dir(path string) -> ([string], Error)
- *@desc Returns the names of all entries in the directory at path. Always use destructuring — single-variable assignment is a compile error. Relative paths resolve from the working directory where the binary is executed, not the source file location.
+ *@desc Returns the names of all entries in the directory at path, sorted by name (byte order). Always use destructuring — single-variable assignment is a compile error. Relative paths resolve from the working directory where the binary is executed, not the source file location.
  *@example
  *   import @io
  *   mut entries, _ = io.list_dir(".")

@@ -264,6 +264,17 @@ bool gray_is_directory(const char *path) {
     return gray_sys_stat(path, &file_status) == 0 && GRAY_IS_DIRECTORY(file_status.st_mode);
 }
 
+bool gray_is_symlink(const char *path) {
+#if GRAY_OS_WINDOWS
+    DWORD attributes = GetFileAttributesA(path);
+    return attributes != INVALID_FILE_ATTRIBUTES &&
+           (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+    struct stat link_status;
+    return lstat(path, &link_status) == 0 && S_ISLNK(link_status.st_mode);
+#endif
+}
+
 bool gray_remove_file(const char *path) {
     return gray_sys_unlink(path) == 0;
 }
@@ -527,6 +538,15 @@ int gray_spawn_path(const char *const *argv) {
 int gray_spawn_exact(const char *const *argv, int *termination_signal) {
     if (termination_signal) *termination_signal = 0;
     return spawn_child(argv, false, termination_signal);
+}
+
+void gray_set_environment(const char *name, const char *value) {
+#if GRAY_OS_WINDOWS
+    _putenv_s(name, value);
+    SetEnvironmentVariableA(name, value);
+#else
+    setenv(name, value, 1);
+#endif
 }
 
 const char *gray_signal_name(int signal_number) {

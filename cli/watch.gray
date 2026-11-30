@@ -260,7 +260,8 @@ do scan_imports(file_path string) -> [string] {
 }
 
 // collect_source_files_in_directory lists every source file under a directory,
-// each directory's entries in sorted order.
+// each directory's entries in sorted order. A symlinked directory below it is
+// not entered.
 do collect_source_files_in_directory(directory string) -> [string] {
     mut found [string] = {}
     mut entries, list_err = io.list_dir(directory)
@@ -271,6 +272,9 @@ do collect_source_files_in_directory(directory string) -> [string] {
     for_each entry in entries {
         entry_path string = path.join_parts({directory, entry})
         if io.is_directory(entry_path) {
+            if sources.is_symlink(entry_path) {
+                continue
+            }
             for_each nested in collect_source_files_in_directory(entry_path) {
                 arrays.append(found, nested)
             }

@@ -252,13 +252,17 @@ static void regex_session_end(RegexProgram *regex) {
 
 /* Search text for a match, filling spans[0..nmatch). On a search that starts
  * past the beginning of the text, ^ must not match there. */
-static bool regex_execute(const RegexProgram *regex, const char *text, size_t nmatch, GrayRegexSpan *spans,
+static bool regex_execute(RegexProgram *regex, const char *text, size_t nmatch, GrayRegexSpan *spans,
                           bool is_after_start) {
 #if !GRAY_RUNTIME_WINDOWS
     if (regex->is_libc) return regexec(&regex->libc, text, nmatch, spans, is_after_start ? REG_NOTBOL : 0) == 0;
 #endif
     int result_code = gray_regex_engine_execute(&regex->engine, text, nmatch, spans, is_after_start);
-    if (result_code == 2) gray_panic_code("P0174", "regex: the pattern needs more nesting or work than the matcher allows");
+    if (result_code == 2) {
+        /* The panic may end only this thread, so release the engine first. */
+        regex_session_end(regex);
+        gray_panic_code("P0174", "regex: the pattern needs more nesting or work than the matcher allows");
+    }
     return result_code == 0;
 }
 

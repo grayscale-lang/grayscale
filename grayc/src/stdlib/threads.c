@@ -33,9 +33,18 @@ typedef struct {
     GrayThreadInternal *state;
 } ThreadArg;
 
+/* Runs however the thread ends: a failure under `gray test` exits it part way
+ * through its function. */
+static void thread_finished(void *raw_argument) {
+    ThreadArg *thread_argument = (ThreadArg *)raw_argument;
+    __atomic_fetch_sub(&gray_threads_live_count, 1, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&thread_argument->state->alive, 0, __ATOMIC_SEQ_CST);
+    free(thread_argument);
+}
+
 static void *thread_entry(void *raw_argument) {
     ThreadArg *thread_argument = (ThreadArg *)raw_argument;
-    GrayThreadInternal *state = thread_argument->state;
+    pthread_cleanup_push(thread_finished, thread_argument);
     gray_default_arena = gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE);
     /* new() allocates from the thread's heap arena, which a spawned thread does
      * not inherit from main; it lives until the thread exits. */
@@ -55,9 +64,7 @@ static void *thread_entry(void *raw_argument) {
         free(gray_heap_arena);
     }
     gray_heap_arena = NULL;
-    __atomic_fetch_sub(&gray_threads_live_count, 1, __ATOMIC_SEQ_CST);
-    __atomic_store_n(&state->alive, 0, __ATOMIC_SEQ_CST);
-    free(thread_argument);
+    pthread_cleanup_pop(1);
     return NULL;
 }
 

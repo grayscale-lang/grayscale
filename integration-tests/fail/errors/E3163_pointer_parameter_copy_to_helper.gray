@@ -1,0 +1,28 @@
+/*
+ * Error Test: E3163 - a copy of a ^ parameter passed to a helper that stores a local's address
+ * Expected: E3163 error
+ */
+
+const Box struct {
+    p ^i64
+    child ^Box
+}
+
+do keep(box ^Box, q ^i64) {
+    box.p = q
+}
+
+do fill(box ^Box) {
+    mut local i64 = 41
+    mut view = new(Box)
+    if local > 0 {
+        view = box
+    }
+    keep(view, addr(local))
+}
+
+do main() {
+    mut box = new(Box)
+    fill(box)
+    println(box.p^)
+}

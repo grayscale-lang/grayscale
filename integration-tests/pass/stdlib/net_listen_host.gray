@@ -15,6 +15,20 @@ do main() {
     if err2 == nil { pass += 1 } otherwise { fail += 1 }
     net.close(listener2)
 
+    // A hostname binds its first IPv4 address
+    mut named, named_err = net.listen(18791, "localhost")
+    if named_err == nil { pass += 1 } otherwise { fail += 1 }
+    mut client, client_err = net.connect("127.0.0.1", 18791)
+    if client_err == nil { pass += 1 } otherwise { fail += 1 }
+    net.close(client)
+    net.close(named)
+
+    // An unresolvable host and an empty one are NotFound
+    mut _, missing_err = net.listen(0, "no-such-host.invalid")
+    if missing_err != nil && missing_err.code == .NotFound { pass += 1 } otherwise { fail += 1 }
+    mut _, empty_err = net.listen(0, "")
+    if empty_err != nil && empty_err.code == .NotFound { pass += 1 } otherwise { fail += 1 }
+
     println("net.listen host: ${pass} passed, ${fail} failed")
     if fail > 0 { exit(1) }
     println("ALL TESTS PASSED")

@@ -25,7 +25,7 @@
  *@field query map[string:string]
  *@field headers map[string:string]
  *@field params map[string:string]
- *@desc The request object passed to every handler function.
+ *@desc The request object passed to every handler function. path, query and params are percent-decoded.
  *@example
  *   import @server
  *   do handler(req HttpRequest) -> HttpResponse {
@@ -127,7 +127,7 @@ void gray_server_route(GrayRouter *router, GrayString method, GrayString pattern
  *@module server
  *@group Routing
  *@sig listen(router Router, port i64, host string = "0.0.0.0")
- *@desc Starts the HTTP server on the given port, bound to host. host defaults to "0.0.0.0" (all interfaces). Blocks until the process is killed.
+ *@desc Starts the HTTP server on the given port (0 to 65535), bound to host. Panics if it cannot listen. host is an IPv4 address or a hostname, which binds its first IPv4 address; it defaults to "0.0.0.0" (all interfaces). Blocks until the process is killed.
  *@example
  *   import @server
  *   mut r = server.add_router()

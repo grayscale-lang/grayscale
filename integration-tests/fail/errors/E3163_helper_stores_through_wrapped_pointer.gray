@@ -1,0 +1,41 @@
+/*
+ * Error Test: E3163 - a helper stores a local's address through its pointer
+ * parameter after putting it in an array and binding it to a `when` payload
+ * Expected: E3163 error
+ */
+
+const Box struct {
+    p ^i64
+}
+
+const Wrapper struct {
+    inner ^Box
+}
+
+const Holder enum {
+    HELD(^Box)
+    EMPTY
+}
+
+do keep(box ^Box, q ^i64) {
+    mut list [^Box] = {box}
+    mut holder Holder = Holder.HELD(list[0])
+    when holder {
+        is .HELD(item) {
+            item.p = q
+        }
+        is .EMPTY {
+        }
+    }
+}
+
+do fill(box ^Box) {
+    mut local i64 = 41
+    keep(box, addr(local))
+}
+
+do main() {
+    mut box = new(Box)
+    fill(box)
+    println(box.p^)
+}

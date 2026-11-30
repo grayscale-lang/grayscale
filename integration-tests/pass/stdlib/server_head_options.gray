@@ -1,0 +1,113 @@
+/*
+ * Test: HEAD runs the GET route without a body, CORS preflight is answered 204,
+ * a wrong method is 405 with Allow, and registered routes take precedence
+ */
+
+import @net
+import @server
+import @strings
+import @threads
+
+const CORS_PORT i64 = 47247
+const PLAIN_PORT i64 = 47248
+
+do items_route(req HttpRequest) -> HttpResponse {
+    return server.text(200, "items-body")
+}
+
+do head_route(req HttpRequest) -> HttpResponse {
+    return server.text(201, "head-body")
+}
+
+do options_route(req HttpRequest) -> HttpResponse {
+    return server.text(202, "options-body")
+}
+
+do tag(req ^HttpRequest, resp ^HttpResponse) {
+    resp^.headers["X-Seen"] = "yes"
+}
+
+do serve(port i64) {
+    mut router = server.add_router()
+    if port == CORS_PORT {
+        server.cors(router, "http://app.example")
+    }
+    server.add_route(router, "GET", "/items", ()items_route)
+    server.add_route(router, "PUT", "/items", ()items_route)
+    server.add_route(router, "HEAD", "/explicit", ()head_route)
+    server.add_route(router, "OPTIONS", "/explicit", ()options_route)
+    server.add_middleware(router, ()tag)
+    server.listen(router, port, "127.0.0.1")
+}
+
+do serve_cors() {
+    serve(CORS_PORT)
+}
+
+do serve_plain() {
+    serve(PLAIN_PORT)
+}
+
+do fetch(port i64, method string, route string) -> string {
+    mut conn, _ = net.connect("127.0.0.1", port)
+    mut _, _ = net.send(conn, "${method} ${route} HTTP/1.1\r\nHost: x\r\n\r\n")
+    mut reply string = ""
+    loop {
+        mut chunk, receive_err = net.receive(conn, 65536)
+        if receive_err != nil {
+            break
+        }
+        reply = "${reply}${chunk}"
+    }
+    net.close(conn)
+    return reply
+}
+
+do check(name string, reply string, expected [string], absent string, &passed i64, &failed i64) {
+    mut matched bool = absent == "" || !strings.contains(reply, absent)
+    for_each text in expected {
+        if !strings.contains(reply, text) {
+            matched = false
+        }
+    }
+    if matched {
+        println("  [PASS] ${name}")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${name} reply: ${reply}")
+        failed += 1
+    }
+}
+
+unsafe do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut cors_server = threads.spawn(()serve_cors)
+    mut plain_server = threads.spawn(()serve_plain)
+    sleep_ms(300)
+
+    check("HEAD runs the GET route without a body", fetch(CORS_PORT, "HEAD", "/items"),
+        {"200 OK", "Content-Length: 10", "X-Seen: yes"}, "items-body", passed, failed)
+    check("preflight is 204", fetch(CORS_PORT, "OPTIONS", "/items"),
+        {"204 No Content", "Access-Control-Allow-Origin: http://app.example", "X-Seen: yes"}, "Content-Length", passed, failed)
+    check("wrong method is 405", fetch(CORS_PORT, "DELETE", "/items"),
+        {"405 Method Not Allowed", "Allow: GET, PUT, HEAD, OPTIONS\r\n", "X-Seen: yes"}, "", passed, failed)
+    check("OPTIONS without CORS is 405", fetch(PLAIN_PORT, "OPTIONS", "/items"),
+        {"405 Method Not Allowed", "Allow: GET, PUT, HEAD\r\n"}, "", passed, failed)
+    check("registered HEAD route wins, without a body", fetch(CORS_PORT, "HEAD", "/explicit"),
+        {"201 Created", "Content-Length: 9"}, "head-body", passed, failed)
+    check("registered OPTIONS route wins", fetch(CORS_PORT, "OPTIONS", "/explicit"),
+        {"202 ", "options-body"}, "", passed, failed)
+    check("unknown path is 404", fetch(CORS_PORT, "OPTIONS", "/missing"),
+        {"404 Not Found"}, "Allow:", passed, failed)
+    check("HEAD on an unknown path has no body", fetch(CORS_PORT, "HEAD", "/missing"),
+        {"404 Not Found", "Content-Length: 9"}, "\r\n\r\nNot Found", passed, failed)
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

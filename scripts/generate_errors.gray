@@ -4,7 +4,8 @@
  * Reads error codes from grayc/src/util/error_codes.h and produces
  * ERRORS.md
  *
- * Usage: grayc scripts/generate_errors.gray && ./generate_errors
+ * Usage: grayc scripts/generate_errors.gray && ./generate_errors [output]
+ *        The output path defaults to ERRORS.md.
  *
  * Author:  Marshall A Burns <marshallbcodes@gmail.com>
  * GitHub: @SchoolyB
@@ -12,7 +13,7 @@
  * Licensed under the MIT License. See LICENSE for details.
  */
 
-import @io, @strings, @arrays, @time
+import @io, @os, @strings, @arrays, @time
 
 // find_char finds the first occurrence of ch in s at or after position start.
 // Returns -1 if not found.
@@ -53,6 +54,7 @@ do main() {
     mut lines, err = io.read_lines("grayc/src/util/error_codes.h")
     if err != nil {
         println("Error: grayc/src/util/error_codes.h not found")
+        exit(1)
     } otherwise {
         mut error_count i64 = 0
         mut warning_count i64 = 0
@@ -165,11 +167,18 @@ do main() {
         mut content string = strings.join(out, "\n")
         content = "${content}\n"
 
-        mut _, werr = io.write_file("ERRORS.md", content)
+        arguments [string] = os.args()
+        mut output_path string = "ERRORS.md"
+        if len(arguments) > 1 {
+            output_path = arguments[1]
+        }
+
+        mut _, werr = io.write_file(output_path, content)
         if werr != nil {
-            println("Error writing ERRORS.md")
+            println("Error writing ${output_path}")
+            exit(1)
         } otherwise {
-            println("Generated ERRORS.md (${total} codes: ${error_count} errors, ${warning_count} warnings, ${panic_count} panics)")
+            println("Generated ${output_path} (${total} codes: ${error_count} errors, ${warning_count} warnings, ${panic_count} panics)")
         }
     }
 }

@@ -1,0 +1,21 @@
+/*
+ * Error Test: E3174 - json.parse() into a map, as a declaration target or a
+ * return value
+ */
+// expect-error: E3174
+// expect-error-count: 6
+
+import @json
+
+do counts() -> map[string:i64] {
+    return json.parse("{\"count\": 2}")
+}
+
+do main() {
+    mut ints map[string:i64] = json.parse("{\"count\": 2}")
+    mut floats map[string:f64] = json.parse("{\"count\": 2.5}")
+    mut keyed map[i64:i64] = json.parse("{\"1\": 2}")
+    mut nested map[string:[i64]] = json.parse("{\"count\": [2]}")
+    mut texts map[string:string] = json.parse("{\"count\": \"2\"}")
+    println("${ints} ${floats} ${keyed} ${nested} ${texts} ${counts()}")
+}

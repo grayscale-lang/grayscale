@@ -1,0 +1,46 @@
+/*
+ * Test: under run mode, os.args()[0] is the source path as given on the command line
+ */
+
+import @os
+import @io
+
+do check_string(label string, got string, want string) -> i64 {
+    if got == want {
+        println("  [PASS] ${label}")
+        return 1
+    }
+    println("  [FAIL] ${label}: got ${got} want ${want}")
+    return 0
+}
+
+do main() {
+    mut passed i64 = 0
+
+    mut compiler = os.get_env("GRAY_COMPILER_PATH")
+    if compiler == "" { compiler = "grayc/grayc" }
+
+    mut directory, directory_error = io.temp_dir()
+    if directory_error != nil {
+        println("SOME TESTS FAILED")
+        exit(1)
+    }
+    source = "${directory}/child.gray"
+    _, write_error = io.write_file(source, "import @os\ndo main() {\n    arguments = os.args()\n    println(arguments[0])\n    println(arguments[1])\n    println(os.get_env(\"GRAY_RUN_PROGRAM_NAME\") == \"\")\n}\n")
+    passed += check_string("wrote child", "${write_error == nil}", "true")
+
+    mut result, exec_error = os.exec(compiler, {"run", source, "--", "extra"})
+    passed += check_string("ran child", "${exec_error == nil}", "true")
+    passed += check_string("output", result.stdout, "${source}\nextra\ntrue\n")
+
+    _, _ = io.remove_dir_all(directory)
+
+    println("")
+    println("Results: ${passed}/3 passed")
+    if passed == 3 {
+        println("ALL TESTS PASSED")
+    } otherwise {
+        println("SOME TESTS FAILED")
+        exit(1)
+    }
+}

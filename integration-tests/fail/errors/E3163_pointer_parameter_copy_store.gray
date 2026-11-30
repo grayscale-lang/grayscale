@@ -1,0 +1,21 @@
+/*
+ * Error Test: E3163 - a local's address stored through a copy of a ^ parameter
+ * Expected: E3163 error
+ */
+
+const Box struct {
+    p ^i64
+    child ^Box
+}
+
+do fill(box ^Box) {
+    mut local i64 = 41
+    mut view = box
+    view.p = addr(local)
+}
+
+do main() {
+    mut box = new(Box)
+    fill(box)
+    println(box.p^)
+}

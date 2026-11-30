@@ -486,8 +486,13 @@ bool gray_io_move_file(GrayString source, GrayString destination) {
 
 /* ---- Directory operations ---- */
 
-/* Read directory entries from an already-opened DIR handle.
- * Caller is responsible for closedir. */
+static int compare_entry_names(const void *left, const void *right) {
+    return strcmp(((const GrayString *)left)->data, ((const GrayString *)right)->data);
+}
+
+/* Read directory entries from an already-opened DIR handle, sorted by name so
+ * the order does not depend on the filesystem. Caller is responsible for
+ * closedir. */
 static GrayArray io_list_directory_from(GrayArena *arena, DIR *directory) {
     GrayArray array = gray_array_new(arena, (int32_t)sizeof(GrayString), 16, GRAY_ELEM_STRING);
     struct dirent *entry;
@@ -496,6 +501,7 @@ static GrayArray io_list_directory_from(GrayArena *arena, DIR *directory) {
         GrayString name = gray_string_format(arena, "%s", entry->d_name);
         GRAY_ARRAY_PUSH(arena, &array, &name);
     }
+    qsort(array.data, (size_t)array.len, sizeof(GrayString), compare_entry_names);
     return array;
 }
 
@@ -581,10 +587,6 @@ bool gray_io_remove_dir_all(GrayString path) {
     return remove_directory_recursive(path.data);
 }
 
-static int compare_entry_names(const void *left, const void *right) {
-    return strcmp(((const GrayString *)left)->data, ((const GrayString *)right)->data);
-}
-
 static void walk_recursive(GrayArena *arena, const char *base, const char *relative_path, GrayArray *output) {
     char full[GRAY_IO_PATH_BUFFER_SIZE];
     if (relative_path[0] == '\0') {
@@ -596,7 +598,6 @@ static void walk_recursive(GrayArena *arena, const char *base, const char *relat
     if (!directory) return;
     GrayArray names = io_list_directory_from(arena, directory);
     closedir(directory);
-    qsort(names.data, (size_t)names.len, sizeof(GrayString), compare_entry_names);
     for (int32_t index = 0; index < names.len; index++) {
         GrayString name = GRAY_ARRAY_GET(names, GrayString, index);
         GrayString child_rel;

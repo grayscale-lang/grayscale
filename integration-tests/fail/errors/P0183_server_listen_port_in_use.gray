@@ -1,0 +1,16 @@
+/*
+ * Panic Test: P0183 - server.listen on a port already in use panics instead of
+ * returning to the program
+ */
+
+// expect-contains: P0183
+
+import @net
+import @server
+
+do main() {
+    mut _, _ = net.listen(47245, "127.0.0.1")
+    mut router = server.add_router()
+    server.listen(router, 47245, "127.0.0.1")
+    println("unreached")
+}

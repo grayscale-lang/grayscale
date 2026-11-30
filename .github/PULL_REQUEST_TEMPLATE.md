@@ -17,12 +17,6 @@ Closes #
 - [ ] Documentation
 - [ ] CI/Build
 
-## Breaking changes
-
-<!-- Does this PR break any existing behavior? If yes, describe what breaks and why. -->
-
-None.
-
 ## Checklist
 
 - [ ] `make selfhost build` compiles with zero warnings
@@ -33,7 +27,7 @@ None.
 ### If adding user-facing stdlib/builtin/type
 
 - [ ] C implementation in `grayc/src/stdlib/<module>.h` and `.c` (with `@man` block)
-- [ ] Typechecker wired: signature, argument types, fallibility
-- [ ] Codegen wired: emits the C call
+- [ ] Typechecker wired in `selfhost/typechecker/`: signature, argument types, fallibility
+- [ ] Codegen wired in `selfhost/codegen/`: emits the C call
 - [ ] `STANDARD.md` updated
-- [ ] `./grayc/grayc scripts/generate_stdlib_man.gray && ./generate_stdlib_man` run and output committed
+- [ ] `./grayc/grayc scripts/generate_man_data.gray && ./generate_man_data` run and `cli/man_data.gray` committed

@@ -1,0 +1,27 @@
+// Types whose names have a lowercase letter after an underscore, and one that
+// is lowercase throughout. Node names Leaf_node before it is declared.
+const Node struct {
+    next ^Leaf_node
+    leaves [Leaf_node]
+}
+
+const Leaf_node struct {
+    v i64
+}
+
+const point struct {
+    v i64
+}
+
+const My_color enum {
+    RED
+    GREEN
+}
+
+do make() -> [Leaf_node] {
+    return {Leaf_node{v: 1}}
+}
+
+do id(T generic, value T) -> T {
+    return value
+}

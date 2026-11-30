@@ -105,7 +105,7 @@ If you are on 0.14.1 or earlier, `gray update` cannot see experimental builds. D
 
 ### Build from source
 
-Requires a C11 compiler with GNU extensions: GCC 11+, Clang 14+, or TinyCC 0.9.27+. Grayscale uses the first of `cc`, `gcc`, or `clang` it finds. Pass `--cc <compiler>` to `gray` or `gray build` to choose another for one run (`gray main.gray --cc tcc`), or set `GRAY_CC` or `CC`. `--cc` takes precedence over both. `GRAY_CC` is the compiler `gray` uses for `.gray` programs; `CC` is the compiler `make` uses to build the runtime library, and `gray` falls back to it only when `GRAY_CC` is unset (`CC=clang GRAY_CC=gcc make selfhost build`).
+Requires a C11 compiler with GNU extensions: GCC 11+, Clang 14+, or TinyCC 0.9.27+. Grayscale uses the first of `cc`, `gcc`, or `clang` it finds. Pass `--cc <compiler>` to `gray` or `gray build` to choose another for one run (`gray main.gray --cc tcc`), or set `GRAY_CC` or `CC`. `--cc` takes precedence over both. `GRAY_CC` is the compiler `gray` uses for `.gray/.grayscale` programs; `CC` is the compiler `make` uses to build the runtime library, and `gray` falls back to it only when `GRAY_CC` is unset (`CC=clang GRAY_CC=gcc make selfhost build`).
 
 Targets that need a compiler take its name first: `make selfhost <target>` uses the compiler written in Grayscale, which is the one to use. Run `make help` to list the make targets, or `make help TARGET=build` to see what one target does and which variables it reads.
 
@@ -157,13 +157,17 @@ Source files end in `.gray` or `.grayscale`; both work everywhere and can be mix
 | `gray <file>` | Compile and run | `gray main.gray` |
 | `gray build <file> -o <name>` | Compile to a distributable binary | `gray build main.gray -o myapp` |
 | `gray build <file> --emit-c` | Emit generated C source to a file (no binary) | `gray build main.gray --emit-c` |
+| `gray build <file> -g` | Build for a debugger (no optimization) | `gray build main.gray -g` |
 | `gray build <file> --arena-limit=<size>` | Cap arena memory (KB/MB/GB; default: 1GB) | `gray build main.gray --arena-limit=256MB` |
 | `gray <file> --cc <compiler>` | Compile and run with a chosen C compiler (also on `gray build`) | `gray main.gray --cc tcc` |
 | `gray check <file>` | Type check without compiling | `gray check main.gray` |
+| `gray check <file> --json` | Report diagnostics as JSON | `gray check main.gray --json` |
 | `gray test [path...]` | Compile and run `#test` functions | `gray test ./src/...` |
+| `gray test --filter <text>` | Run only the tests whose name contains `<text>` | `gray test --filter adds` |
 | `gray watch <file>` | Watch for changes, re-run on save | `gray watch main.gray` |
 | `gray fmt <path>` | Format `.gray` and `.grayscale` source files in place | `gray fmt .` or `gray fmt ./...` |
 | `gray fmt --check <path>` | Check formatting without modifying files (CI gate) | `gray fmt --check ./...` |
+| `gray fmt --stdin` | Format source from stdin and print the result | `gray fmt --stdin < main.gray` |
 | `gray doc <file>` | Generate docs from `#doc` attributes | `gray doc main.gray` |
 | `gray new <name>` | Scaffold a new project | `gray new myproject` |
 | `gray report` | Print system info for bug reports | `gray report` |
@@ -176,6 +180,7 @@ Source files end in `.gray` or `.grayscale`; both work everywhere and can be mix
 | `gray man <module>` | Show info about a stdlib module | `gray man strings` |
 | `gray man <function>` | Show info about a stdlib function | `gray man strings.to_upper` |
 | `gray man <struct>` | Show info about a stdlib struct type | `gray man HttpRequest` |
+| `gray man <code>` | Explain an error, warning or panic code | `gray man E3001` |
 | `gray cross build <file> --target <target>` | Cross-compile for another platform via Zig | `gray cross build main.gray --target linux-amd64` |
 | `gray cross targets` | List supported cross-compilation targets | `gray cross targets` |
 
@@ -221,6 +226,12 @@ gray install v0.11.5     # pin to an exact version
 ## Status
 
 Grayscale is in active development. The language is usable for personal projects and dev tools. Breaking changes may occur frequently.
+
+---
+
+## Security
+
+Found a vulnerability? Do not open a public issue. See [SECURITY.md](SECURITY.md) for how to report it privately.
 
 ---
 

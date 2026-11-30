@@ -30,7 +30,7 @@ POSIX only; the `make` target prints a notice and exits 0 on Windows.
 
 | Name | Bound by | What it does | Exercises |
 |------|----------|--------------|-----------|
-| `json_roundtrip` | stdlib | Decode a large JSON object to a map, re-encode, repeat | json, maps, strings, arenas |
+| `json_roundtrip` | stdlib | Decode a large JSON array to `#json` structs, re-encode, repeat | json, structs, arrays, strings, arenas |
 | `raytracer` | language | Render a small fixed scene to an in-memory buffer | float math, structs, recursion |
 | `lexer` | language | Tokenize a large generated source file | char/byte scanning, string building |
 | `life` | language | N generations of Game of Life on a fixed grid | integer arrays, tight loops, copy semantics |

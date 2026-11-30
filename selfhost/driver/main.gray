@@ -31,6 +31,7 @@ import "../util/error_registry"
 const GRAY_VERSION string = "unknown"
 
 const MAXIMUM_ARENA_LIMIT i64 = 9223372036854775807
+const CLANG_BRACKET_DEPTH i64 = 4096
 
 // The base of the numbers in a flag value.
 const DECIMAL_BASE i64 = 10
@@ -76,6 +77,7 @@ const Options struct {
     output_file string
     emit_c_only bool
     check_only  bool
+    json_output bool
     run_mode    bool
     verbose     bool
     show_time   bool
@@ -83,7 +85,6 @@ const Options struct {
     debug_syms  bool
     quiet_all   bool
     quiet_codes string
-    opt_level   string
     define_args [string]
     format_mode bool
     test_mode bool
@@ -103,6 +104,7 @@ fn default_options() -> Options {
         output_file: "",
         emit_c_only: false,
         check_only:  false,
+        json_output: false,
         run_mode:    false,
         verbose:     false,
         show_time:   false,
@@ -110,7 +112,6 @@ fn default_options() -> Options {
         debug_syms:  false,
         quiet_all:   false,
         quiet_codes: "",
-        opt_level:   "",
         define_args: {},
         format_mode: false,
         test_mode: false,
@@ -131,8 +132,7 @@ fn print_usage() {
     eprintln("\nOptions:")
     eprintln("  -o <file>       Output binary name (default: based on input filename)")
     eprintln("  -c              Emit C source only (don't compile)")
-    eprintln("  -O0, -O1, -O2, -O3  Optimization level (default: -O3 for GCC, -O2 otherwise)")
-    eprintln("  -g              Include debug symbols")
+    eprintln("  -g              Build for a debugger (no optimization)")
     eprintln("  -v, --verbose   Show compilation commands")
     eprintln("  --time          Show compilation timing")
     eprintln("  --quiet         Suppress all warnings")
@@ -141,6 +141,7 @@ fn print_usage() {
     eprintln("  --units=<count> Split the generated C into <count> files compiled in parallel")
     eprintln("  --define=NAME=VALUE   Override the #define constant NAME (repeatable)")
     eprintln("  --no-color      Disable colored output")
+    eprintln("  --json          Print diagnostics as JSON on stdout (check only)")
     eprintln("  --test          Build a test runner from #test functions (used by 'gray test')")
     eprintln("  -h, --help      Show this help")
 }
@@ -181,32 +182,12 @@ fn parse_args() -> Options {
             argument_index = argument_index + 1
             continue
         }
-        if argument == "-O0" {
-            opts.opt_level = "-O0"
-            argument_index = argument_index + 1
-            continue
-        }
-        if argument == "-O1" {
-            opts.opt_level = "-O1"
-            argument_index = argument_index + 1
-            continue
-        }
-        if argument == "-O2" {
-            opts.opt_level = "-O2"
-            argument_index = argument_index + 1
-            continue
-        }
-        if argument == "-O3" {
-            opts.opt_level = "-O3"
-            argument_index = argument_index + 1
-            continue
-        }
         if argument == "-g" {
             opts.debug_syms = true
             argument_index = argument_index + 1
             continue
         }
-        if argument == "-v" {
+        if argument == "-v" || argument == "--verbose" {
             opts.verbose = true
             argument_index = argument_index + 1
             continue
@@ -233,6 +214,11 @@ fn parse_args() -> Options {
         }
         if argument == "--no-color" {
             opts.no_color = true
+            argument_index = argument_index + 1
+            continue
+        }
+        if argument == "--json" {
+            opts.json_output = true
             argument_index = argument_index + 1
             continue
         }
@@ -301,6 +287,11 @@ fn parse_args() -> Options {
         }
         opts.input_file = argument
         argument_index = argument_index + 1
+    }
+
+    if opts.json_output && !opts.check_only {
+        eprintln("gray: unknown option '--json'")
+        exit(1)
     }
 
     if opts.input_file == "" {
@@ -1062,8 +1053,7 @@ fn fail_with(errors [parser.ParseError], fallback_file string) {
 }
 
 fn fail_with_diagnostics(list [diagnostics.Diagnostic]) {
-    for_each entry in list { diagnostics.print_diagnostic(entry) }
-    diagnostics.print_summary(list)
+    diagnostics.emit(list)
     exit(1)
 }
 
@@ -1238,7 +1228,9 @@ fn supervise_compile(opts Options) {
 fn run_compiled_program(opts Options, output_path string) -> i64 {
     mut run_command string = shell_quote(run_target(output_path))
     for_each program_argument in opts.program_arguments { run_command = "${run_command} ${shell_quote(program_argument)}" }
+    os.set_env("GRAY_RUN_PROGRAM_NAME", opts.input_file)
     mut compiler_status = system("${run_command}; exit $?")
+    os.unset_env("GRAY_RUN_PROGRAM_NAME")
     if compiler_status < 0 {
         eprintln("gray: cannot execute '${output_path}'")
         compiler_status = 1
@@ -1297,6 +1289,7 @@ fn main() {
     }
     if opts.no_color { diagnostics.disable_color() }
     diagnostics.configure_warnings(opts.quiet_all, opts.quiet_codes)
+    if opts.json_output { diagnostics.enable_json() }
 
     lex = lexer.lexer_create(source, opts.input_file)
     par = parser.parser_create(lex, opts.input_file)
@@ -1358,9 +1351,9 @@ fn main() {
         arrays.append(checked, diagnostics.Diagnostic{is_error: is_error, code: diag.code, message: diag.message, file: diag.file, line: diag.line, column: diag.col, end_column: diag.end_col, help: diag.help})
     }
     if error_total > 0 { fail_with_diagnostics(checked) }
-    // Warnings are shown even when the check succeeds
-    for_each entry in checked { diagnostics.print_diagnostic(entry) }
-    diagnostics.print_summary(checked)
+    // Warnings are shown even when the check succeeds. The JSON document is printed once,
+    // after the last check that can add to it
+    if !opts.json_output { diagnostics.emit(checked) }
 
     // C headers named by `extern import`: reachable on this target, and not at odds with each other
     if len(cinterop.c_headers) > 0 && !opts.emit_c_only {
@@ -1379,6 +1372,10 @@ fn main() {
 
     if opts.check_only {
         if opts.show_time { eprintln("gray: check completed in ${time.now_ms() - start_time}.0ms") }
+        if opts.json_output {
+            diagnostics.emit(checked)
+            exit(0)
+        }
         eprintln("${diagnostics.color(diagnostics.COLOR_BOLD)}${diagnostics.color("\x1b[32m")}gray: ${opts.input_file}: no errors!${diagnostics.color(diagnostics.COLOR_RESET)}")
         exit(0)
     }
@@ -1403,7 +1400,17 @@ fn main() {
 
     if opts.emit_c_only {
         mut c_output_path string = "${path_basename(strip_gray_ext(opts.input_file))}.c"
-        if opts.output_file != "" { c_output_path = opts.output_file }
+        if opts.output_file != "" {
+            c_output_path = opts.output_file
+        } otherwise {
+            // A derived name is one the user did not type, so a symlink there could
+            // send the generated C anywhere
+            output_info, stat_err = io.stat(c_output_path)
+            if stat_err == nil && output_info.is_symlink {
+                eprintln("gray: '${c_output_path}' is a symlink and is not written to; choose another path with -o <path>")
+                exit(1)
+            }
+        }
         _, write_err = io.write_file(c_output_path, c_source)
         if write_err != nil {
             eprintln("gray: failed to write C output: ${c_output_path}")
@@ -1514,7 +1521,10 @@ fn main() {
 
     // The compiler's own text is shown only when the build fails or under -v
     mut compiler_status i64 = 1
-    unit_count = chosen_unit_count(opts.unit_count, program_c, tinycc)
+    // A debug build is one unit: on macOS the debug info of separately compiled units stays in
+    // their objects, which are removed after the link
+    mut unit_count i64 = 1
+    if !opts.debug_syms { unit_count = chosen_unit_count(opts.unit_count, program_c, tinycc) }
     unit_sources = ccompile.split_c_units(program_c, unit_count)
     if len(unit_sources) > 1 {
         compiler_status = compile_units(compiler_words[0], compiler_arguments, tail_arguments, unit_sources, c_path, output_path, opts.verbose)
@@ -1603,12 +1613,15 @@ fn crash_signal_name(signal_number i64) -> string {
 fn c_compile_flags(opts Options, c_compiler string, is_command bool, tinycc bool, runtime_directory string) -> [string] {
     mut flags [string] = {"-std=c11", "-D_POSIX_C_SOURCE=200809L", "-D_XOPEN_SOURCE=700", "-D_DARWIN_C_SOURCE"}
     if opts.debug_syms { arrays.append(flags, "-g") }
-    mut optimization_level = opts.opt_level
-    if optimization_level == "" {
-        optimization_level = "-O2"
-        if ccompile.banner_is_gcc(ccompile.c_compiler_banner(c_compiler, is_command)) { optimization_level = "-O3" }
-    }
+    banner = ccompile.c_compiler_banner(c_compiler, is_command)
+    mut optimization_level = "-O2"
+    if ccompile.banner_is_gcc(banner) { optimization_level = "-O3" }
+    if opts.debug_syms { optimization_level = "-O0" }
     arrays.append(flags, optimization_level)
+    arrays.append(flags, ccompile.FP_CONTRACT_FLAG)
+    // The generated C nests brackets for each operator of an expression, so a long one passes
+    // Clang's default limit of 256
+    if strings.contains(banner, "clang") { arrays.append(flags, "-fbracket-depth=${CLANG_BRACKET_DEPTH}") }
     if !tinycc {
         arrays.append(flags, "-ffunction-sections")
         arrays.append(flags, "-fdata-sections")

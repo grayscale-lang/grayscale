@@ -1,0 +1,17 @@
+/*
+ * gray test applies -define: overrides to the test binary.
+ */
+
+// define: WHO=override
+
+#define
+const WHO string = "default"
+
+do main() {
+    println(WHO)
+}
+
+#test
+do define_override_test() {
+    assert(WHO == "override", "WHO is ${WHO}")
+}

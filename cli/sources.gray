@@ -36,9 +36,15 @@ do report_stat_failure(command string, file_path string) {
     eprintln("gray ${command}: stat ${file_path}: ${reason}")
 }
 
+// is_symlink reports whether the entry at file_path is itself a symbolic link.
+do is_symlink(file_path string) -> bool {
+    info, stat_err = io.stat(file_path)
+    return stat_err == nil && info.is_symlink
+}
+
 // walk_sources returns every source file under directory, visiting each
 // directory's entries in sorted order and descending in place, so `a/b`
-// comes before `a.txt`. An unreadable directory is skipped.
+// comes before `a.txt`. Symlinks and unreadable directories are skipped.
 do walk_sources(directory string) -> [string] {
     mut found [string] = {}
     mut entries, list_err = io.list_dir(directory)
@@ -48,6 +54,9 @@ do walk_sources(directory string) -> [string] {
     arrays.sort_asc(entries)
     for_each entry in entries {
         entry_path string = path.join_parts({directory, entry})
+        if is_symlink(entry_path) {
+            continue
+        }
         info, stat_err = io.stat(entry_path)
         if stat_err == nil && info.is_dir {
             for_each nested in walk_sources(entry_path) {
@@ -62,7 +71,8 @@ do walk_sources(directory string) -> [string] {
 
 // expand_source_args turns path arguments into a de-duplicated list of source
 // files: a file, the source files directly inside a directory, or every source
-// file under `dir/...`. A path that is missing, or is neither a source file
+// file under `dir/...`. A symlink found in a directory is skipped, so only one
+// named as an argument is returned. A path that is missing, or is neither a source file
 // nor a directory, is reported on stderr as `gray <command>: ...` and skipped;
 // ok is false when that happened.
 do expand_source_args(command string, args [string]) -> ([string], bool) {
@@ -117,7 +127,7 @@ do expand_source_args(command string, args [string]) -> ([string], bool) {
                 entry_path string = path.join_parts({arg, entry})
                 info, stat_err = io.stat(entry_path)
                 is_directory bool = stat_err == nil && info.is_dir
-                if has_source_extension(entry) && !is_directory {
+                if has_source_extension(entry) && !is_directory && !is_symlink(entry_path) {
                     add_source_file(files, seen, entry_path)
                 }
             }

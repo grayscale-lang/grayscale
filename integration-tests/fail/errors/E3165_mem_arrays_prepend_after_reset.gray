@@ -1,0 +1,14 @@
+/*
+ * Error Test: E3165 - pointer prepended to an array, read after mem.reset()
+ */
+
+import @mem
+import @arrays
+
+unsafe do main() {
+    mut a = mem.arena(1024)
+    mut l [^i64] = {}
+    arrays.prepend(l, mem.alloc(a, 7))
+    mem.reset(a)
+    println(l[0]^)
+}

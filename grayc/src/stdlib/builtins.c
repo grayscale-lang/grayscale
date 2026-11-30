@@ -166,6 +166,7 @@ void gray_builtin_assert(bool condition, GrayString message, const char *file, i
         fwrite(message.data, 1, (size_t)message.len, stderr);
     }
     fputc('\n', stderr);
+    gray_end_recoverable_thread();
     exit(1);
 }
 
@@ -180,12 +181,18 @@ void gray_builtin_panic_msg(GrayString message) {
     fprintf(stderr, "panic[P0076]: ");
     fwrite(message.data, 1, (size_t)message.len, stderr);
     fputc('\n', stderr);
+    gray_end_recoverable_thread();
     exit(1);
 }
 
 /* --- exit --- */
 
 void gray_builtin_exit(int64_t code) {
+    /* Under `gray test`, exiting from a test is a test failure. A spawned
+     * thread cannot jump back to the runner and ends the process. */
+    if (gray_test_active && gray_test_on_runner_thread())
+        gray_test_fail(NULL, NULL, 0, "exit(%lld) called", (long long)code);
+
     exit((int)code);
 }
 

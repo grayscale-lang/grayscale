@@ -1,0 +1,26 @@
+/*
+ * Error Test: E3163 - a helper stores its parameter through a copy of a global pointer
+ * Expected: E3163 error
+ */
+
+const Box struct {
+    p ^i64
+}
+
+mut G ^Box = nil
+
+do keep(q ^i64) {
+    mut view = G
+    view.p = q
+}
+
+do leak() {
+    mut x i64 = 7
+    keep(addr(x))
+}
+
+do main() {
+    G = new(Box)
+    leak()
+    println(G.p^)
+}

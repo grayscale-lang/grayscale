@@ -1,0 +1,113 @@
+/*
+ * Test: server.HttpResponse and HttpResponse are one type, so a value of the
+ * qualified spelling outlives the function that built it, whether it is
+ * returned bare, in an array, in a map or in a struct field
+ */
+
+import @net
+import @server
+import @strings
+import @threads
+
+const TEST_PORT i64 = 47263
+
+const Wrapper struct {
+    response server.HttpResponse
+}
+
+do home(req server.HttpRequest) -> server.HttpResponse {
+    return server.text(200, "home-body")
+}
+
+do tag(req ^server.HttpRequest, resp ^server.HttpResponse) {
+    resp^.headers["X-Tag"] = "one"
+}
+
+do build(body string) -> server.HttpResponse {
+    mut response = server.text(200, "${body}-${body}")
+    response.headers["X-Built"] = "${body}!"
+    return response
+}
+
+do build_array() -> [server.HttpResponse] {
+    return {build("array")}
+}
+
+do build_map() -> map[string:server.HttpResponse] {
+    return {"key": build("map")}
+}
+
+do build_wrapper() -> Wrapper {
+    return Wrapper{response: build("field")}
+}
+
+do serve() {
+    mut router = server.add_router()
+    server.add_route(router, "GET", "/", ()home)
+    server.add_middleware(router, ()tag)
+    server.listen(router, TEST_PORT, "127.0.0.1")
+}
+
+do fetch(route string) -> string {
+    mut conn, _ = net.connect("127.0.0.1", TEST_PORT)
+    mut _, _ = net.send(conn, "GET ${route} HTTP/1.1\r\nHost: x\r\n\r\n")
+    mut reply string = ""
+    loop {
+        mut chunk, receive_err = net.receive(conn, 65536)
+        if receive_err != nil {
+            break
+        }
+        reply = "${reply}${chunk}"
+    }
+    net.close(conn)
+    return reply
+}
+
+do check(name string, actual string, expected [string], &passed i64, &failed i64) {
+    mut matched bool = true
+    for_each text in expected {
+        if !strings.contains(actual, text) {
+            matched = false
+        }
+    }
+    if matched {
+        println("  [PASS] ${name}")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${name}: ${actual}")
+        failed += 1
+    }
+}
+
+do check_response(name string, response server.HttpResponse, body string, &passed i64, &failed i64) {
+    check(name, "${response.body}|${response.headers["X-Built"]}", {"${body}-${body}|${body}!"}, passed, failed)
+}
+
+unsafe do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut array_reply = build_array()
+    mut map_reply = build_map()
+    mut wrapper_reply = build_wrapper()
+    mut bare_reply = build("bare")
+    mut _ = build("overwrite")
+
+    check_response("returned response", bare_reply, "bare", passed, failed)
+    check_response("response in an array", array_reply[0], "array", passed, failed)
+    check_response("response in a map", map_reply["key"], "map", passed, failed)
+    check_response("response in a struct field", wrapper_reply.response, "field", passed, failed)
+
+    mut server_thread = threads.spawn(()serve)
+    sleep_ms(300)
+
+    check("qualified handler with middleware", fetch("/"),
+        {"200 OK", "X-Tag: one", "home-body"}, passed, failed)
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

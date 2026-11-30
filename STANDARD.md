@@ -36,7 +36,7 @@ Grayscale is a programming language for software that's simple to write and safe
 
 - **Simplicity** — Readable, opinionated syntax — bitwise and membership operators are real keywords (`bit_and`, `bit_xor`, `not_in`), not punctuation — with familiar per-file aliases (`fn`, `switch`/`case`, `elif`/`else`, `while`, `defer`) for devs who prefer them. Helpful compile-time errors & warnings and runtime panics. Useful CLI commands like `gray man`, `gray check`, `gray new`, and `gray watch`.
 - **Flexibility** — Build scripts and dev tooling, cross-platform CLI utilities, HTTP/JSON backend services, SQLite-backed apps, network daemons, and batch data processing, or learning systems programming fundamentals.
-- **Modularity** — Beyond a small builtin core, everything else needs an import. Stdlib modules, your own `.gray` files, and C headers can all be imported.
+- **Modularity** — Beyond a small builtin core, everything else needs an import. Stdlib modules, your own `.gray/.grayscale` files, and C headers can all be imported.
 - **Safety** — An automatic scope-based arena management memory model, bounds-checked arrays, strings, and maps, overflow-checked arithmetic, division-by-zero protection, nil pointer checks, stack depth guards, no implicit narrowing, **NO** pointer arithmetic. The guardrails are on unless you explicitly opt in to unsafe operations like raw pointers (`raw()`), manual memory management (`@mem`), threading (`@threads`), wrapping arithmetic (`wrap_add()`), or C interop (`extern import`)
 
 ---
@@ -362,6 +362,8 @@ alias byte = u8
 A float literal with no other type to take is an `f64`. Use `f32` when interfacing with C APIs that expect single-precision or when memory is constrained.
 
 Division by zero with floating-point operands produces a runtime panic. However, special IEEE 754 values (`NaN`, `Infinity`, `-Infinity`) can appear through stdlib math functions (e.g., edge cases in trigonometric or logarithmic functions). Use `math.is_nan()`, `math.is_infinite()`, and `math.is_finite()` to check for these values.
+
+Every `f32` and `f64` operation is rounded on its own: a multiply followed by an add or subtract is never fused into one step, so a program prints the same result under every C compiler. Use `math.fma()` to ask for a fused multiply-add.
 
 ```gray
 mut pi f64 = 3.14159
@@ -743,6 +745,10 @@ println(a.next^.val)  // 2, explicit dereference (also valid)
 ```
 
 Mutual recursion through pointer fields is supported. Both structs must use pointer fields (`^Type`) to reference each other; value-type mutual reference is rejected at compile time.
+
+#### Nesting Limit
+
+A struct or tagged enum may span at most 64 levels. Each struct, tagged enum, array, and map held by value inside another counts as one level; a pointer ends the count. Types that reach each other through arrays or maps count together.
 
 Struct instantiation uses named field syntax:
 
@@ -1261,7 +1267,7 @@ const origin = Point{x: 0, y: 0}
 const LOW, HIGH i64 = 1, 99     // several constants on one line
 ```
 
-> ⚠️ At file scope, `const` declarations of primitive types (integer and float types, `string`, `bool`, `char`) and arrays require explicit type annotations. Struct literals and enum values can still be inferred. Inside function bodies, type inference works for all `const` declarations. A `const` initializer must be a compile-time value and may not contain a function call (E5013 at file scope, E5040 inside a function body); use `mut` to initialize from a function's return value.
+> ⚠️ At file scope, `const` declarations of primitive types (integer and float types, `string`, `bool`, `char`) and arrays require explicit type annotations. Struct literals and enum values can still be inferred. Inside function bodies, type inference works for all `const` declarations. A `const` initializer must be a compile-time value and may not contain a function call (E5013 at file scope, E5040 inside a function body). A file-scope `mut` may not contain a function call either (E5013); to initialize from a function's return value, declare a `mut` inside a function body.
 
 ### 4.3 Mutability
 
@@ -1919,7 +1925,7 @@ do process_file() {
 }
 ```
 
-A runtime panic, including a failed `assert`, does not run pending `defer`/`ensure` calls.
+A runtime panic, including a failed `assert`, does not run pending `defer`/`ensure` calls. A panic ends the program, except in a `server` request handler or middleware, where it ends only that request (see [Section 9.17](#917-server-module-server)).
 
 `defer` is an alias for `ensure`. Both are valid, user's choice.
 
@@ -2572,17 +2578,19 @@ do test_add_zero() {
 Running tests:
 
 ```
-gray test                Run every #test function in .gray files under the current directory (recursive)
-gray test file.gray      Run the #test functions in one file
-gray test ./src          Run the #test functions in the .gray files directly inside a directory
-gray test ./src/...      Run the #test functions in every .gray file under a directory (recursive)
+gray test                        Run every #test function in .gray/.grayscale files under the current directory (recursive)
+gray test file.gray/.grayscale   Run the #test functions in one file
+gray test ./src                  Run the #test functions in the .gray/.grayscale files directly inside a directory
+gray test ./src/...              Run the #test functions in every .gray/.grayscale file under a directory (recursive)
 ```
 
-A failed `assert` — or any runtime panic — inside a `#test` function is
-reported as a test failure; the runner records it and continues with the
-remaining tests rather than aborting. `gray test` exits non-zero if any test
-fails or any file fails to compile. A test that fails by `assert` or panic is
-abandoned at that point; its pending `defer`/`ensure` calls do not run.
+A failed `assert`, any runtime panic, or a call to `exit` inside a `#test`
+function is reported as a test failure; the runner records it and continues with
+the remaining tests rather than aborting. A failed `assert` or panic on a
+spawned thread fails the running test and ends that thread; the test function
+keeps running. `exit` called from a spawned thread ends the test binary. `gray test` exits non-zero if any test fails or any file
+fails to compile. A test that fails by `assert`, panic, or `exit` is abandoned
+at that point; its pending `defer`/`ensure` calls do not run.
 
 **Rules:**
 
@@ -2658,7 +2666,7 @@ gray build main.gray -define:ROSTER_PATH=./my/path     # ROSTER_PATH is "./my/pa
 - `-define:NAME=VALUE` overrides every `#define` constant named `NAME` in the program, whether it is declared in the entry file or in an imported module. When several modules declare a `#define` constant with the same name, all of them take the value. There is no module-qualified form.
 - `-define:` naming a constant that no module of the program declares is `E4040`. Naming a constant that has no `#define` is `E5066`. A value that does not parse as the constant's type, or is out of range for it, is `E3214`.
 - A `-define:` argument without `=`, or the same name given twice, is a usage error from the `gray` command.
-- Accepted by `gray <file>`, `build`, `check`, `watch`, and `cross build`. Arguments after a bare `--` belong to the program and are not read as flags.
+- Accepted by `gray <file>`, `build`, `check`, `test`, `watch`, and `cross build`. Every other command compiles nothing, and `-define:` on it is a usage error. Arguments after a bare `--` belong to the program and are not read as flags.
 
 ### 7.6 Function References
 
@@ -3044,7 +3052,7 @@ The type argument may be written bare or module-qualified. A module-qualified na
 
 ### 8.1 Module Identity
 
-Module identity is determined by the filesystem; there are no `module` declarations. A file's module name is its filename minus the `.gray` extension. A directory's module name is its directory name.
+Module identity is determined by the filesystem; there are no `module` declarations. A file's module name is its filename minus the `.gray/.grayscale` extension. A directory's module name is its directory name.
 
 ```
 project/
@@ -3082,7 +3090,7 @@ import @arrays, @maps, @strings
 ```gray
 import "./helpers.gray"      // explicit file import
 import "./helpers"          // resolves to helpers.gray (file) or helpers/ (directory)
-import "./models"           // models/ directory, all .gray files merge
+import "./models"           // models/ directory, all .gray/.grayscale files merge
 ```
 
 When both `helpers.gray` and a `helpers/` directory exist, the file takes priority.
@@ -3126,7 +3134,7 @@ A local module may share a stdlib module's name as long as the stdlib module is 
 
 **Directory import semantics:**
 
-When a directory is imported, all `.gray` files within it are merged into a single module namespace (the directory name). The following rules apply:
+When a directory is imported, all `.gray/.grayscale` files within it are merged into a single module namespace (the directory name). The following rules apply:
 
 - Files within the directory may import each other via relative paths (e.g., `import "./types.gray"`). These sibling cross-references are resolved internally and do not create separate namespaces; all symbols remain under the directory's namespace.
 - Transitive imports inside directory files follow the same rule as everywhere else: they resolve relative to the importing file's location.
@@ -3374,7 +3382,7 @@ C structs returned from C functions can be passed back to other C functions via 
 
 #### Reserved Name
 
-The module name `extern` is reserved for C interop. Files named `extern.gray` must use an explicit alias:
+The module name `extern` is reserved for C interop. Files named `extern.gray/.grayscale` must use an explicit alias:
 
 ```gray
 import mymod "./extern.gray"    // OK, aliased
@@ -3532,7 +3540,7 @@ do main() {
 }
 ```
 
-> 💡 **Tip:** The embedded file is read once during compilation. Changes to the file after compilation have no effect on the binary. The compiler resolves the path relative to the `.gray` source file, not the current working directory when running `grayc`.
+> 💡 **Tip:** The embedded file is read once during compilation. Changes to the file after compilation have no effect on the binary. The compiler resolves the path relative to the `.gray/.grayscale` source file, not the current working directory when running `grayc`.
 
 ### 9.2 Arrays Module (`@arrays`)
 
@@ -4029,12 +4037,12 @@ These functions panic (P0157) when an intermediate or final result leaves the `i
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `list_dir` | `(path string) -> [string]` | List directory entries |
+| `list_dir` | `(path string) -> [string]` | List directory entries, sorted by name (byte order) |
 | `make_dir` | `(path string) -> bool` | Create directory |
 | `make_dir_all` | `(path string) -> bool` | Create directory and all parents |
 | `remove_dir` | `(path string) -> bool` | Remove empty directory |
 | `remove_dir_all` | `(path string) -> bool` | Remove directory and all contents |
-| `walk` | `(path string) -> [string]` | Recursively list all files |
+| `walk` | `(path string) -> [string]` | Recursively list all files, each directory sorted by name (byte order) |
 | `glob` | `(pattern string) -> [string]` | Match files by glob pattern; `?` and a bracket expression match one character (a codepoint), not one byte; returns empty array on no match |
 
 #### Temporary Files
@@ -4135,7 +4143,7 @@ All relative paths passed to `@io` functions (and any other stdlib function that
 //     data/config.json
 
 // Running from project/:  gray main.gray
-// All of these resolve from project/, regardless of which .gray file calls them:
+// All of these resolve from project/, regardless of which .gray/.grayscale file calls them:
 io.read_file("data/config.json")      // project/data/config.json
 io.read_file("./data/config.json")    // same thing
 io.read_file("/etc/hosts")            // absolute path, unaffected by cwd
@@ -4149,8 +4157,8 @@ io.read_file("/etc/hosts")            // absolute path, unaffected by cwd
 |----------|-----------|-------------|
 | `get_env` | `(name string) -> string` | Get environment variable. Returns `""` for both an unset variable and one explicitly set to `""` |
 | `lookup_env` | `(name string) -> (string, bool)` | Get environment variable and whether it is actually set, distinguishing an unset variable from one set to `""` |
-| `set_env` | `(name string, value string)` | Set environment variable |
-| `unset_env` | `(name string)` | Remove environment variable |
+| `set_env` | `(name string, value string)` | Set environment variable; panics if `name` is empty or contains `=` |
+| `unset_env` | `(name string)` | Remove environment variable; panics if `name` is empty or contains `=` |
 | `environ` | `() -> [string]` | Every environment variable of the current process, as `"KEY=VALUE"` strings |
 
 #### System Information
@@ -4229,7 +4237,7 @@ HTTP client for making requests. Currently supports HTTP only.
 
 `get`, `post`, `put`, `patch`, `delete`, and `head` are fallible: destructure the result (`mut resp, err = ...` or `mut resp, _ = ...`).
 
-A response larger than 1 MB (1,048,576 bytes, headers included) returns an Error with code `OutOfRange` and no truncated body. A `Transfer-Encoding: chunked` body is decoded: `resp.body` is the concatenated chunk data, and a malformed chunk returns an Error with code `ParseFailure`.
+A response larger than 1 MB (1,048,576 bytes, headers included) returns an Error with code `OutOfRange` and no truncated body. A `Transfer-Encoding: chunked` body is decoded: `resp.body` is the concatenated chunk data, and a malformed chunk returns an Error with code `ParseFailure`. So does a response that ends before the blank line after its headers, or whose body is shorter than its `Content-Length`; replies to `head` and statuses 204 and 304 carry no body and are exempt. Interim `1xx` responses are skipped, and the status, headers and body come from the final response that follows; `101 Switching Protocols` is final. A connection that closes before the final response returns an Error with code `ParseFailure`. A response with neither `Content-Length` nor chunked encoding is read until the connection closes.
 
 A request with a body sends `Content-Type: application/x-www-form-urlencoded` only when the caller's headers name no `Content-Type` (names are compared case-insensitively). `Host`, `Content-Length`, and `Connection` are always set by the client; a caller entry for any of them is not sent.
 
@@ -4382,6 +4390,10 @@ SQLite database access for persistent storage.
 
 `open`, `exec`, `exec_params`, `query`, and `query_params` are fallible: destructure the result (`mut v, err = ...` or `mut v, _ = ...`).
 
+`exec_params`, `query`, and `query_params` accept a single SQL statement. Anything but whitespace, comments or semicolons after it returns an `Error` with code `InvalidInput`, and no statement runs.
+
+For `exec_params` and `query_params`, the number of values in `params` must equal the number of placeholders. A different count returns an `Error` with code `InvalidInput`, and no statement runs.
+
 > 💡 **Tip:** For any user-supplied value, use `exec_params` / `query_params` with `?` placeholders rather than interpolating into the SQL string — parameter binding prevents SQL injection.
 
 ```gray
@@ -4412,9 +4424,11 @@ An HTTP server module with dynamic handlers and path parameters.
 |----------|-----------|-------------|
 | `add_router` | `() -> Router` | Create a new router |
 | `add_route` | `(router Router, method string, path string, handler func(HttpRequest) -> HttpResponse)` | Add a route with handler function |
-| `listen` | `(router Router, port i64, host string = "0.0.0.0")` | Start HTTP server on port, bound to host (default `"0.0.0.0"`); blocks until killed |
+| `listen` | `(router Router, port i64, host string = "0.0.0.0")` | Start HTTP server on port, bound to host (default `"0.0.0.0"`), which takes the same forms as in `net.listen`; blocks until killed. If it cannot listen (the port is in use or outside 0 to 65535, permission is denied, or the host does not resolve) it panics with P0183, naming the system's reason |
 | `cors` | `(router Router, origin string)` | Enable CORS with the given origin |
 | `add_middleware` | `(router Router, middleware func(^HttpRequest, ^HttpResponse))` | Register a middleware function |
+
+A request runs the first route registered for its method and path. `HEAD` on a path with no `HEAD` route runs the matching `GET` route. No response to `HEAD` carries a body, and its `Content-Length` is the length the body would have had. For any other method with no route on a path that has routes, the server answers `405 Method Not Allowed` with an `Allow` header listing the accepted methods, except that with CORS enabled `OPTIONS` is answered `204 No Content`. A route registered for `HEAD` or `OPTIONS` takes precedence over these. A path with no routes is answered `404 Not Found`. Middleware runs on these generated responses too. A `204` response is sent without a body or `Content-Length`.
 
 #### Response Builders
 
@@ -4427,7 +4441,11 @@ An HTTP server module with dynamic handlers and path parameters.
 
 A handler returns an `HttpResponse` (see the HttpResponse Type under `@http`). The server sends every entry in its `headers` map, and sets `Content-Length` and `Connection` itself: a `Content-Length`, `Transfer-Encoding` or `Connection` entry in the map is not sent. A header key or value containing CR or LF panics.
 
-A request has 30 seconds in total to arrive, counted from the connection being accepted. A connection that has not sent a complete request by then is closed without a response, however slowly it is still sending. A request whose body ends before its declared `Content-Length` because the peer closed the connection is answered `400 Bad Request`, and one whose headers and declared body do not fit in 64 KiB is answered `413 Payload Too Large`; the handler runs for neither.
+A request has 30 seconds in total to arrive, counted from the connection being accepted. A connection that has not sent a complete request by then is closed without a response, however slowly it is still sending, and so is one whose headers are cut short by the peer closing the connection. A request whose body ends before its declared `Content-Length` because the peer closed the connection is answered `400 Bad Request`, and one whose headers, or headers and declared body, do not fit in 64 KiB is answered `413 Payload Too Large`. No handler or middleware runs for any of these.
+
+A client that disconnects while its response is being sent ends only that connection; the server keeps serving others.
+
+A panic while a handler or middleware runs, including a call to `panic()` and a failed `assert`, ends only that request. The panic message is printed to standard error, the client receives `500 Internal Server Error`, and the server keeps serving others. The same applies to a response that panics as it is sent, such as one with CR or LF in a header. Pending `defer`/`ensure` calls of the request do not run, so a mutex or spinlock it holds stays locked, an arena it made with `mem.arena()` is not freed, and a map it was iterating with `for_each` cannot be modified again. A panic on a thread the handler spawned ends the program.
 
 #### Request Type
 
@@ -4438,11 +4456,15 @@ Every handler receives an `HttpRequest` struct:
 | Field | Type | Description |
 |-------|------|-------------|
 | `method` | `string` | HTTP method (GET, POST, etc.) |
-| `path` | `string` | Request path |
-| `query` | `map[string:string]` | Query parameters |
+| `path` | `string` | Request path, percent-decoded |
+| `query` | `map[string:string]` | Query parameters, percent-decoded |
 | `headers` | `map[string:string]` | Request headers |
-| `params` | `map[string:string]` | Path parameters (from `:param` segments) |
+| `params` | `map[string:string]` | Path parameters (from `:param` segments), percent-decoded |
 | `body` | `string` | Raw request body |
+
+The path and path parameters are percent-decoded, and a `+` in them stays a `+`. Routes are matched segment by segment on the encoded path, so `%2F` is part of a segment and never separates two. A path with a malformed escape or `%00` is answered `400 Bad Request`, and no handler or middleware runs. `req.params` holds only the parameters of the route whose handler runs, and is empty when no route runs.
+
+The query is split on `&`, then each parameter at its first `=`. Keys and values are percent-decoded, with `+` read as a space. A parameter without `=` has an empty value, the first value of a repeated key is kept, and a parameter with a malformed escape is left out.
 
 ```gray
 import @server
@@ -4511,8 +4533,8 @@ TCP sockets and DNS resolution.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `connect` | `(host string, port i64) -> (Socket, Error)` | Connect to a remote host — always use destructuring |
-| `listen` | `(port i64, host string = "0.0.0.0") -> (Listener, Error)` | Listen for incoming connections on a port, bound to host (default: all interfaces) — always use destructuring |
+| `connect` | `(host string, port i64) -> (Socket, Error)` | Connect to a remote host on a port from 1 to 65535; any other port is `InvalidInput` — always use destructuring |
+| `listen` | `(port i64, host string = "0.0.0.0") -> (Listener, Error)` | Listen for incoming connections on a port, bound to host (default: all interfaces). The host is an IPv4 address or a hostname, which binds its first IPv4 address; one that does not resolve, including an empty one, is `NotFound`. The port is 0 to 65535, where 0 picks a free one; any other port is `InvalidInput` — always use destructuring |
 | `accept` | `(listener Listener) -> (Socket, Error)` | Accept an incoming connection — always use destructuring |
 | `send` | `(sock Socket, data string) -> (i64, Error)` | Send all of `data` over a socket, looping over short writes; returns `len(data)` on success, or the bytes written so far with an Error — always use destructuring |
 | `receive` | `(sock Socket, max_bytes i64) -> (string, Error)` | Receive up to `max_bytes` bytes from a socket — always use destructuring |
@@ -4522,6 +4544,8 @@ TCP sockets and DNS resolution.
 | `resolve` | `(hostname string) -> (string, Error)` | Resolve a hostname to an IP address — always use destructuring |
 
 `connect`, `listen`, `accept`, `send`, `receive`, `receive_line`, and `resolve` are fallible: destructure the result (`mut v, err = ...` or `mut v, _ = ...`).
+
+`close` closes the socket or listener behind every copy of the handle, and wakes a thread blocked on it. After that, `send`, `receive`, `receive_line` and `accept` return an Error with code `Closed`, and `close` and `set_timeout` do nothing. A zero-value `Socket` or `Listener` behaves like a closed one.
 
 ### 9.21 Threads Module (`@threads`)
 
@@ -4747,6 +4771,7 @@ String-to-type and type-to-string conversion functions with proper error handlin
 - Accepts standard decimal notation (e.g. `"3.14"`, `"-0.5"`, `"100"`).
 - Accepts `"inf"`, `"infinity"`, and `"nan"` (case-insensitive), returning `±Inf` / `NaN` respectively. This matches the underlying `strtod` semantics used by the implementation.
 - Does **not** accept hex floats.
+- A value too small to represent parses as the nearest subnormal or as zero, as it does in `cast`. A value too large to represent produces a non-nil error.
 
 **`to_bool` rules:**
 - Accepts `"true"` and `"false"` (case-insensitive: `"TRUE"`, `"True"`, `"FALSE"`, etc. are valid).
@@ -5231,7 +5256,7 @@ Grayscale is **memory safe by default**. ASBAM prevents common memory errors aut
 | Map key not found | Runtime panic |
 | Division by zero | Runtime panic |
 | Integer overflow | Runtime panic (checked arithmetic); `wrap_add`, `wrap_sub`, `wrap_mult` and `wrap_div` wrap instead and are unsafe |
-| Stack overflow (deep recursion) | Detected and reported |
+| Stack overflow (deep recursion) | Runtime panic past 10,000 calls deep, or sooner when the thread's stack runs out |
 | Double-`destroy` on a `@mem` arena the checker can't trace to a named arena parameter | Runtime panic |
 | Allocating (`mem.init()`/`mem.alloc()`) from a `@mem` arena the checker can't trace as already destroyed | Runtime panic |
 | Dereferencing a `@mem` pointer after its arena was `destroy()`ed, when the checker can't trace the arena at compile time | Runtime panic whenever the variable holding the pointer was itself directly assigned from `mem.init()`/`mem.alloc()` — the same arena expression used at that call is re-checked at every dereference of that variable, however the arena is reached (global, struct field, chained pointer deref). Not caught this way if the pointer is copied into another variable, struct field, or container before being dereferenced there instead — see "Not checked" below |
@@ -5387,21 +5412,22 @@ The `gray` command-line tool provides the following commands:
 
 | Command | Description |
 |---------|-------------|
-| `gray <file.gray>` | Compile and run a source file |
-| `gray build <file.gray>` | Compile to a distributable binary |
-| `gray check <file.gray>` | Type-check without compiling |
+| `gray <file.gray/.grayscale>` | Compile and run a source file |
+| `gray build <file.gray/.grayscale>` | Compile to a distributable binary |
+| `gray check <file.gray/.grayscale>` | Type-check without compiling |
 | `gray test [path...]` | Compile and run `#test` functions |
-| `gray watch <file.gray>` | Watch for changes and re-run on save |
+| `gray watch <file.gray/.grayscale>` | Watch for changes and re-run on save |
 | `gray fmt <path>` | Format source files |
+| `gray fmt --stdin` | Format source from stdin and print the result |
 | `gray doc <path>` | Generate documentation from `#doc` attributes |
 | `gray new <name>` | Scaffold a new project |
-| `gray man <name>` | Show documentation for builtins, stdlib, and language reference |
+| `gray man <name>` | Show documentation for builtins, stdlib, language reference, and error codes |
 | `gray report` | Print system info for bug reports |
 | `gray verify` | Run the built-in language verification test suite |
 | `gray update` | Check for updates and upgrade |
 | `gray install <version>` | Install a specific version by exact semver |
 | `gray version` | Show version information |
-| `gray cross build <file.gray>` | Cross-compile for another platform via Zig |
+| `gray cross build <file.gray/.grayscale>` | Cross-compile for another platform via Zig |
 | `gray cross targets` | List supported cross-compilation targets |
 | `gray completion <shell>` | Generate a shell tab-completion script |
 
@@ -5426,7 +5452,7 @@ gray build --help
 gray help build
 ```
 
-The output has the command's description and examples, then its usage line and its flags. For a subcommand, name the parent first: `gray cross build --help` or `gray help cross build`.
+The output has the command's description and examples, then its usage line and its flags. For a subcommand, name the parent first: `gray cross build --help` or `gray help cross build`. Naming a command that does not exist, as in `gray help nosuch` or `gray cross nosuch`, is an error.
 
 `gray help` with no command, like `gray --help`, prints the root help: the command list and the global flags.
 
@@ -5438,14 +5464,14 @@ The output has the command's description and examples, then its usage line and i
 GRAY_CC=tcc gray main.gray
 ```
 
-`--cc <compiler>` on `gray <file.gray>` and `gray build` chooses the compiler for one invocation and takes precedence over `$GRAY_CC` and `$CC`. The value is a compiler name on PATH or a path to a compiler; if it cannot be found, `gray` reports it by name and exits non-zero.
+`--cc <compiler>` on `gray <file.gray/.grayscale>` and `gray build` chooses the compiler for one invocation and takes precedence over `$GRAY_CC` and `$CC`. The value is a compiler name on PATH or a path to a compiler; if it cannot be found, `gray` reports it by name and exits non-zero.
 
 ```bash
 gray main.gray --cc tcc
 gray build main.gray -o app --cc /usr/local/bin/clang
 ```
 
-`GRAY_CC` and `CC` are different settings. `GRAY_CC` chooses the compiler `gray` uses to compile `.gray` programs. When building Grayscale from source, `CC` chooses the compiler `make` uses to build `grayc` and the runtime, and `gray` falls back to `$CC` only when `$GRAY_CC` is unset.
+`GRAY_CC` and `CC` are different settings. `GRAY_CC` chooses the compiler `gray` uses to compile `.gray/.grayscale` programs. When building Grayscale from source, `CC` chooses the compiler `make` uses to build `grayc` and the runtime, and `gray` falls back to `$CC` only when `$GRAY_CC` is unset.
 
 ```bash
 CC=clang GRAY_CC=gcc make selfhost build   # grayc and the runtime built with clang
@@ -5457,12 +5483,12 @@ CC=clang GRAY_CC=gcc make selfhost build   # grayc and the runtime built with cl
 make help TARGET=build
 ```
 
-### 13.1 `gray <file.gray>`
+### 13.1 `gray <file.gray/.grayscale>`
 
 Compile and run a source file in one step.
 
 ```
-gray <file.gray> [flags] [-- args...]
+gray <file.gray/.grayscale> [flags] [-- args...]
 ```
 
 Arguments after `--` are forwarded to the compiled program.
@@ -5478,17 +5504,27 @@ gray main.gray -- --port 8080
 Compile a source file to a native binary.
 
 ```
-gray build <file.gray> [flags]
+gray build <file.gray/.grayscale> [flags]
 ```
 
 | Flag | Description |
 |------|-------------|
-| `-o, --output <name>` | Output binary name. Defaults to the input filename without `.gray`. |
-| `--emit-c` | Emit the generated C source to a file without compiling to a binary. No binary is produced. Uses `-o` for the output path, or defaults to `<input>.c` (e.g., `main.gray` → `main.c`). |
+| `-o, --output <name>` | Output binary name. Defaults to the input filename without `.gray/.grayscale`. |
+| `--emit-c` | Emit the generated C source to a file without compiling to a binary. No binary is produced. Uses `-o` for the output path, or defaults to `<input>.c` (e.g., `main.gray` → `main.c`). A default path that is a symlink is not written to, and the command exits with an error. |
 | `--time` | Show compilation timing. |
+| `-g` | Build for a debugger. |
 | `-q, --quiet <codes>` | Suppress warnings. |
 | `--no-color` | Disable colored output. |
 | `--arena-limit=<size>` | Cap arena memory (e.g. `512MB`, `1GB`). Default: `1GB`. |
+
+The optimization level is chosen automatically. With `-g` the program is compiled without optimization, as a single unit with debug information, so a debugger shows `.gray/.grayscale` files, lines and variables:
+
+```bash
+gray build main.gray -g
+lldb ./main
+```
+
+Unoptimized code uses more stack, so in a `-g` build deep recursion with large stack frames can end the program with a signal instead of a Grayscale panic.
 
 ```bash
 gray build main.gray -o myapp
@@ -5503,7 +5539,7 @@ gray build main.gray --arena-limit=256MB
 Type-check a file or project without compiling. Returns a non-zero exit code if errors are found.
 
 ```
-gray check <file.gray | directory | directory/...> [flags]
+gray check <file.gray/.grayscale | directory | directory/...> [flags]
 ```
 
 A directory is checked as one merged module (§8.2); files directly in it form a module, and `dir/...` additionally checks each subdirectory as its own module. Unlike `fmt`, `doc` and `test`, which handle each file independently, `check` merges the files in a directory, so a directory of standalone programs fails with a duplicate definition. `check` does not require `main`.
@@ -5511,11 +5547,19 @@ A directory is checked as one merged module (§8.2); files directly in it form a
 | Flag | Description |
 |------|-------------|
 | `-q, --quiet <codes>` | Suppress warnings. |
+| `--json` | Print diagnostics as a JSON document on stdout. |
 
 ```bash
 gray check main.gray
 gray check src/
 gray check src/...
+gray check main.gray --json
+```
+
+With `--json`, every lexer, parser and typechecker diagnostic is reported in one document, and the exit code is unchanged. A check with no diagnostics prints an empty list. Suppressed warnings are left out. `line`, `column` and `end_column` start at 1, and `help` is an empty string when there is none.
+
+```json
+{"diagnostics": [{"severity": "error", "code": "E3001", "message": "type mismatch: cannot assign string to i64", "file": "main.gray", "line": 4, "column": 5, "end_column": 5, "help": ""}]}
 ```
 
 ### 13.4 `gray test`
@@ -5526,7 +5570,7 @@ Compile and run every function marked with the `#test` attribute.
 gray test [path...] [flags]
 ```
 
-With no path, `gray test` scans the current directory recursively for `.gray`
+With no path, `gray test` scans the current directory recursively for `.gray/.grayscale`
 files containing a `#test` function (the same as `gray test ./...`). Paths
 follow the same patterns as `gray fmt` (see §13.6): a single file, a directory
 (non-recursive), or `dir/...` (recursive). Each source file is compiled to its
@@ -5534,14 +5578,22 @@ own temporary test binary and run.
 
 | Flag | Description |
 |------|-------------|
+| `--filter <text>` | Run only the `#test` functions whose name contains `<text>`. |
 | `--no-color` | Disable colored output. |
+| `-define:NAME=VALUE` | Override a `#define` constant in every test binary (see [7.5.7](#757-define-attribute)). |
 
-A failed `assert` or runtime panic inside a `#test` function is reported as a
-failure and the runner continues. The exit code is non-zero if any test fails
+A failed `assert`, runtime panic, or `exit` call inside a `#test` function is
+reported as a failure and the runner continues. The exit code is non-zero if any test fails
 or any file fails to compile.
+
+`--filter` matches function names, not file names, and is case-sensitive. A test that does not
+match is not executed, the totals count only the tests that ran, and a file with no matching test
+is not listed. A file that fails to compile is still reported. If no test matches in any file,
+`gray test` says so and exits non-zero. An empty value is an error.
 
 ```bash
 gray test
+gray test --filter adds
 gray test math_test.gray
 gray test ./src/...
 ```
@@ -5551,7 +5603,7 @@ gray test ./src/...
 Watch a file or directory for changes and re-run on save. Automatically discovers and watches imported files.
 
 ```
-gray watch <file.gray | directory> [flags]
+gray watch <file.gray/.grayscale | directory> [flags]
 ```
 
 | Flag | Description |
@@ -5559,7 +5611,7 @@ gray watch <file.gray | directory> [flags]
 | `-q, --quiet <codes>` | Suppress warnings. |
 | `--no-color` | Disable colored output. |
 
-When watching a directory, Grayscale finds the file containing `main()` and watches all `.gray` files in the directory.
+When watching a directory, Grayscale finds the file containing `main()` and watches all `.gray/.grayscale` files in the directory.
 
 ```bash
 gray watch main.gray
@@ -5568,26 +5620,35 @@ gray watch src/
 
 ### 13.6 `gray fmt`
 
-Format `.gray` source files in place. Normalizes indentation to 4 spaces, removes trailing whitespace, ensures a final newline, and collapses runs of more than 2 blank lines.
+Format `.gray/.grayscale` source files in place, or source read from stdin. Normalizes indentation to 4 spaces, removes trailing whitespace, ensures a final newline, and collapses runs of more than 2 blank lines.
 
 ```
 gray fmt <path> [flags]
+gray fmt --stdin [--check]
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--check` | Check formatting without modifying files. Exits non-zero if any file would change. Intended for CI. |
+| `--stdin` | Read source from stdin and print the formatted source to stdout. Takes no path, and modifies no file. |
+
+With `--stdin`, source with lexer or parser errors prints nothing on stdout,
+prints the diagnostics to stderr and exits non-zero. With `--stdin --check`,
+no source is printed and the command exits non-zero if the source would change.
 
 Supported path patterns:
 
 | Pattern | Scope |
 |---------|-------|
-| `file.gray` | Single file |
-| `dir` | All `.gray` files in directory (non-recursive) |
-| `...`, `./...`, or `dir/...` | Recursive walk for all `.gray` files |
+| `file.gray/.grayscale` | Single file |
+| `dir` | All `.gray/.grayscale` files in directory (non-recursive) |
+| `...`, `./...`, or `dir/...` | Recursive walk for all `.gray/.grayscale` files |
+
+Symlinks found inside a directory are skipped. A symlink named as an argument
+is processed.
 
 A file named more than once is processed once. A path that does not exist, or
-is neither a `.gray` file nor a directory, is reported and skipped; the command
+is neither a `.gray/.grayscale` file nor a directory, is reported and skipped; the command
 still processes the remaining paths and then exits non-zero. `gray doc` and
 `gray test` accept the same patterns.
 
@@ -5596,6 +5657,7 @@ gray fmt main.gray
 gray fmt src/
 gray fmt ./...
 gray fmt --check ./...
+gray fmt --stdin < main.gray
 ```
 
 ### 13.7 `gray doc`
@@ -5611,6 +5673,10 @@ gray doc <path> [flags]
 | `-o, --output <path>` | Output file path. Defaults to `DOCS.md`. |
 
 Supports the same path patterns as `gray fmt` (single file, directory, `./...` recursive).
+
+An existing output file is replaced only if `gray doc` generated it. Any other
+file is left unchanged and the command exits with an error. The command also
+exits with an error, writing nothing, when the output path is a symlink.
 
 ```bash
 gray doc main.gray
@@ -5645,7 +5711,7 @@ gray new                          # interactive mode
 
 ### 13.9 `gray man`
 
-Show documentation for builtin functions, stdlib modules, stdlib types, and language reference (keywords, types, symbols, attributes).
+Show documentation for builtin functions, stdlib modules, stdlib types, language reference (keywords, types, symbols, attributes), and error, warning and panic codes.
 
 ```
 gray man [name]
@@ -5663,6 +5729,7 @@ gray man [name]
 | `types` | List all types by category. |
 | `symbols` | List all symbols. |
 | `attributes` | List all attributes. |
+| `<code>` | Show the kind, category and message of an error (E), warning (W) or panic (P) code. Case is ignored. |
 
 ```bash
 gray man
@@ -5675,6 +5742,7 @@ gray man keywords
 gray man struct
 gray man i8
 gray man flags
+gray man E3001
 ```
 
 > 💡 **Tip:** Do not include `()` in the name — the shell interprets bare parentheses as a function definition before `gray` sees them. Use the name alone: `gray man println`, not `gray man println()`.
@@ -5744,7 +5812,7 @@ Not available on Windows, which has no runtime yet.
 Cross-compile a Grayscale source file for another platform using Zig as the C cross-compiler backend.
 
 ```
-gray cross build <file.gray> --target <target> [flags]
+gray cross build <file.gray/.grayscale> --target <target> [flags]
 ```
 
 | Flag | Description |

@@ -73,6 +73,14 @@ static int os_argument_count = 0;
 static char **os_argument_values = NULL;
 
 void gray_os_init(int argc, char **argv) {
+    /* A run-mode driver names the source file here so args[0] is not the
+     * temporary binary. Unset so the program's own children do not inherit it. */
+    const char *run_name = getenv("GRAY_RUN_PROGRAM_NAME");
+    if (run_name && argc > 0) {
+        char *name_copy = strdup(run_name);
+        if (name_copy) argv[0] = name_copy;
+        gray_os_unset_env(gray_string_lit("GRAY_RUN_PROGRAM_NAME"));
+    }
     os_argument_count = argc;
     os_argument_values = argv;
 }
@@ -91,6 +99,14 @@ GrayArray gray_os_args(GrayArena *arena) {
 static void os_validate_env_string(GrayString string) {
     if (memchr(string.data, '\0', (size_t)string.len))
         gray_panic_code("P0139", "environment variable name or value contains an embedded null byte");
+}
+
+/* A name that is empty or holds '=' cannot be set or unset; the C calls fail
+ * and would leave the environment untouched without a word. */
+static void os_validate_env_name(GrayString name) {
+    os_validate_env_string(name);
+    if (name.len == 0 || memchr(name.data, '=', (size_t)name.len) != NULL)
+        gray_panic_code("P0175", "environment variable name is empty or contains '='");
 }
 
 /* exec hands the command and each argument to the new process as C strings, so
@@ -283,7 +299,7 @@ GrayArray gray_os_environ(GrayArena *arena) {
 }
 
 void gray_os_set_env(GrayString name, GrayString value) {
-    os_validate_env_string(name);
+    os_validate_env_name(name);
     os_validate_env_string(value);
 #if GRAY_RUNTIME_WINDOWS
     /* _putenv_s updates the CRT's view; SetEnvironmentVariableA updates the
@@ -297,7 +313,7 @@ void gray_os_set_env(GrayString name, GrayString value) {
 }
 
 void gray_os_unset_env(GrayString name) {
-    os_validate_env_string(name);
+    os_validate_env_name(name);
 #if GRAY_RUNTIME_WINDOWS
     _putenv_s(name.data, "");
     SetEnvironmentVariableA(name.data, NULL);

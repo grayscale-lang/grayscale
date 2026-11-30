@@ -43,6 +43,11 @@ typedef struct {
      * carries a dangling pointer field. */
     int field_origin_depth;
     const char *field_origin_name;
+    /* This local pointer, or the aggregate returned alongside it, was bound to
+     * memory the caller owns: a copy of a pointer parameter, or a pointer read
+     * out of what one reaches. A write through it outlives every local of the
+     * function (E3163). */
+    bool points_to_caller_memory;
     /* Pointer checker: if this pointer was bound from mem.init()/mem.alloc()
      * on a @mem arena, the arena variable's name and the arena epoch at the
      * time of binding. A read of this variable after that arena is destroyed
@@ -69,6 +74,8 @@ typedef struct {
     int definition_column; /* column where variable was defined */
     int parameter_line;    /* line of the function a parameter belongs to; 0 for a non-parameter */
     int binding_line;      /* line of a loop variable or `when` binding; 0 for any other symbol */
+    int constant_index;    /* a local const integer's value in const_integer_values,
+                            * plus 1; 0 for any other symbol */
     GrayType **return_types; /* for multi-return temporaries: all return types */
     int return_count;    /* number of return types */
     bool are_return_types_owned; /* true if return_types was xmalloc'd by the typechecker */

@@ -134,6 +134,7 @@ context/
 /cli/embedded_assets.gray
 *.stub
 *.md
+!/SECURITY.md
 .claude/
 
 

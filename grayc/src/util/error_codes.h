@@ -306,7 +306,8 @@
     GRAY_ERROR("E3213", "types", "enum '%s': variant '%s' takes the value after the largest i64, which does not fit in i64") \
     GRAY_ERROR("E3214", "types", "-define:%s: '%s' is not a valid %s value") \
     GRAY_ERROR("E3215", "types", "'distinct alias %s' must target a primitive type (an integer, f32, f64, bool, char, or string), not '%s'") \
-    GRAY_ERROR("E3216", "safety", "cannot pass a string to '%s'; the C function keeps the pointer past the string's scope. Pass to_c_string(...) instead")
+    GRAY_ERROR("E3216", "safety", "cannot pass a string to '%s'; the C function keeps the pointer past the string's scope. Pass to_c_string(...) instead") \
+    GRAY_ERROR("E3217", "types", "'%s' nests types more than %d levels deep")
 
 /* --- E4xxx: Name Problems (References) --- */
 #define GRAY_REFERENCE_ERRORS \
@@ -610,7 +611,16 @@
     GRAY_PANIC("P0171", "mem",        "mem.%s on an arena that was never created with mem.arena() or was already destroyed") \
     GRAY_PANIC("P0172", "channels",   "channels.send on a closed channel") \
     GRAY_PANIC("P0173", "channels",   "channels.open capacity %lld is below 1") \
-    GRAY_PANIC("P0174", "regex",      "regex: the pattern needs more nesting or work than the matcher allows")
+    GRAY_PANIC("P0174", "regex",      "regex: the pattern needs more nesting or work than the matcher allows") \
+    GRAY_PANIC("P0175", "os",         "environment variable name is empty or contains '='") \
+    GRAY_PANIC("P0176", "sync",       "sync.mutex: out of memory allocating the mutex") \
+    GRAY_PANIC("P0177", "path",       "path: out of memory building a path") \
+    GRAY_PANIC("P0178", "server",     "server: out of memory allocating router storage") \
+    GRAY_PANIC("P0179", "net",        "net: out of memory buffering received data") \
+    GRAY_PANIC("P0180", "sqlite",     "sqlite.open: out of memory allocating the database handle") \
+    GRAY_PANIC("P0181", "runtime",    "stack overflow (%d calls deep); the thread has no stack left for another call") \
+    GRAY_PANIC("P0182", "net",        "net: out of memory tracking sockets") \
+    GRAY_PANIC("P0183", "server",     "server.listen: cannot listen on %.*s:%lld: %s")
 
 /* --- Warnings --- */
 #define GRAY_WARNINGS \

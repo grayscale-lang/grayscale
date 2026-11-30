@@ -57,6 +57,12 @@ static bool equal_ignoring_case(const char *left, const char *right, int32_t len
     return true;
 }
 
+static void *path_allocate(size_t size) {
+    void *pointer = malloc(size);
+    if (!pointer) gray_panic_code("P0177", "path: out of memory building a path");
+    return pointer;
+}
+
 /* Splits the part after the volume into elements, dropping empty and "."
  * elements and resolving ".." lexically. Returns the element count; sets
  * *rooted when the part begins with a separator. */
@@ -86,8 +92,8 @@ static int32_t collect_elements(const char *rest, int32_t rest_length, PathEleme
 
 static GrayString clean_path(GrayArena *arena, const char *path, int32_t length) {
     int32_t volume = volume_length(path, length);
-    PathElement *elements = malloc(sizeof(PathElement) * (size_t)(length + 1));
-    char *buffer = malloc((size_t)length + 3);
+    PathElement *elements = path_allocate(sizeof(PathElement) * (size_t)(length + 1));
+    char *buffer = path_allocate((size_t)length + 3);
     bool rooted;
     int32_t count = collect_elements(path + volume, length - volume, elements, &rooted);
 
@@ -113,7 +119,7 @@ static GrayString clean_path(GrayArena *arena, const char *path, int32_t length)
 GrayString gray_path_join_parts(GrayArena *arena, GrayArray parts) {
     int64_t total = 0;
     for (int32_t i = 0; i < parts.len; i++) total += GRAY_ARRAY_GET(parts, GrayString, i).len + 1;
-    char *buffer = malloc((size_t)total + 1);
+    char *buffer = path_allocate((size_t)total + 1);
     int32_t position = 0;
     for (int32_t i = 0; i < parts.len; i++) {
         GrayString part = GRAY_ARRAY_GET(parts, GrayString, i);
@@ -158,8 +164,8 @@ GrayResult_path_string gray_path_relative_path(GrayArena *arena, GrayString base
     GrayResult_path_string result = {gray_string_lit(""), NULL};
     int32_t base_volume = volume_length(base.data, base.len);
     int32_t target_volume = volume_length(target.data, target.len);
-    PathElement *base_elements = malloc(sizeof(PathElement) * (size_t)(base.len + 1));
-    PathElement *target_elements = malloc(sizeof(PathElement) * (size_t)(target.len + 1));
+    PathElement *base_elements = path_allocate(sizeof(PathElement) * (size_t)(base.len + 1));
+    PathElement *target_elements = path_allocate(sizeof(PathElement) * (size_t)(target.len + 1));
     bool base_rooted, target_rooted;
     int32_t base_count = collect_elements(base.data + base_volume, base.len - base_volume, base_elements, &base_rooted);
     int32_t target_count = collect_elements(target.data + target_volume, target.len - target_volume, target_elements, &target_rooted);
@@ -191,7 +197,7 @@ GrayResult_path_string gray_path_relative_path(GrayArena *arena, GrayString base
         result.v1 = gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_lit(failure));
     } else {
         size_t capacity = (size_t)(base_count * 3 + target.len + 2);
-        char *buffer = malloc(capacity);
+        char *buffer = path_allocate(capacity);
         int32_t position = 0;
         for (int32_t i = common; i < base_count; i++) {
             if (position > 0) buffer[position++] = PATH_NATIVE_SEPARATOR;
@@ -235,7 +241,7 @@ GrayResult_path_string gray_path_absolute_path(GrayArena *arena, GrayString path
         return result;
     }
     size_t cwd_length = strlen(working_directory);
-    char *buffer = malloc(cwd_length + (size_t)path.len + 2);
+    char *buffer = path_allocate(cwd_length + (size_t)path.len + 2);
     memcpy(buffer, working_directory, cwd_length);
     buffer[cwd_length] = PATH_NATIVE_SEPARATOR;
     memcpy(buffer + cwd_length + 1, path.data, (size_t)path.len);
@@ -245,7 +251,7 @@ GrayResult_path_string gray_path_absolute_path(GrayArena *arena, GrayString path
 }
 
 GrayString gray_path_to_forward_slashes(GrayArena *arena, GrayString path) {
-    char *buffer = malloc((size_t)path.len + 1);
+    char *buffer = path_allocate((size_t)path.len + 1);
     for (int32_t i = 0; i < path.len; i++) buffer[i] = path.data[i] == '\\' ? '/' : path.data[i];
     GrayString result = gray_string_new(arena, buffer, path.len);
     free(buffer);

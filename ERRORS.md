@@ -3,7 +3,7 @@
 > Auto-generated from `grayc/src/util/error_codes.h`. Do not edit manually.
 > Run `make grayc generate-errors` to regenerate.
 
-**Total: 583 codes** (409 errors, 17 warnings, 157 panics)
+**Total: 593 codes** (410 errors, 17 warnings, 166 panics)
 
 ---
 
@@ -291,6 +291,7 @@
 | `E3214` | types | -define:%s: '%s' is not a valid %s value |
 | `E3215` | types | 'distinct alias %s' must target a primitive type (an integer, f32, f64, bool, char, or string), not '%s' |
 | `E3216` | safety | cannot pass a string to '%s'; the C function keeps the pointer past the string's scope. Pass to_c_string(...) instead |
+| `E3217` | types | '%s' nests types more than %d levels deep |
 | `E4001` | names | undefined variable '%s' |
 | `E4002` | names | undefined function '%s' |
 | `E4003` | names | variable '%s' already declared in this scope (line %d) |
@@ -610,6 +611,15 @@ Runtime panics are fatal errors that terminate the program immediately. They are
 | `P0172` | channels | channels.send on a closed channel |
 | `P0173` | channels | channels.open capacity %lld is below 1 |
 | `P0174` | regex | regex: the pattern needs more nesting or work than the matcher allows |
+| `P0175` | os | environment variable name is empty or contains '=' |
+| `P0176` | sync | sync.mutex: out of memory allocating the mutex |
+| `P0177` | path | path: out of memory building a path |
+| `P0178` | server | server: out of memory allocating router storage |
+| `P0179` | net | net: out of memory buffering received data |
+| `P0180` | sqlite | sqlite.open: out of memory allocating the database handle |
+| `P0181` | runtime | stack overflow (%d calls deep); the thread has no stack left for another call |
+| `P0182` | net | net: out of memory tracking sockets |
+| `P0183` | server | server.listen: cannot listen on %.*s:%lld: %s |
 
 ---
 
@@ -634,4 +644,4 @@ Runtime panics are fatal errors that terminate the program immediately. They are
 
 ---
 
-*Generated on 2026-11-18 22:42:20 UTC*
+*Generated on 2026-11-28 19:57:20 UTC*

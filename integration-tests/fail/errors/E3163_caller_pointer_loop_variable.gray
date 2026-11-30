@@ -1,0 +1,26 @@
+/*
+ * Error Test: E3163 - a local's address stored through a loop variable bound to a caller's pointer
+ * Expected: E3163 error
+ */
+
+const Box struct {
+    p ^i64
+}
+
+const Wrapper struct {
+    inner ^Box
+}
+
+do fill(box ^Box) {
+    mut local i64 = 41
+    mut list [^Box] = {box}
+    for_each item in list {
+        item.p = addr(local)
+    }
+}
+
+do main() {
+    mut box = new(Box)
+    fill(box)
+    println(box.p^)
+}

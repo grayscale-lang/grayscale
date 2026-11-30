@@ -1,0 +1,109 @@
+/*
+ * Test: interim 1xx responses are skipped and the final response is returned,
+ * a connection that closes before the final one is a ParseFailure, and 101 is
+ * final
+ */
+
+import @net
+import @http
+import @threads
+
+const TEST_PORT i64 = 47264
+const URL string = "http://127.0.0.1:47264/"
+
+const Expected struct {
+    reply string
+    status i64
+    body string
+}
+
+mut canned string = ""
+mut listener Listener
+
+do serve() {
+    mut conn, _ = net.accept(listener)
+    mut _, _ = net.receive(conn, 65536)
+    mut _, _ = net.send(conn, canned)
+    net.close(conn)
+}
+
+unsafe do fetch(response string, is_head bool) -> (HttpResponse, Error) {
+    canned = response
+    mut server_thread = threads.spawn(()serve)
+    mut no_headers map[string:string] = {:}
+    mut resp HttpResponse
+    mut err Error = nil
+    if is_head {
+        mut head_resp, head_err = http.head(URL, no_headers)
+        resp = head_resp
+        err = head_err
+    } otherwise {
+        mut get_resp, get_err = http.get(URL, no_headers)
+        resp = get_resp
+        err = get_err
+    }
+    threads.join(server_thread)
+    return resp, err
+}
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut bound, _ = net.listen(TEST_PORT, "127.0.0.1")
+    listener = bound
+
+    followed map[string:Expected] = {
+        "100 before 200": Expected{reply: "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", status: 200, body: "ok"},
+        "103 with headers before 404": Expected{reply: "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\nHTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\ngone", status: 404, body: "gone"},
+        "several interim responses": Expected{reply: "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 102 Processing\r\n\r\nHTTP/1.1 200 OK\r\n\r\nrest", status: 200, body: "rest"},
+        "interim before chunked": Expected{reply: "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", status: 200, body: "abc"},
+        "interim with bare line feeds": Expected{reply: "HTTP/1.1 100 Continue\n\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", status: 200, body: "ok"},
+        "101 is final": Expected{reply: "HTTP/1.1 101 Switching Protocols\r\nUpgrade: other\r\n\r\n", status: 101, body: ""},
+    }
+    for_each name, expected in followed {
+        mut resp, err = fetch(expected.reply, false)
+        if err == nil && resp.status == expected.status && resp.body == expected.body && !("Link" in resp.headers) {
+            println("  [PASS] ${name}")
+            passed += 1
+        } otherwise {
+            println("  [FAIL] ${name}: status=${resp.status} body=${resp.body}")
+            failed += 1
+        }
+    }
+
+    mut head_resp, head_err = fetch("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n", true)
+    if head_err == nil && head_resp.status == 200 && head_resp.body == "" {
+        println("  [PASS] head reply after an interim response")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] head reply: status=${head_resp.status} body=${head_resp.body}")
+        failed += 1
+    }
+
+    unfinished map[string:string] = {
+        "interim only": "HTTP/1.1 100 Continue\r\n\r\n",
+        "interim cut short": "HTTP/1.1 100 Continue\r\n",
+        "final status line cut short": "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.",
+        "final headers cut short": "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Ty",
+        "final body cut short": "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nok",
+    }
+    for_each name, response in unfinished {
+        mut resp, err = fetch(response, false)
+        if err != nil && err.code == .ParseFailure {
+            println("  [PASS] ${name} returns ParseFailure")
+            passed += 1
+        } otherwise {
+            println("  [FAIL] ${name}: status=${resp.status}")
+            failed += 1
+        }
+    }
+
+    net.close(listener)
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

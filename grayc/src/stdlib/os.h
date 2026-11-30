@@ -95,7 +95,7 @@ GrayArray gray_os_environ(GrayArena *arena);
  *@module os
  *@group Environment
  *@sig set_env(name string, value string)
- *@desc Sets the environment variable name to value for the current process.
+ *@desc Sets the environment variable name to value for the current process. Panics if name is empty or contains '='.
  *@example
  *   import @os
  *   os.set_env("MY_VAR", "hello")
@@ -109,7 +109,7 @@ void gray_os_set_env(GrayString name, GrayString value);
  *@module os
  *@group Environment
  *@sig unset_env(name string)
- *@desc Removes the environment variable with the given name from the current process. Does nothing if the variable is not set.
+ *@desc Removes the environment variable with the given name from the current process. Does nothing if the variable is not set. Panics if name is empty or contains '='.
  *@example
  *   import @os
  *   os.set_env("MY_VAR", "hello")

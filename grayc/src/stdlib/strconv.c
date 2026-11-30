@@ -12,6 +12,7 @@
 #include "strconv.h"
 #include <ctype.h>
 #include <errno.h>
+#include <math.h>
 #include <inttypes.h>
 #include <strings.h>
 
@@ -79,6 +80,12 @@ static bool strconv_has_hex_prefix(const char *buffer, int64_t base) {
     return buffer[0] == '0' && (buffer[1] == 'x' || buffer[1] == 'X');
 }
 
+/* strtod also reports ERANGE for subnormal results and underflow to zero,
+ * which are values; only an overflow to infinity is a failure. */
+static bool strconv_is_overflow(double result) {
+    return errno == ERANGE && isinf(result);
+}
+
 /* --- Panicking conversions --- */
 
 int64_t gray_strconv_to_i64(GrayString string, int64_t base) {
@@ -128,7 +135,7 @@ double gray_strconv_to_f64(GrayString string) {
     char *end_cursor = NULL;
     errno = 0;
     double result = strtod(buffer, &end_cursor);
-    if (end_cursor == buffer || *end_cursor != '\0' || errno == ERANGE)
+    if (end_cursor == buffer || *end_cursor != '\0' || strconv_is_overflow(result))
         gray_panic_code("P0059", "strconv.to_f64: cannot convert '%s' to f64", buffer);
     return result;
 }
@@ -206,7 +213,7 @@ GrayResult_f64 gray_strconv_to_f64_result(GrayString string) {
     char *end_cursor = NULL;
     errno = 0;
     double result = strtod(buffer, &end_cursor);
-    if (end_cursor == buffer || *end_cursor != '\0' || errno == ERANGE) {
+    if (end_cursor == buffer || *end_cursor != '\0' || strconv_is_overflow(result)) {
         GrayString message = gray_string_lit("cannot convert string to f64");
         GrayError *error = gray_error_new(gray_default_arena, GRAY_ERR_ConversionFailure, message);
         return (GrayResult_f64){0.0, error};

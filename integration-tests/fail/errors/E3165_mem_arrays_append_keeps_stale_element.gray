@@ -1,0 +1,15 @@
+/*
+ * Error Test: E3165 - a later append does not hide an element left stale by mem.reset()
+ */
+
+import @mem
+import @arrays
+
+unsafe do main() {
+    mut a = mem.arena(1024)
+    mut l [^i64] = {}
+    arrays.append(l, mem.alloc(a, 7))
+    mem.reset(a)
+    arrays.append(l, mem.alloc(a, 9))
+    println(l[0]^)
+}

@@ -1,0 +1,31 @@
+/*
+ * exit() inside a #test function fails that test and the runner goes on.
+ */
+
+// expect-contains: Results: 1 passed, 3 failed, 4 total
+
+do stop() {
+    exit(3)
+}
+
+#test
+do first_test() {
+    assert(true)
+}
+
+#test
+do exit_zero_test() {
+    exit(0)
+}
+
+#test
+do exit_in_helper_test() {
+    stop()
+}
+
+#test
+do last_test() {
+    assert(false, "last ran")
+}
+
+do main() {}

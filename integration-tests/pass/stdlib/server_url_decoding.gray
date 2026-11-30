@@ -1,0 +1,85 @@
+/*
+ * Test: the server percent-decodes the path, path parameters and query, splits
+ * the query on '&', and refuses a path it cannot decode
+ */
+
+import @maps
+import @net
+import @server
+import @strings
+import @threads
+
+const TEST_PORT i64 = 47246
+
+do query_route(req HttpRequest) -> HttpResponse {
+    mut report string = "count=${len(req.query)}"
+    mut names [string] = {"q", "flag", "b", "a", "name", "t", "bad", ""}
+    for_each name in names {
+        if maps.contains_key(req.query, name) {
+            report = "${report} [${name}]=<${req.query[name]}>"
+        }
+    }
+    return server.text(200, report)
+}
+
+do user_route(req HttpRequest) -> HttpResponse {
+    return server.text(200, "path=<${req.path}> name=<${req.params["name"]}>")
+}
+
+do accented_route(req HttpRequest) -> HttpResponse {
+    return server.text(200, "accented")
+}
+
+do serve() {
+    mut router = server.add_router()
+    server.add_route(router, "GET", "/search", ()query_route)
+    server.add_route(router, "GET", "/users/:name", ()user_route)
+    server.add_route(router, "GET", "/café", ()accented_route)
+    server.listen(router, TEST_PORT, "127.0.0.1")
+}
+
+do check(target string, expected string, &passed i64, &failed i64) {
+    mut conn, _ = net.connect("127.0.0.1", TEST_PORT)
+    mut _, _ = net.send(conn, "GET ${target} HTTP/1.1\r\nHost: x\r\n\r\n")
+    mut head, _ = net.receive(conn, 65536)
+    mut rest, _ = net.receive(conn, 65536)
+    net.close(conn)
+    mut reply string = "${head}${rest}"
+    if strings.contains(reply, expected) {
+        println("  [PASS] ${target}")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${target} reply: ${reply}")
+        failed += 1
+    }
+}
+
+unsafe do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut listener = threads.spawn(()serve)
+    sleep_ms(300)
+
+    check("/search?q=a%20b+c%26d", "count=1 [q]=<a b c&d>", passed, failed)
+    check("/search?flag&b=2", "count=2 [flag]=<> [b]=<2>", passed, failed)
+    check("/search?a=1&flag", "count=2 [flag]=<> [a]=<1>", passed, failed)
+    check("/search?na%6De=x&t=1&t=2", "count=2 [name]=<x> [t]=<1>", passed, failed)
+    check("/search?&&a=1&", "count=1 [a]=<1>", passed, failed)
+    check("/search?bad=%zz&a=1&q=%4", "count=1 [a]=<1>", passed, failed)
+    check("/users/J%C3%BCrgen%20K", "path=</users/Jürgen K> name=<Jürgen K>", passed, failed)
+    check("/users/a+b", "name=<a+b>", passed, failed)
+    check("/users/a%2Fb", "path=</users/a/b> name=<a/b>", passed, failed)
+    check("/caf%C3%A9", "accented", passed, failed)
+    check("/users%2Fa", "404 Not Found", passed, failed)
+    check("/users/%zz", "400 Bad Request", passed, failed)
+    check("/users/%4", "400 Bad Request", passed, failed)
+    check("/users/a%00b", "400 Bad Request", passed, failed)
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

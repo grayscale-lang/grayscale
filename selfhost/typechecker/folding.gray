@@ -12,6 +12,7 @@
 import @arrays, @strconv, @strings
 import "../ast/ast"
 import "../lexer/token"
+import "./scope"
 
 const LITERAL_LIMBS i64 = 10
 
@@ -334,10 +335,17 @@ const ConstantTable struct {
     names [string]
     values [LiteralValue]
     typed_as string
+    // The scope names are being read from
+    current_scope ^scope.Scope
 }
 
+// A local binding hides a file-scope const of the same name.
 fn constant_table_find(table ^ConstantTable, name string) -> i64 {
     if table == nil { return -1 }
+    if table^.current_scope != nil {
+        local_symbol = scope.scope_lookup_function_local(table^.current_scope, name)
+        if local_symbol != nil { return local_symbol^.constant_index - 1 }
+    }
     for index in range(0, len(table^.names)) {
         if table^.names[index] == name { return index }
     }

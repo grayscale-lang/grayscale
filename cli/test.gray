@@ -12,6 +12,9 @@
  * Everything else the binary prints is passed through. The nonce keeps test
  * output that happens to contain "GRAYTEST ..." from forging protocol lines.
  *
+ * --filter reaches the binary in GRAY_TEST_FILTER: it runs only the tests
+ * whose name contains that text.
+ *
  * Author:  Marshall A Burns <marshallbcodes@gmail.com>
  * GitHub: @SchoolyB
  * Copyright (c) 2026-Present Marshall A Burns
@@ -24,6 +27,7 @@ import "./commands"
 import "./sources"
 import "./test_markers"
 import "./compiler"
+import "./define"
 
 const PASS_PREFIX string = "GRAYTEST PASS "
 const FAIL_PREFIX string = "GRAYTEST FAIL "
@@ -38,12 +42,23 @@ const TestResult struct {
 }
 
 // run_tests is the gray test command: it returns the exit status. The path
-// arguments are expanded as for gray fmt and gray doc.
-do run_tests(invocation args.Invocation) -> i64 {
+// arguments are expanded as for gray fmt and gray doc. defines are the -define
+// overrides applied to every test binary.
+do run_tests(invocation args.Invocation, defines [string]) -> i64 {
     colored bool = !commands.flag_is_set(invocation, "no-color")
+    filtered bool = args.was_given(invocation, "filter")
+    filter string = args.flag_text(invocation, "filter", "")
+    if filtered && filter == "" {
+        eprintln("error: --filter requires a non-empty value")
+        return 1
+    }
 
     files, args_ok = collect_test_files(invocation.positional)
     if len(files) == 0 {
+        if filtered {
+            println(no_match_message(filter))
+            return 1
+        }
         println("No #test functions found.")
         if !args_ok {
             return 1
@@ -64,6 +79,12 @@ do run_tests(invocation args.Invocation) -> i64 {
     }
 
     nonce string = new_protocol_nonce()
+    // Without --filter an inherited value must not hide tests.
+    if filtered {
+        os.set_env("GRAY_TEST_FILTER", filter)
+    } otherwise {
+        os.unset_env("GRAY_TEST_FILTER")
+    }
     mut total_pass i64 = 0
     mut total_fail i64 = 0
     mut build_failed bool = false
@@ -72,7 +93,7 @@ do run_tests(invocation args.Invocation) -> i64 {
     for index in range(0, len(files)) {
         file string = files[index]
         binary_path string = path.join_parts({temp_directory, "t${index}${executable_suffix()}"})
-        build_output, build_ok = build_test_binary(grayc_path, file, binary_path)
+        build_output, build_ok = build_test_binary(grayc_path, file, binary_path, defines)
         if !build_ok {
             println("\n  ${paint(colored, "1", file)}")
             build_failed = true
@@ -90,6 +111,10 @@ do run_tests(invocation args.Invocation) -> i64 {
         // A file whose markers sit on non-functions compiles to a runner with
         // no tests. It isn't a test file, so don't report it as an empty entry.
         if len(results) == 0 {
+            // Under --filter a file with no matching test is not listed.
+            if filtered {
+                continue
+            }
             arrays.append(no_test_files, file)
             continue
         }
@@ -120,6 +145,11 @@ do run_tests(invocation args.Invocation) -> i64 {
         }
     }
 
+    if filtered && total_pass + total_fail == 0 {
+        println("\n${no_match_message(filter)}")
+        return 1
+    }
+
     // Files that passed the prescan but hold no real #test functions.
     if len(no_test_files) > 0 && total_pass + total_fail == 0 && !build_failed {
         println("No #test functions found.")
@@ -145,6 +175,11 @@ do run_tests(invocation args.Invocation) -> i64 {
     return 0
 }
 
+// no_match_message is what gray test reports when --filter selects nothing.
+do no_match_message(filter string) -> string {
+    return "No tests match '${filter}'."
+}
+
 // collect_test_files resolves the path arguments to the .gray files that hold
 // a #test marker. No arguments means "recursively from the current directory".
 // ok is false when an argument could not be used.
@@ -167,8 +202,13 @@ do collect_test_files(paths [string]) -> ([string], bool) {
 // build_test_binary compiles file to binary_path with `grayc build --test`. On
 // failure it returns the compiler's output so the caller can show the
 // diagnostics.
-do build_test_binary(grayc_path string, file string, binary_path string) -> (string, bool) {
-    build_result, launch_err = os.exec(grayc_path, {"build", "--test", "--no-color", "-o", binary_path, file})
+do build_test_binary(grayc_path string, file string, binary_path string, defines [string]) -> (string, bool) {
+    mut build_args [string] = {"build", "--test", "--no-color", "-o", binary_path}
+    for_each define_arg in define.define_args(defines) {
+        arrays.append(build_args, define_arg)
+    }
+    arrays.append(build_args, file)
+    build_result, launch_err = os.exec(grayc_path, build_args)
     if launch_err != nil {
         return launch_err.message, false
     }

@@ -1,0 +1,120 @@
+/*
+ * Test: a panic in a handler or middleware ends only that request, which is
+ * answered 500, and the server keeps answering
+ */
+
+import @net
+import @server
+import @strings
+import @threads
+
+const TEST_PORT i64 = 47243
+
+do item_at(index i64) -> string {
+    mut items [string] = {"first"}
+    return items[index]
+}
+
+do index_route(req HttpRequest) -> HttpResponse {
+    // Panics inside a loop in a called function, with their scratch arenas live
+    for i in range(0, 3) {
+        mut text string = "${item_at(i)}"
+        println(text)
+    }
+    return server.text(200, "unreached")
+}
+
+do panic_route(req HttpRequest) -> HttpResponse {
+    panic("boom")
+    return server.text(200, "unreached")
+}
+
+do assert_route(req HttpRequest) -> HttpResponse {
+    assert(len(req.path) == 0, "path is not empty")
+    return server.text(200, "unreached")
+}
+
+do header_route(req HttpRequest) -> HttpResponse {
+    mut response HttpResponse = server.text(200, "unreached")
+    response.headers["X-Bad"] = "a\r\nb"
+    return response
+}
+
+do health_route(req HttpRequest) -> HttpResponse {
+    return server.text(200, "healthy")
+}
+
+do failing_middleware(req ^HttpRequest, resp ^HttpResponse) {
+    if req^.path == "/middleware" {
+        panic("middleware boom")
+    }
+}
+
+do serve() {
+    mut router = server.add_router()
+    server.add_route(router, "GET", "/index", ()index_route)
+    server.add_route(router, "GET", "/panic", ()panic_route)
+    server.add_route(router, "GET", "/assert", ()assert_route)
+    server.add_route(router, "GET", "/header", ()header_route)
+    server.add_route(router, "GET", "/middleware", ()health_route)
+    server.add_route(router, "GET", "/health", ()health_route)
+    server.add_middleware(router, ()failing_middleware)
+    server.listen(router, TEST_PORT, "127.0.0.1")
+}
+
+do fetch(route string) -> string {
+    mut conn, _ = net.connect("127.0.0.1", TEST_PORT)
+    mut _, _ = net.send(conn, "GET ${route} HTTP/1.1\r\nHost: x\r\n\r\n")
+    mut reply, _ = net.receive(conn, 65536)
+    net.close(conn)
+    return reply
+}
+
+// The header that panicked must not reach the client
+do check_not_sent(reply string, &passed i64, &failed i64) {
+    if strings.contains(reply, "X-Bad") {
+        println("  [FAIL] injected header was sent: ${reply}")
+        failed += 1
+    } otherwise {
+        println("  [PASS] injected header not sent")
+        passed += 1
+    }
+}
+
+unsafe do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut listener = threads.spawn(()serve)
+    sleep_ms(300)
+
+    mut paths [string] = {"/index", "/panic", "/assert", "/header", "/middleware"}
+    for_each route in paths {
+        mut reply string = fetch(route)
+        if strings.contains(reply, "500 Internal Server Error") {
+            println("  [PASS] ${route} answered 500")
+            passed += 1
+        } otherwise {
+            println("  [FAIL] ${route} reply: ${reply}")
+            failed += 1
+        }
+    }
+
+    check_not_sent(fetch("/header"), passed, failed)
+
+    mut after string = fetch("/health")
+    if strings.contains(after, "200 OK") {
+        println("  [PASS] server still answering")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] reply: ${after}")
+        failed += 1
+    }
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

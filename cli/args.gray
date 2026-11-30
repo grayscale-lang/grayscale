@@ -104,6 +104,12 @@ do bool_flag(name string, shorthand string, usage string) -> FlagSpec {
     return FlagSpec{name: name, shorthand: shorthand, is_bool: true, usage: usage, default_value: "", hidden: false, values: {}}
 }
 
+// has_long_name reports whether flag has a "--" spelling. A flag whose name is
+// its shorthand is spelled only with "-".
+do has_long_name(flag FlagSpec) -> bool {
+    return flag.name != flag.shorthand
+}
+
 do last_word(text string) -> string {
     parts [string] = strings.split(text, " ")
     return parts[len(parts) - 1]
@@ -148,7 +154,7 @@ do build_commands() -> [CommandSpec] {
     build.completer = .SOURCE
     mut verbose_flag FlagSpec = bool_flag("verbose", "v", "Show compilation commands")
     verbose_flag.hidden = true
-    build.flags = arrays.concat({string_flag("output", "o", OUTPUT_USAGE, ""), verbose_flag, bool_flag("emit-c", "", "Emit generated C source to a file (no binary). Uses -o for output path, or defaults to <input>.c"), bool_flag("time", "", "Show compilation timing")}, compiler_flags(true))
+    build.flags = arrays.concat({string_flag("output", "o", OUTPUT_USAGE, ""), verbose_flag, bool_flag("emit-c", "", "Emit generated C source to a file (no binary). Uses -o for output path, or defaults to <input>.c"), bool_flag("time", "", "Show compilation timing"), bool_flag("g", "g", "Build for a debugger (no optimization)")}, compiler_flags(true))
     arrays.append(commands, build)
 
     mut check CommandSpec = new_command("check", "[file.gray | file.grayscale | directory | directory/...]", "Type-check a file or project without compiling", args_text.LONG_CHECK, .ONE_EXACT)
@@ -156,7 +162,7 @@ do build_commands() -> [CommandSpec] {
     check.usage = "<file.gray | directory>"
     check.example = "main.gray"
     check.completer = .SOURCE
-    check.flags = compiler_flags(true)
+    check.flags = arrays.concat({bool_flag("json", "", "Print diagnostics as a JSON document on stdout")}, compiler_flags(true))
     arrays.append(commands, check)
 
     mut completion CommandSpec = new_command("completion", "", "Generate the autocompletion script for the specified shell", args_text.LONG_COMPLETION, .ARBITRARY)
@@ -191,12 +197,12 @@ do build_commands() -> [CommandSpec] {
     doc.flags = {string_flag("output", "o", "Path to write generated markdown", "DOCS.md")}
     arrays.append(commands, doc)
 
-    mut fmt_spec CommandSpec = new_command("fmt", "<path>", "Format Grayscale source files", args_text.LONG_FMT, .ONE_OR_MORE)
+    mut fmt_spec CommandSpec = new_command("fmt", "(<path> | --stdin)", "Format Grayscale source files", args_text.LONG_FMT, .ONE_OR_MORE)
     fmt_spec.requires = "a <path>"
     fmt_spec.usage = "<path>"
     fmt_spec.example = "./..."
     fmt_spec.completer = .SOURCE
-    fmt_spec.flags = {bool_flag("check", "", "Exit non-zero if any file would change; don't modify files")}
+    fmt_spec.flags = {bool_flag("check", "", "Exit non-zero if any file would change; don't modify files"), bool_flag("stdin", "", "Format standard input and print the result; takes no path")}
     arrays.append(commands, fmt_spec)
 
     mut help CommandSpec = new_command("help", "[command]", "Help about any command", args_text.LONG_HELP, .ARBITRARY)
@@ -210,7 +216,7 @@ do build_commands() -> [CommandSpec] {
     install_spec.example = "\"grayscale: v0.11.5\""
     commands[len(commands) - 1] = install_spec
 
-    mut man CommandSpec = new_command("man", "[name]", "Show documentation for a builtin or stdlib function", args_text.LONG_MAN, .MAX_ONE)
+    mut man CommandSpec = new_command("man", "[name]", "Show documentation for builtins, stdlib, the language, and error codes", args_text.LONG_MAN, .MAX_ONE)
     man.completer = .MAN
     arrays.append(commands, man)
 
@@ -226,7 +232,7 @@ do build_commands() -> [CommandSpec] {
 
     mut test CommandSpec = new_command("test", "[path...]", "Compile and run #test functions", args_text.LONG_TEST, .ARBITRARY)
     test.completer = .SOURCE
-    test.flags = {bool_flag("no-color", "", NO_COLOR_USAGE)}
+    test.flags = {string_flag("filter", "", "Run only the tests whose name contains `text`", ""), bool_flag("no-color", "", NO_COLOR_USAGE)}
     arrays.append(commands, test)
 
     mut update CommandSpec = new_command("update", "", "Check for updates and upgrade Grayscale", args_text.LONG_UPDATE, .NO_ARGS_UNLESS_CONFIRM)
@@ -319,7 +325,7 @@ do is_available(commands [CommandSpec], spec CommandSpec) -> bool {
 
 do find_long_flag(spec CommandSpec, name string) -> (FlagSpec, bool) {
     for_each flag in spec.flags {
-        if flag.name == name {
+        if flag.name == name && has_long_name(flag) {
             return flag, true
         }
     }
@@ -453,6 +459,9 @@ do parse_bool(text string) -> (bool, bool) {
 
 // flag_display is how an error names a flag.
 do flag_display(flag FlagSpec) -> string {
+    if !has_long_name(flag) {
+        return "-${flag.shorthand}"
+    }
     if flag.shorthand != "" {
         return "-${flag.shorthand}, --${flag.name}"
     }
@@ -563,6 +572,12 @@ do parse_flags(spec CommandSpec, args [string]) -> (ParsedFlags, Error) {
 }
 
 // validate_args applies the command's positional-argument rule.
+// unknown_command_error is the error for a word that names no subcommand of
+// program_path.
+do unknown_command_error(word string, program_path string) -> Error {
+    return error(.InvalidInput, "unknown command \"${word}\" for \"${program_path}\"")
+}
+
 do validate_args(spec CommandSpec, parsed ParsedFlags) -> Error {
     count i64 = len(parsed.positional)
     program_path string = "gray"
@@ -575,7 +590,7 @@ do validate_args(spec CommandSpec, parsed ParsedFlags) -> Error {
         }
         is .NO_ARGS {
             if count > 0 {
-                return error(.InvalidInput, "unknown command \"${parsed.positional[0]}\" for \"${program_path}\"")
+                return unknown_command_error(parsed.positional[0], program_path)
             }
         }
         is .MAX_ONE {
@@ -589,7 +604,7 @@ do validate_args(spec CommandSpec, parsed ParsedFlags) -> Error {
                     return error(.InvalidInput, "accepts at most 1 arg(s), received ${count}")
                 }
             } or count > 0 {
-                return error(.InvalidInput, "unknown command \"${parsed.positional[0]}\" for \"${program_path}\"")
+                return unknown_command_error(parsed.positional[0], program_path)
             }
         }
         is .ONE_EXACT {
@@ -601,7 +616,9 @@ do validate_args(spec CommandSpec, parsed ParsedFlags) -> Error {
             }
         }
         is .ONE_OR_MORE {
-            if count == 0 {
+            // gray fmt --stdin reads its source from stdin, so it needs no path.
+            reads_stdin bool = maps.contains_key(parsed.flag_values, "stdin") && parsed.flag_values["stdin"] == "true"
+            if count == 0 && !reads_stdin {
                 return error(.InvalidInput, "error: ${program_path} requires ${spec.requires}\n  usage:   ${program_path} ${spec.usage}\n  example: ${program_path} ${spec.example}")
             }
         }
@@ -626,7 +643,9 @@ do flag_usages(flags [FlagSpec]) -> string {
     mut widest i64 = 0
     for_each flag in visible {
         mut head string = "      --${flag.name}"
-        if flag.shorthand != "" {
+        if !has_long_name(flag) {
+            head = "  -${flag.shorthand}"
+        } or flag.shorthand != "" {
             head = "  -${flag.shorthand}, --${flag.name}"
         }
         mut usage string = flag.usage
@@ -843,7 +862,7 @@ do flag_name_candidates(flag FlagSpec, to_complete string) -> [string] {
         return found
     }
     long_name string = "--${flag.name}"
-    if strings.starts_with(long_name, to_complete) {
+    if has_long_name(flag) && strings.starts_with(long_name, to_complete) {
         arrays.append(found, "${long_name}\t${flag.usage}")
     }
     if flag.shorthand != "" && strings.starts_with("-${flag.shorthand}", to_complete) {
@@ -1042,6 +1061,11 @@ do parse_args(argv [string], man_names [string]) -> ParseResult {
         return ParseResult{handled: true, exit_code: 0, invocation: invocation}
     }
     if !spec.runnable {
+        // Its only positional words are subcommands it does not have.
+        if len(parsed.positional) > 0 {
+            eprintln(unknown_command_error(parsed.positional[0], "gray ${command_path}").message)
+            return ParseResult{handled: true, exit_code: 1, invocation: invocation}
+        }
         print(help_text(commands, spec))
         return ParseResult{handled: true, exit_code: 0, invocation: invocation}
     }
@@ -1052,7 +1076,15 @@ do parse_args(argv [string], man_names [string]) -> ParseResult {
     }
 
     if command_path == "help" {
-        help_path, _ = find_target(commands, parsed.positional)
+        help_path, unknown_words = find_target(commands, parsed.positional)
+        if len(unknown_words) > 0 {
+            mut program_path string = "gray"
+            if help_path != "" {
+                program_path = "gray ${help_path}"
+            }
+            eprintln(unknown_command_error(unknown_words[0], program_path).message)
+            return ParseResult{handled: true, exit_code: 1, invocation: invocation}
+        }
         print(help_text(commands, find_command(commands, help_path)))
         return ParseResult{handled: true, exit_code: 0, invocation: invocation}
     }

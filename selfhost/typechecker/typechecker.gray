@@ -32,6 +32,8 @@ const ANALYSIS_IN_PROGRESS i64 = 1
 const ANALYSIS_DONE i64 = 2
 // The longest alias chain followed before it is taken to be a cycle.
 const MAX_ALIAS_CHAIN i64 = 32
+// The levels a struct or tagged enum may span
+const MAX_TYPE_NESTING i64 = 64
 // The deepest type spelled out when showing a type in a message.
 const MAX_TYPE_DISPLAY_DEPTH i64 = 8
 // A suggestion must be closer than this many edits.
@@ -118,6 +120,8 @@ const FuncSig struct {
     // parameter whose storage its address is stored into
     parameter_escape_into [i64]
     parameter_escape_global_name [string]
+    // Bit j: parameter i's address is stored into parameter j's storage, for every such j
+    parameter_escape_destinations [i64]
     // When a parameter's global escape is only a forward into an indirect call through one
     // of this function's func-typed parameters: that parameter's index and the argument
     // position of the call; -1 when the escape is anything else
@@ -125,6 +129,8 @@ const FuncSig struct {
     parameter_escape_via_position [i64]
     // The function can return a pointer to a module-level constant
     can_return_const_pointer bool
+    // A module-level variable whose memory a returned value can reach, or ""
+    returned_global_name string
     // Bit i: the function writes through its pointer parameter i
     writes_through_parameter i64
     // Bit i: parameter i reaches an extern call (the callee half of the extern call check)
@@ -642,7 +648,7 @@ fn fold_enum_variant_value(checker ^TypeChecker, program ^ast.AstNode, node ^ast
     } or node^.kind == ast.NodeKind.INDEX_EXPR && node^.index_data^.left^.kind == ast.NodeKind.LABEL {
         declaration = find_file_scope_const(program, node, node^.index_data^.left^.label^.value)
         if declaration == nil || declaration^.var_decl^.value^.kind != ast.NodeKind.ARRAY_VALUE { return nil }
-        index_value, index_is_constant = folding.constant_fold(checker^.const_integers, node^.index_data^.index_expr)
+        index_value, index_is_constant = fold_constant(checker, node^.index_data^.index_expr)
         if !index_is_constant || index_value.is_decimal { return nil }
         index, index_fits = folding.literal_value_as_i64(index_value)
         elements = declaration^.var_decl^.value^.array_value^.elements
@@ -652,7 +658,7 @@ fn fold_enum_variant_value(checker ^TypeChecker, program ^ast.AstNode, node ^ast
         return fold_enum_variant_value(checker, program, element, depth + 1)
     }
     if folding.is_literal_expression(node) { return nil }
-    folded, is_constant = folding.constant_fold(checker^.const_integers, node)
+    folded, is_constant = fold_constant(checker, node)
     if !is_constant || folded.is_decimal || folded.is_too_large { return nil }
     number, fits_i64 = folding.literal_value_as_i64(folded)
     if !fits_i64 || number == -9223372036854775807 - 1 { return nil }
@@ -767,7 +773,7 @@ fn register_decl_enums(checker ^TypeChecker, program ^ast.AstNode) {
                 }
                 if variant_value != nil {
                     if folding.is_literal_expression(variant_value) && !folding.literal_expression_is_decimal(variant_value) {
-                        folded, is_constant = folding.constant_fold(checker^.const_integers, variant_value)
+                        folded, is_constant = fold_constant(checker, variant_value)
                         if is_constant && !folded.is_too_large {
                             as_i64, fits_i64 = folding.literal_value_as_i64(folded)
                             // A value past i64 is reported when the declaration is checked
@@ -984,6 +990,153 @@ fn struct_contains_by_value(checker ^TypeChecker, program ^ast.AstNode, decl ^as
         }
     }
     return false
+}
+
+// --- Type nesting ---
+// Types that reach each other form a group (Tarjan's strongly connected component), whose
+// members can all sit inside one another.
+
+// One struct or tagged enum in the walk that measures type nesting
+const NestingNode struct {
+    // 0 until visited
+    visit_order i64
+    low_link i64
+    // Levels this type spans, set when its group closes
+    depth i64
+    // Deepest arrays and maps leading back into the group
+    internal_levels i64
+    // Deepest path leaving the group
+    exit_levels i64
+    is_open bool
+}
+
+const NestingWalk struct {
+    // Indexed by program statement
+    nodes [NestingNode]
+    // The statement declaring each struct and enum
+    statement_indices map[string:i64]
+    // Statements whose group has not closed
+    open_statements [i64]
+    visit_count i64
+    // The statement that passed the limit, or -1
+    too_deep i64
+}
+
+fn measure_member_nesting(checker ^TypeChecker, program ^ast.AstNode, walk ^NestingWalk, statement_index i64, written string, level i64) {
+    if written == "" || walk^.too_deep >= 0 { return }
+    checker^.current_check_file = program^.program^.stmts[statement_index]^.tok.file
+    mut type_name = written
+    mut containers i64 = 0
+    mut held_index i64 = -1
+    as_long_as type_name != "" && containers <= MAX_TYPE_NESTING {
+        type_name = resolve_type_alias(checker, strip_stdlib_qualifiers(checker, type_name))
+        if strings.starts_with(type_name, "[") {
+            type_name = types.type_from_name(checker^.pool, type_name)^.element_type
+        } or strings.starts_with(type_name, "map[") {
+            type_name = types.type_from_name(checker^.pool, type_name)^.value_type
+        } otherwise {
+            if maps.contains_key(walk^.statement_indices, type_name) { held_index = walk^.statement_indices[type_name] }
+            break
+        }
+        containers += 1
+    }
+    if held_index < 0 {
+        if containers > walk^.nodes[statement_index].exit_levels { walk^.nodes[statement_index].exit_levels = containers }
+        return
+    }
+    if walk^.nodes[held_index].visit_order == 0 {
+        measure_type_nesting(checker, program, walk, held_index, level + 1)
+        if walk^.too_deep >= 0 { return }
+        if walk^.nodes[held_index].is_open && walk^.nodes[held_index].low_link < walk^.nodes[statement_index].low_link {
+            walk^.nodes[statement_index].low_link = walk^.nodes[held_index].low_link
+        }
+    } or walk^.nodes[held_index].is_open && walk^.nodes[held_index].visit_order < walk^.nodes[statement_index].low_link {
+        walk^.nodes[statement_index].low_link = walk^.nodes[held_index].visit_order
+    }
+    if walk^.nodes[held_index].is_open {
+        if containers > walk^.nodes[statement_index].internal_levels { walk^.nodes[statement_index].internal_levels = containers }
+    } or containers + walk^.nodes[held_index].depth > walk^.nodes[statement_index].exit_levels {
+        walk^.nodes[statement_index].exit_levels = containers + walk^.nodes[held_index].depth
+    }
+}
+
+fn measure_type_nesting(checker ^TypeChecker, program ^ast.AstNode, walk ^NestingWalk, statement_index i64, level i64) {
+    if level > MAX_TYPE_NESTING {
+        walk^.too_deep = statement_index
+        return
+    }
+    statement = program^.program^.stmts[statement_index]
+    walk^.visit_count += 1
+    walk^.nodes[statement_index].visit_order = walk^.visit_count
+    walk^.nodes[statement_index].low_link = walk^.visit_count
+    walk^.nodes[statement_index].is_open = true
+    arrays.append(walk^.open_statements, statement_index)
+    if statement^.kind == ast.NodeKind.STRUCT_DECL {
+        for_each field in statement^.struct_decl^.struct_fields {
+            measure_member_nesting(checker, program, walk, statement_index, field.type_name, level)
+        }
+    } otherwise {
+        for_each variant in statement^.enum_decl^.values {
+            for_each payload in variant.payload_types {
+                measure_member_nesting(checker, program, walk, statement_index, payload, level)
+            }
+        }
+    }
+    if walk^.too_deep >= 0 || walk^.nodes[statement_index].low_link != walk^.nodes[statement_index].visit_order { return }
+
+    mut first i64 = len(walk^.open_statements) - 1
+    as_long_as walk^.open_statements[first] != statement_index { first -= 1 }
+    mut members_levels i64 = 0
+    mut exit_levels i64 = 0
+    for position in range(first, len(walk^.open_statements)) {
+        member = walk^.nodes[walk^.open_statements[position]]
+        members_levels += 1 + member.internal_levels
+        if member.exit_levels > exit_levels { exit_levels = member.exit_levels }
+    }
+    as_long_as len(walk^.open_statements) > first {
+        member_index = arrays.remove_last(walk^.open_statements)
+        walk^.nodes[member_index].depth = members_levels + exit_levels
+        walk^.nodes[member_index].is_open = false
+    }
+    if members_levels + exit_levels > MAX_TYPE_NESTING { walk^.too_deep = statement_index }
+}
+
+// E3217: the C emitted to copy or print a value nests once per level, so the levels a struct
+// or tagged enum may span are bounded. Reports the first declaration found past the limit.
+fn check_type_nesting(checker ^TypeChecker, program ^ast.AstNode) {
+    walk = new(NestingWalk)
+    walk^.too_deep = -1
+    stmts = program^.program^.stmts
+    for statement_index in range(0, len(stmts)) {
+        arrays.append(walk^.nodes, NestingNode{})
+        statement = stmts[statement_index]
+        mut declared_name = ""
+        if statement^.kind == ast.NodeKind.STRUCT_DECL {
+            declared_name = statement^.struct_decl^.name
+        } or statement^.kind == ast.NodeKind.ENUM_DECL {
+            declared_name = statement^.enum_decl^.name
+        }
+        if declared_name != "" && !maps.contains_key(walk^.statement_indices, declared_name) { walk^.statement_indices[declared_name] = statement_index }
+    }
+    saved_check_file = checker^.current_check_file
+    for statement_index in range(0, len(stmts)) {
+        if walk^.too_deep >= 0 { break }
+        statement = stmts[statement_index]
+        holds_types = statement^.kind == ast.NodeKind.STRUCT_DECL || (statement^.kind == ast.NodeKind.ENUM_DECL && statement^.enum_decl^.is_tagged)
+        if holds_types && walk^.nodes[statement_index].visit_order == 0 { measure_type_nesting(checker, program, walk, statement_index, 1) }
+    }
+    if walk^.too_deep >= 0 {
+        statement = stmts[walk^.too_deep]
+        checker^.current_check_file = statement^.tok.file
+        mut display = ""
+        if statement^.kind == ast.NodeKind.STRUCT_DECL {
+            display = struct_display_name_for(statement)
+        } otherwise {
+            display = enum_display_name_for(statement)
+        }
+        add_diagnostic(checker, "E3217", error_registry.registry_message_formatted("E3217", {display, "${MAX_TYPE_NESTING}"}), statement^.tok.file, statement^.tok.line, statement^.tok.col)
+    }
+    checker^.current_check_file = saved_check_file
 }
 
 // Recursively validate that every named type inside a field's type string
@@ -2168,7 +2321,7 @@ fn operator_display_name(operator token.TokenKind) -> string {
 // whether the expression folded, and whether a step overflowed or the value
 // does not fit i64.
 fn fold_const_integer(checker ^TypeChecker, node ^ast.AstNode) -> (i64, bool, bool) {
-    folded, is_constant = folding.constant_fold(checker^.const_integers, node)
+    folded, is_constant = fold_constant(checker, node)
     if !is_constant || folded.is_decimal { return 0, false, false }
     if folded.is_too_large { return 0, false, true }
     value, fits = folding.literal_value_as_i64(folded)
@@ -2594,7 +2747,7 @@ fn resolve_expression(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayTyp
 // and whether it is a constant.
 #[discard]
 fn literal_take_type(checker ^TypeChecker, node ^ast.AstNode, taken ^types.GrayType) -> (folding.LiteralValue, bool) {
-    value, is_constant = folding.constant_fold(checker^.const_integers, node)
+    value, is_constant = fold_constant(checker, node)
     if checker^.suppress_type_writes { return value, is_constant }
     node^.resolved_type = types.type_display_name(taken)
     node^.is_literal_typed = true
@@ -2735,7 +2888,7 @@ fn constant_case_key(checker ^TypeChecker, node ^ast.AstNode) -> string {
             return ""
         }
         default {
-            folded, is_constant = folding.constant_fold(checker^.const_integers, node)
+            folded, is_constant = fold_constant(checker, node)
             if !is_constant || folded.is_too_large { return "" }
             return "n:${folding.literal_text(folded)}"
         }
@@ -6933,6 +7086,39 @@ fn bind_mem_pointer(checker ^TypeChecker, symbol ^scope.Symbol, value ^ast.AstNo
     }
 }
 
+// Whether a write to `name` here sits in a branch or loop body that `name` outlives,
+// so what it held before may still be there afterwards.
+fn binding_may_not_run(checker ^TypeChecker, name string) -> bool {
+    return checker^.branch_entry_scope_depth > 0 && symbol_scope_depth(checker, name) <= checker^.branch_entry_scope_depth
+}
+
+// Tracks a @mem pointer that a stdlib call stores into a container, on the container's
+// field_mem_arena. An insert keeps the elements already there, so the earliest binding
+// stays; arrays.clear and arrays.fill drop them.
+fn apply_container_mem_call(checker ^TypeChecker, call ^ast.AstNode) {
+    callee = call^.call^.function
+    if callee == nil || callee^.kind != ast.NodeKind.MEMBER_EXPR || callee^.member^.object^.kind != ast.NodeKind.LABEL { return }
+    if len(call^.call^.args) == 0 || resolve_import_alias(checker, callee^.member^.object^.label^.value) != "arrays" { return }
+    value_index, container_index = container_sink_arguments(checker, call)
+    is_clear = callee^.member^.member == "clear"
+    if value_index < 0 && !is_clear { return }
+    mut container ^ast.AstNode = call^.call^.args[0]
+    if value_index >= 0 { container = call^.call^.args[container_index] }
+    root = assignment_target_root_name(container)
+    if root == "" { return }
+    symbol = scope.scope_lookup(checker^.current_scope, root)
+    if symbol == nil { return }
+    if (is_clear || callee^.member^.member == "fill") && container^.kind == ast.NodeKind.LABEL && !binding_may_not_run(checker, root) {
+        symbol^.field_mem_arena = ""
+    }
+    if value_index < 0 || symbol^.field_mem_arena != "" || len(call^.call^.args) <= value_index { return }
+    arena, epoch, _, is_bound = mem_pointer_in_expression(checker, call^.call^.args[value_index])
+    if is_bound {
+        symbol^.field_mem_arena = arena
+        symbol^.field_mem_epoch = epoch
+    }
+}
+
 // Records an arena handle identity on a freshly bound symbol: a fresh
 // `mut a = mem.arena(n)`, or an alias of an existing handle (`mut b mem.Arena = a`,
 // `mut h ^mem.Arena = addr(a)`, `mut b = holder.a`).
@@ -7497,7 +7683,11 @@ fn check_call_escape(checker ^TypeChecker, node ^ast.AstNode) {
         }
     }
 
+    apply_container_mem_call(checker, node)
     value_index, container_index = container_sink_arguments(checker, node)
+    if value_index >= 0 && len(arguments) > value_index && len(arguments) > container_index {
+        propagate_caller_memory(checker, escape_root_name(arguments[container_index]), arguments[value_index])
+    }
     if value_index >= 0 && len(arguments) > value_index && len(arguments) > container_index && !reported[value_index] {
         destination_root = assignment_target_root_name(arguments[container_index])
         mut destination_depth i64 = 0
@@ -7547,6 +7737,9 @@ fn check_call_escape(checker ^TypeChecker, node ^ast.AstNode) {
                 add_diagnostic(checker, "E5064", error_registry.registry_message("E5064"), node^.tok.file, node^.tok.line, node^.tok.col)
                 opaque = false
             }
+        } otherwise {
+            // The checker does not track which function a field holds
+            opaque = call_target_is_function_field(checker, nil, nil, node)
         }
         if opaque {
             for index in range(0, len(arguments)) {
@@ -7574,8 +7767,6 @@ fn check_call_escape(checker ^TypeChecker, node ^ast.AstNode) {
             check_mem_escape(checker, argument, argument)
             continue
         }
-        mut sink_depth i64 = 0
-        mut sink_name string = original_name
         mut via_global_name = ""
         if parameter_escape == ESCAPE_GLOBAL && signature^.parameter_escape_via_function[index] >= 0 {
             // The escape is only a forward into an indirect call through one of the callee's
@@ -7595,36 +7786,56 @@ fn check_call_escape(checker ^TypeChecker, node ^ast.AstNode) {
         }
         if parameter_escape == ESCAPE_GLOBAL {
             // A global outlives the program, so only an origin local to this function escapes it
+            mut sink_depth i64 = 0
             if checker^.current_function_scope_depth > 0 { sink_depth = checker^.current_function_scope_depth - 1 }
-            sink_name = signature^.parameter_escape_global_name[index]
+            mut sink_name string = signature^.parameter_escape_global_name[index]
             if via_global_name != "" { sink_name = via_global_name }
             if sink_name == "" { sink_name = "a global" }
-        } otherwise {
-            mut destination_root string = ""
-            // The destination is the memory an `addr(x)` / `raw(x)` argument points at, so
-            // its lifetime is x's
-            if parameter_escape < len(arguments) { destination_root = assignment_target_root_name(unwrap_address_argument(arguments[parameter_escape])) }
-            if destination_root != "" {
-                sink_depth = symbol_scope_depth(checker, destination_root)
-                sink_name = destination_root
+            if origin_depth > sink_depth {
+                add_diagnostic(checker, "E3163", error_registry.registry_message_formatted("E3163", {sink_name, original_name}), argument^.tok.file, argument^.tok.line, argument^.tok.col)
             }
+            continue
         }
-        if origin_depth > sink_depth {
-            add_diagnostic(checker, "E3163", error_registry.registry_message_formatted("E3163", {sink_name, original_name}), argument^.tok.file, argument^.tok.line, argument^.tok.col)
-        } or parameter_escape != ESCAPE_GLOBAL {
-            // The destination now holds the address, so returning or storing it carries the
-            // address out of scope, as a direct `heap^.next = addr(local)` does
-            mut recorded_root string = ""
-            if parameter_escape < len(arguments) { recorded_root = assignment_target_root_name(unwrap_address_argument(arguments[parameter_escape])) }
-            if recorded_root != "" {
-                destination_symbol = scope.scope_lookup(checker^.current_scope, recorded_root)
-                if destination_symbol != nil && origin_depth > destination_symbol^.field_origin_depth {
-                    destination_symbol^.field_origin_depth = origin_depth
-                    destination_symbol^.field_origin_name = original_name
-                }
-            }
+        for receiver in range(0, len(arguments)) {
+            if receiver >= MAX_TRACKED_PARAMETERS { break }
+            if signature^.parameter_escape_destinations[index] bit_and (1 bit_shift_left receiver) == 0 { continue }
+            if report_escape_into_argument(checker, argument, arguments[receiver], origin_depth, original_name) { break }
         }
     }
+}
+
+// A callee stores the address `argument`, of origin `origin_depth`, into the memory
+// `receiver` gives it. Reports it when that memory outlives the address; otherwise the
+// receiving local now carries the address.
+fn report_escape_into_argument(checker ^TypeChecker, argument ^ast.AstNode, receiver ^ast.AstNode, origin_depth i64, original_name string) -> bool {
+    // The memory an `addr(x)` / `raw(x)` argument points at is x itself
+    place = unwrap_address_argument(receiver)
+    // Caller memory outlives every local of this function, parameters at the same scope
+    // depth included: a `&` parameter or what it holds, and what a pointer parameter
+    // points at
+    mut outlives_locals bool = assign_target_outlives_locals(checker, place)
+    if !outlives_locals && place == receiver && type_can_hold_pointer(const_walk_expression_type(checker, receiver)) {
+        outlives_locals = pointee_outlives_locals(checker, receiver)
+    }
+    root = assignment_target_root_name(place)
+    mut sink_depth i64 = 0
+    if root != "" { sink_depth = symbol_scope_depth(checker, root) }
+    if origin_depth > sink_depth || (outlives_locals && origin_depth >= checker^.current_function_scope_depth) {
+        mut sink_name string = escape_root_name(place)
+        if sink_name == "" { sink_name = original_name }
+        add_diagnostic(checker, "E3163", error_registry.registry_message_formatted("E3163", {sink_name, original_name}), argument^.tok.file, argument^.tok.line, argument^.tok.col)
+        return true
+    }
+    // The destination now holds the address, so returning or storing it carries the
+    // address out of scope, as a direct `heap^.next = addr(local)` does
+    if root != "" {
+        destination_symbol = scope.scope_lookup(checker^.current_scope, root)
+        if destination_symbol != nil && origin_depth > destination_symbol^.field_origin_depth {
+            destination_symbol^.field_origin_depth = origin_depth
+            destination_symbol^.field_origin_name = original_name
+        }
+    }
+    return false
 }
 
 // For a stdlib call that stores one argument into a container argument
@@ -7635,8 +7846,8 @@ fn container_sink_arguments(checker ^TypeChecker, call ^ast.AstNode) -> (i64, i6
     if callee == nil || callee^.kind != ast.NodeKind.MEMBER_EXPR || callee^.member^.object^.kind != ast.NodeKind.LABEL { return -1, -1 }
     if resolve_import_alias(checker, callee^.member^.object^.label^.value) != "arrays" { return -1, -1 }
     member_name = callee^.member^.member
-    if member_name == "append" || member_name == "prepend" { return 1, 0 }
-    if member_name == "insert_at" || member_name == "fill" { return 2, 0 }
+    if member_name == "append" || member_name == "prepend" || member_name == "fill" { return 1, 0 }
+    if member_name == "insert_at" { return 2, 0 }
     return -1, -1
 }
 
@@ -8924,6 +9135,9 @@ fn expression_contains_call(node ^ast.AstNode) -> bool {
             if callee != nil && callee^.kind == ast.NodeKind.LABEL {
                 name = callee^.label^.value
                 if name == "embed" || name == "here" || name == "new" || name == "ref" || name == "copy" || name == "addr" || name == "raw" || name == "make_size" || name == "len" || name == "type_of" || name == "size_of" {
+                    for_each argument in node^.call^.args {
+                        if expression_contains_call(argument) { return true }
+                    }
                     return false
                 }
             }
@@ -9181,6 +9395,7 @@ fn resolve_array_size_text(checker ^TypeChecker, type_text string, file string, 
     if dot > 0 {
         lookup_name = "${resolve_import_alias(checker, strings.slice(size_text, 0, dot))}_${strings.slice(size_text, dot + 1, len(size_text))}"
     }
+    checker^.const_integers^.current_scope = checker^.current_scope
     index = folding.constant_table_find(checker^.const_integers, lookup_name)
     if index < 0 {
         add_diagnostic(checker, "E3125", error_registry.registry_message_formatted("E3125", {size_text}), file, line, col)
@@ -9427,8 +9642,6 @@ fn check_variable_declaration(checker ^TypeChecker, node ^ast.AstNode) {
         add_diagnostic(checker, "W1005", "typed blank identifier; '_' doesn't need a type annotation, use 'mut _ = <expr>' instead", node^.tok.file, node^.tok.line, node^.tok.col)
     }
 
-    check_const_integer_value(checker, node)
-
     // A composite type is not hashable as a map key (enums are integer-backed)
     if declared^.kind == types.TypeKind.MAP && declared^.key_type != "" {
         key_type_name = resolve_type_alias(checker, declared^.key_type)
@@ -9452,12 +9665,29 @@ fn check_variable_declaration(checker ^TypeChecker, node ^ast.AstNode) {
         }
     }
     declare_variable_symbol(checker, node, declared)
+    // after the declaration: a local const's value is held by its symbol
+    check_const_integer_value(checker, node)
 }
 
-// Records a const integer's folded value for later folding.
+// `node` folded to a constant, its names read from the current scope.
+fn fold_constant(checker ^TypeChecker, node ^ast.AstNode) -> (folding.LiteralValue, bool) {
+    checker^.const_integers^.current_scope = checker^.current_scope
+    folded, is_constant = folding.constant_fold(checker^.const_integers, node)
+    return folded, is_constant
+}
+
+// Records a const integer's folded value for later folding. A file-scope const is found by its
+// name; a function-local one only through its symbol.
 fn register_const_integer(checker ^TypeChecker, name string, value folding.LiteralValue) {
-    arrays.append(checker^.const_integers^.names, name)
+    is_local = checker^.current_scope^.parent != nil
+    mut table_name = name
+    if is_local { table_name = "" }
+    arrays.append(checker^.const_integers^.names, table_name)
     arrays.append(checker^.const_integers^.values, value)
+    if is_local {
+        symbol = scope.scope_lookup_local(checker^.current_scope, name)
+        if symbol != nil { symbol^.constant_index = len(checker^.const_integers^.values) }
+    }
 }
 
 // Tracks a const integer's value for constant folding in later declarations and
@@ -9466,7 +9696,7 @@ fn check_const_integer_value(checker ^TypeChecker, node ^ast.AstNode) {
     variable_data = node^.var_decl
     if variable_data^.is_mutable || variable_data^.type_name == "" || variable_data^.value == nil || folding.integer_type_bits(variable_data^.type_name) == 0 { return }
     checker^.const_integers^.typed_as = variable_data^.type_name
-    folded, is_constant = folding.constant_fold(checker^.const_integers, variable_data^.value)
+    folded, is_constant = fold_constant(checker, variable_data^.value)
     checker^.const_integers^.typed_as = ""
     if !is_constant || folded.is_decimal { return }
     if !folded.is_too_large {
@@ -9483,7 +9713,7 @@ fn register_file_scope_const_integers(checker ^TypeChecker, program ^ast.AstNode
         variable_data = statement^.var_decl
         if variable_data^.is_mutable || variable_data^.is_synthetic || variable_data^.type_name == "" || variable_data^.value == nil { continue }
         if folding.integer_type_bits(variable_data^.type_name) == 0 { continue }
-        folded, is_constant = folding.constant_fold(checker^.const_integers, variable_data^.value)
+        folded, is_constant = fold_constant(checker, variable_data^.value)
         if is_constant && !folded.is_decimal && !folded.is_too_large {
             register_const_integer(checker, variable_data^.name, folded)
         }
@@ -9625,6 +9855,7 @@ fn record_parameter_escape(signature ^FuncSig, bits i64, destination i64, global
     for index in range(0, len(signature^.param_types)) {
         if index >= MAX_TRACKED_PARAMETERS { break }
         if bits bit_and (1 bit_shift_left index) == 0 { continue }
+        if destination >= 0 { signature^.parameter_escape_destinations[index] = signature^.parameter_escape_destinations[index] bit_or (1 bit_shift_left destination) }
         if signature^.parameter_escape_into[index] == ESCAPE_NONE || destination == ESCAPE_GLOBAL {
             signature^.parameter_escape_into[index] = destination
             if destination == ESCAPE_GLOBAL { signature^.parameter_escape_global_name[index] = global_name }
@@ -9648,6 +9879,249 @@ fn record_parameter_escape_via_function(signature ^FuncSig, bits i64, function_p
             signature^.parameter_escape_into[index] = ESCAPE_GLOBAL
             signature^.parameter_escape_via_function[index] = -1
         }
+    }
+}
+
+// The locals already traced back toward a parameter, each followed once, and a module-level
+// variable whose memory one of them reaches, or "".
+const AliasTrace struct {
+    names [string]
+    global_name string
+}
+
+// The symbol `name` is declared as at module level, or nil.
+fn module_level_symbol(checker ^TypeChecker, name string) -> ^scope.Symbol {
+    if !is_module_level_variable(checker, name) { return nil }
+    return scope.scope_lookup_local(checker^.global_scope, name)
+}
+
+// True when `root`, read in the current scope, is a module-level variable and not a local
+// that hides one.
+fn is_global_root(checker ^TypeChecker, root string) -> bool {
+    symbol = module_level_symbol(checker, root)
+    return symbol != nil && scope.scope_lookup(checker^.current_scope, root) == symbol
+}
+
+// True when `root`, written in `body`, names a module-level variable.
+fn names_global_in_function(checker ^TypeChecker, signature ^FuncSig, body ^ast.AstNode, root string) -> bool {
+    return escape_destination_for_root(checker, signature, root, body) == ESCAPE_GLOBAL
+}
+
+// The type of `place`. With no `signature` a name is read from the current scope; with one,
+// from the declarations of `body` alone, for a summary walk. nil when it cannot be told.
+// `depth` bounds a chain of locals initialised from each other.
+fn declared_place_type(checker ^TypeChecker, signature ^FuncSig, body ^ast.AstNode, place ^ast.AstNode, depth i64) -> ^types.GrayType {
+    if place == nil || depth > MAX_TRACKED_PARAMETERS { return nil }
+    if place^.kind == ast.NodeKind.LABEL {
+        name = place^.label^.value
+        if signature == nil {
+            symbol = scope.scope_lookup(checker^.current_scope, name)
+            if symbol == nil { return nil }
+            return symbol^.sym_type
+        }
+        index = parameter_index_of(signature, name)
+        if index >= 0 { return checker_type_from_name(checker, signature^.decl^.params[index].type_name) }
+        initializer = local_initializer(body, name)
+        if initializer != nil { return declared_place_type(checker, signature, body, initializer, depth + 1) }
+        if declared_in_subtree(body, name) { return nil }
+        symbol = module_level_symbol(checker, name)
+        if symbol == nil { return nil }
+        return symbol^.sym_type
+    }
+    if place^.kind == ast.NodeKind.STRUCT_VALUE { return checker_type_from_name(checker, place^.struct_value^.name) }
+    if place^.kind == ast.NodeKind.NEW_EXPR { return checker_type_from_name(checker, "^${place^.new_expr^.type_name}") }
+    if place^.kind == ast.NodeKind.CALL_EXPR {
+        mut callee ^FuncSig = nil
+        if signature == nil { callee = resolve_call_signature(checker, place) } otherwise { callee = resolve_call_signature_in_body(checker, body, place) }
+        if callee == nil || len(callee^.return_types) == 0 { return nil }
+        return callee^.return_types[0]
+    }
+    if place^.kind == ast.NodeKind.MEMBER_EXPR {
+        base = declared_place_type(checker, signature, body, place^.member^.object, depth + 1)
+        if base == nil { return nil }
+        if base^.kind == types.TypeKind.POINTER { return struct_field_type(checker, base^.element_type, place^.member^.member) }
+        if base^.kind == types.TypeKind.STRUCT { return struct_field_type(checker, base^.name, place^.member^.member) }
+        return nil
+    }
+    if place^.kind == ast.NodeKind.INDEX_EXPR {
+        base = declared_place_type(checker, signature, body, place^.index_data^.left, depth + 1)
+        if base == nil { return nil }
+        if base^.kind == types.TypeKind.ARRAY { return checker_type_from_name(checker, base^.element_type) }
+        if base^.kind == types.TypeKind.MAP { return checker_type_from_name(checker, base^.value_type) }
+        return nil
+    }
+    if place^.kind == ast.NodeKind.POSTFIX_EXPR && place^.postfix^.op == token.TokenKind.CARET {
+        base = declared_place_type(checker, signature, body, place^.postfix^.left, depth + 1)
+        if base == nil || base^.kind != types.TypeKind.POINTER { return nil }
+        return checker_type_from_name(checker, base^.element_type)
+    }
+    return nil
+}
+
+// True when `call` calls the value of a struct's func field. With a `signature` (a summary
+// walk) a receiver whose type cannot be told counts when any struct has a func field of that
+// name.
+fn call_target_is_function_field(checker ^TypeChecker, signature ^FuncSig, body ^ast.AstNode, call ^ast.AstNode) -> bool {
+    function_node = call^.call^.function
+    if function_node == nil || function_node^.kind != ast.NodeKind.MEMBER_EXPR { return false }
+    object = function_node^.member^.object
+    member = function_node^.member^.member
+    base = declared_place_type(checker, signature, body, object, 0)
+    if base != nil && base^.kind != types.TypeKind.UNKNOWN {
+        mut struct_name string = ""
+        if base^.kind == types.TypeKind.POINTER { struct_name = base^.element_type }
+        if base^.kind == types.TypeKind.STRUCT { struct_name = base^.name }
+        return struct_name != "" && struct_field_type(checker, struct_name, member)^.kind == types.TypeKind.FUNCTION
+    }
+    if signature == nil { return false }
+    root = escape_root_name(object)
+    if root == "" || (!declared_in_subtree(body, root) && module_level_symbol(checker, root) == nil) { return false }
+    for_each struct_name, _ in checker^.structs {
+        if struct_field_type(checker, struct_name, member)^.kind == types.TypeKind.FUNCTION { return true }
+    }
+    return false
+}
+
+// The parameters whose memory a pointer bound from `value` can reach.
+fn value_pointer_parameter_bits(checker ^TypeChecker, signature ^FuncSig, body ^ast.AstNode, value ^ast.AstNode, &trace AliasTrace) -> i64 {
+    if value == nil { return 0 }
+    mut bits i64 = 0
+    when value^.kind {
+        is ast.NodeKind.CALL_EXPR {
+            function_node = value^.call^.function
+            if function_node != nil && function_node^.kind == ast.NodeKind.LABEL && len(value^.call^.args) == 1 {
+                name = function_node^.label^.value
+                takes_address = name == "addr" || name == "raw" || name == "ref"
+                if takes_address || name == "copy" {
+                    addressed = escape_root_name(value^.call^.args[0])
+                    if takes_address && names_global_in_function(checker, signature, body, addressed) { trace.global_name = addressed }
+                    return value_pointer_parameter_bits(checker, signature, body, value^.call^.args[0], trace)
+                }
+            }
+            callee = resolve_call_signature_in_body(checker, body, value)
+            if callee == signature { return 0 }
+            if callee != nil { ensure_escape_summary(checker, callee) }
+            if callee != nil && callee^.returned_global_name != "" { trace.global_name = callee^.returned_global_name }
+            // A variant or stdlib call has no summary: any argument may be in it
+            for index in range(0, len(value^.call^.args)) {
+                if index >= MAX_TRACKED_PARAMETERS { break }
+                if callee == nil || callee^.returns_parameter_address bit_and (1 bit_shift_left index) != 0 {
+                    bits = bits bit_or value_pointer_parameter_bits(checker, signature, body, value^.call^.args[index], trace)
+                }
+            }
+            return bits
+        }
+        is ast.NodeKind.STRUCT_VALUE {
+            for_each field_value in value^.struct_value^.field_values { bits = bits bit_or value_pointer_parameter_bits(checker, signature, body, field_value, trace) }
+            return bits
+        }
+        is ast.NodeKind.ARRAY_VALUE {
+            for_each element in value^.array_value^.elements { bits = bits bit_or value_pointer_parameter_bits(checker, signature, body, element, trace) }
+            return bits
+        }
+        is ast.NodeKind.MAP_VALUE {
+            for_each element in value^.map_value^.values { bits = bits bit_or value_pointer_parameter_bits(checker, signature, body, element, trace) }
+            return bits
+        }
+        default {
+            root = escape_root_name(value)
+            if root == "" { return 0 }
+            index = parameter_index_of(signature, root)
+            if index >= 0 && index < MAX_TRACKED_PARAMETERS { return 1 bit_shift_left index }
+            // A pointer read out of a global points into memory that outlives every call
+            if names_global_in_function(checker, signature, body, root) {
+                value_type = declared_place_type(checker, signature, body, value, 0)
+                if value_type != nil && value_type^.kind == types.TypeKind.POINTER { trace.global_name = root }
+            }
+            return local_pointer_parameter_bits(checker, signature, body, root, trace)
+        }
+    }
+}
+
+// The parameters whose memory the local `name` can reach through any value `node`
+// binds to it.
+fn bound_parameter_bits(checker ^TypeChecker, signature ^FuncSig, body ^ast.AstNode, node ^ast.AstNode, name string, &trace AliasTrace) -> i64 {
+    if node == nil { return 0 }
+    mut bits i64 = 0
+    when node^.kind {
+        is ast.NodeKind.VAR_DECL {
+            if node^.var_decl^.name == name { bits = value_pointer_parameter_bits(checker, signature, body, node^.var_decl^.value, trace) }
+        }
+        is ast.NodeKind.ASSIGN_STMT {
+            if escape_root_name(node^.assign^.target) == name { bits = value_pointer_parameter_bits(checker, signature, body, node^.assign^.value, trace) }
+        }
+        is ast.NodeKind.EXPR_STMT { bits = bound_parameter_bits(checker, signature, body, node^.expr_stmt^.expr, name, trace) }
+        is ast.NodeKind.CALL_EXPR {
+            value_index, container_index = container_sink_arguments(checker, node)
+            if value_index >= 0 && len(node^.call^.args) > value_index && len(node^.call^.args) > container_index && escape_root_name(node^.call^.args[container_index]) == name {
+                bits = value_pointer_parameter_bits(checker, signature, body, node^.call^.args[value_index], trace)
+            }
+        }
+        is ast.NodeKind.BLOCK_STMT {
+            for_each statement in node^.block^.stmts { bits = bits bit_or bound_parameter_bits(checker, signature, body, statement, name, trace) }
+        }
+        is ast.NodeKind.IF_STMT {
+            bits = bound_parameter_bits(checker, signature, body, node^.if_stmt^.consequence, name, trace) bit_or bound_parameter_bits(checker, signature, body, node^.if_stmt^.alternative, name, trace)
+        }
+        is ast.NodeKind.WHEN_STMT {
+            for_each case_entry in node^.when_stmt^.cases {
+                for_each pattern in case_entry.values {
+                    if pattern == nil || pattern^.kind != ast.NodeKind.WHEN_PATTERN { continue }
+                    for_each binding in pattern^.when_pattern^.bindings {
+                        if binding == name { bits = bits bit_or value_pointer_parameter_bits(checker, signature, body, node^.when_stmt^.value, trace) }
+                    }
+                }
+                bits = bits bit_or bound_parameter_bits(checker, signature, body, case_entry.body, name, trace)
+            }
+            bits = bits bit_or bound_parameter_bits(checker, signature, body, node^.when_stmt^.default_body, name, trace)
+        }
+        is ast.NodeKind.FOR_STMT { bits = bound_parameter_bits(checker, signature, body, node^.for_stmt^.body, name, trace) }
+        is ast.NodeKind.FOR_EACH_STMT {
+            if node^.for_each_stmt^.var_name == name { bits = value_pointer_parameter_bits(checker, signature, body, node^.for_each_stmt^.collection, trace) }
+            bits = bits bit_or bound_parameter_bits(checker, signature, body, node^.for_each_stmt^.body, name, trace)
+        }
+        is ast.NodeKind.WHILE_STMT { bits = bound_parameter_bits(checker, signature, body, node^.while_stmt^.body, name, trace) }
+        is ast.NodeKind.LOOP_STMT { bits = bound_parameter_bits(checker, signature, body, node^.loop_stmt^.body, name, trace) }
+        // These kinds bind nothing
+        // If a new NodeKind needs handling here, add a branch for it above
+        default { bits = 0 }
+    }
+    return bits
+}
+
+// bound_parameter_bits() over the whole body, once per local.
+fn local_pointer_parameter_bits(checker ^TypeChecker, signature ^FuncSig, body ^ast.AstNode, name string, &trace AliasTrace) -> i64 {
+    for_each seen in trace.names {
+        if seen == name { return 0 }
+    }
+    arrays.append(trace.names, name)
+    return bound_parameter_bits(checker, signature, body, body, name, trace)
+}
+
+// Records that the parameters in `bits` have their address stored into `place`.
+// `through_pointer` is true when the store goes through the place's root rather
+// than rebinding it, so a local pointer into a parameter's memory stands for
+// that parameter.
+fn record_escape_into_place(checker ^TypeChecker, signature ^FuncSig, place ^ast.AstNode, through_pointer bool, body ^ast.AstNode, bits i64) {
+    if bits == 0 { return }
+    // `addr(GLOBAL)` as the receiver stores into the global itself
+    mut receiver ^ast.AstNode = place
+    addressed = unwrap_address_argument(place)
+    if addressed != place && names_global_in_function(checker, signature, body, escape_root_name(addressed)) { receiver = addressed }
+    root = escape_root_name(receiver)
+    destination = escape_destination_for_root(checker, signature, root, body)
+    if destination != ESCAPE_NONE {
+        mut global_name string = ""
+        if destination == ESCAPE_GLOBAL { global_name = root }
+        record_parameter_escape(signature, bits, destination, global_name)
+        return
+    }
+    if !through_pointer || root == "" { return }
+    mut trace AliasTrace = AliasTrace{names: {}, global_name: ""}
+    reached = local_pointer_parameter_bits(checker, signature, body, root, trace)
+    if trace.global_name != "" { record_parameter_escape(signature, bits, ESCAPE_GLOBAL, trace.global_name) }
+    for index in range(0, MAX_TRACKED_PARAMETERS) {
+        if reached bit_and (1 bit_shift_left index) != 0 { record_parameter_escape(signature, bits, index, "") }
     }
 }
 
@@ -9921,25 +10395,14 @@ fn escape_walk(checker ^TypeChecker, signature ^FuncSig, body ^ast.AstNode, node
     when node^.kind {
         is ast.NodeKind.ASSIGN_STMT {
             signature^.writes_through_parameter = signature^.writes_through_parameter bit_or write_target_parameter_bit(signature, body, node^.assign^.target)
-            target_root = escape_root_name(node^.assign^.target)
-            destination = escape_destination_for_root(checker, signature, target_root, body)
-            if destination != ESCAPE_NONE {
-                mut global_name string = ""
-                if destination == ESCAPE_GLOBAL { global_name = target_root }
-                record_parameter_escape(signature, return_expression_parameter_bits(checker, signature, node^.assign^.value), destination, global_name)
-            }
+            record_escape_into_place(checker, signature, node^.assign^.target, node^.assign^.target^.kind != ast.NodeKind.LABEL, body, return_expression_parameter_bits(checker, signature, node^.assign^.value))
             escape_walk(checker, signature, body, node^.assign^.value)
         }
         is ast.NodeKind.CALL_EXPR {
             value_index, container_index = container_sink_arguments(checker, node)
             if value_index >= 0 && len(node^.call^.args) > value_index && len(node^.call^.args) > container_index {
-                container_root = escape_root_name(node^.call^.args[container_index])
-                destination = escape_destination_for_root(checker, signature, container_root, body)
-                if destination != ESCAPE_NONE {
-                    mut global_name string = ""
-                    if destination == ESCAPE_GLOBAL { global_name = container_root }
-                    record_parameter_escape(signature, return_expression_parameter_bits(checker, signature, node^.call^.args[value_index]), destination, global_name)
-                }
+                container = node^.call^.args[container_index]
+                record_escape_into_place(checker, signature, container, container^.kind != ast.NodeKind.LABEL, body, return_expression_parameter_bits(checker, signature, node^.call^.args[value_index]))
             }
             // A parameter's address reaching an extern.f() call right here in this body
             if node^.call^.function != nil && node^.call^.function^.kind == ast.NodeKind.MEMBER_EXPR && ast.ast_member_qualifier(node^.call^.function) == "extern" {
@@ -9979,13 +10442,11 @@ fn escape_walk(checker ^TypeChecker, signature ^FuncSig, body ^ast.AstNode, node
                     if bits == 0 { continue }
                     if callee_destination == ESCAPE_GLOBAL {
                         record_parameter_escape(signature, bits, ESCAPE_GLOBAL, callee^.parameter_escape_global_name[index])
-                    } or callee_destination < len(node^.call^.args) {
-                        destination_root = escape_root_name(node^.call^.args[callee_destination])
-                        destination = escape_destination_for_root(checker, signature, destination_root, body)
-                        if destination != ESCAPE_NONE {
-                            mut global_name string = ""
-                            if destination == ESCAPE_GLOBAL { global_name = destination_root }
-                            record_parameter_escape(signature, bits, destination, global_name)
+                    } otherwise {
+                        for receiver in range(0, len(node^.call^.args)) {
+                            if receiver >= MAX_TRACKED_PARAMETERS { break }
+                            if callee^.parameter_escape_destinations[index] bit_and (1 bit_shift_left receiver) == 0 { continue }
+                            record_escape_into_place(checker, signature, node^.call^.args[receiver], true, body, bits)
                         }
                     }
                 }
@@ -9997,7 +10458,7 @@ fn escape_walk(checker ^TypeChecker, signature ^FuncSig, body ^ast.AstNode, node
                     signature^.passes_parameter_to_extern = signature^.passes_parameter_to_extern bit_or return_expression_parameter_bits(checker, signature, node^.call^.args[index])
                 }
             }
-            if callee == nil && call_target_is_opaque_function(signature, node) {
+            if callee == nil && (call_target_is_opaque_function(signature, node) || call_target_is_function_field(checker, signature, body, node)) {
                 // An indirect call may forward any pointer argument anywhere
                 function_parameter = call_function_typed_parameter_index(signature, node)
                 for index in range(0, len(node^.call^.args)) {
@@ -10039,6 +10500,9 @@ fn escape_walk(checker ^TypeChecker, signature ^FuncSig, body ^ast.AstNode, node
         is ast.NodeKind.RETURN_STMT {
             for_each value in node^.return_stmt^.values {
                 if return_expression_points_to_const(checker, signature, body, value) { signature^.can_return_const_pointer = true }
+                mut trace AliasTrace = AliasTrace{names: {}, global_name: ""}
+                _ = value_pointer_parameter_bits(checker, signature, body, value, trace)
+                if trace.global_name != "" { signature^.returned_global_name = trace.global_name }
                 escape_walk(checker, signature, body, value)
             }
         }
@@ -10056,11 +10520,13 @@ fn ensure_escape_summary(checker ^TypeChecker, signature ^FuncSig) {
     signature^.escape_state = ANALYSIS_IN_PROGRESS
     signature^.returns_parameter_address = 0
     signature^.can_return_const_pointer = false
+    signature^.returned_global_name = ""
     signature^.passes_parameter_to_extern = 0
     signature^.writes_through_parameter = 0
     for _ in range(0, len(signature^.param_types)) {
         arrays.append(signature^.parameter_escape_into, ESCAPE_NONE)
         arrays.append(signature^.parameter_escape_global_name, "")
+        arrays.append(signature^.parameter_escape_destinations, 0)
         arrays.append(signature^.parameter_escape_via_function, -1)
         arrays.append(signature^.parameter_escape_via_position, 0)
     }
@@ -10466,6 +10932,7 @@ fn record_symbol_origin(checker ^TypeChecker, symbol ^scope.Symbol, initializer 
     origin_depth, origin_name = pointer_origin_of(checker, initializer)
     symbol^.origin_depth = origin_depth
     symbol^.origin_name = origin_name
+    symbol^.points_to_caller_memory = value_reaches_caller_memory(checker, initializer)
     field_depth, field_name = container_literal_origin(checker, initializer)
     symbol^.field_origin_depth = field_depth
     symbol^.field_origin_name = field_name
@@ -10475,10 +10942,20 @@ fn record_symbol_origin(checker ^TypeChecker, symbol ^scope.Symbol, initializer 
 // through a parameter: a mutable-reference parameter, or a write through a
 // pointer parameter.
 fn assign_target_outlives_locals(checker ^TypeChecker, target ^ast.AstNode) -> bool {
+    return place_outlives_locals(checker, target, false)
+}
+
+// True when `pointer`, read as a pointer value, reaches memory the caller owns:
+// what it points at outlives every local of this function.
+fn pointee_outlives_locals(checker ^TypeChecker, pointer ^ast.AstNode) -> bool {
+    return place_outlives_locals(checker, pointer, true)
+}
+
+fn place_outlives_locals(checker ^TypeChecker, target ^ast.AstNode, is_dereferenced bool) -> bool {
     function_node = checker^.current_function
     if function_node == nil || function_node^.kind != ast.NodeKind.FUNC_DECL || target == nil { return false }
     mut base ^ast.AstNode = target
-    mut through_deref bool = false
+    mut through_deref bool = is_dereferenced
     as_long_as base != nil {
         if base^.kind == ast.NodeKind.MEMBER_EXPR {
             // `.` on a pointer reads through it exactly as `^.` does
@@ -10495,13 +10972,96 @@ fn assign_target_outlives_locals(checker ^TypeChecker, target ^ast.AstNode) -> b
     }
     if base == nil || base^.kind != ast.NodeKind.LABEL { return false }
     root = base^.label^.value
+    local_symbol = scope.scope_lookup(checker^.current_scope, root)
+    if local_symbol != nil && local_symbol^.points_to_caller_memory { return through_deref || local_symbol^.is_ref }
     for_each parameter in function_node^.func_decl^.params {
         if parameter.name != root { continue }
         if parameter.is_mutable { return true }
-        if through_deref { return checker_type_from_name(checker, parameter.type_name)^.kind == types.TypeKind.POINTER }
-        return false
+        // Any pointer a parameter holds, a by-value struct's or array's included, came
+        // from the caller
+        return through_deref
     }
     return false
+}
+
+// True when a value of `value_type` is, or can hold, a pointer.
+fn type_can_hold_pointer(value_type ^types.GrayType) -> bool {
+    if value_type == nil { return true }
+    kind = value_type^.kind
+    return kind == types.TypeKind.POINTER || kind == types.TypeKind.STRUCT || kind == types.TypeKind.ARRAY || kind == types.TypeKind.MAP || kind == types.TypeKind.ENUM || kind == types.TypeKind.UNKNOWN
+}
+
+fn any_value_reaches_caller_memory(checker ^TypeChecker, values [^ast.AstNode]) -> bool {
+    for_each value in values {
+        if value_reaches_caller_memory(checker, value) { return true }
+    }
+    return false
+}
+
+// True when binding `value` to a local gives it a pointer into memory the caller owns: a
+// parameter's pointer or a copy of one, a pointer read through one, the address of a place
+// reached through one, or a literal, variant or call result holding any of those.
+fn value_reaches_caller_memory(checker ^TypeChecker, value ^ast.AstNode) -> bool {
+    if value == nil { return false }
+    when value^.kind {
+        is ast.NodeKind.STRUCT_VALUE { return any_value_reaches_caller_memory(checker, value^.struct_value^.field_values) }
+        is ast.NodeKind.ARRAY_VALUE { return any_value_reaches_caller_memory(checker, value^.array_value^.elements) }
+        is ast.NodeKind.MAP_VALUE { return any_value_reaches_caller_memory(checker, value^.map_value^.keys) || any_value_reaches_caller_memory(checker, value^.map_value^.values) }
+        is ast.NodeKind.CALL_EXPR {
+            callee = value^.call^.function
+            if callee != nil && callee^.kind == ast.NodeKind.LABEL && len(value^.call^.args) == 1 {
+                name = callee^.label^.value
+                if name == "addr" || name == "raw" || name == "ref" { return assign_target_outlives_locals(checker, value^.call^.args[0]) || is_global_root(checker, escape_root_name(value^.call^.args[0])) }
+                if name == "copy" { return value_reaches_caller_memory(checker, value^.call^.args[0]) }
+            }
+            if is_tagged_enum_variant_call(checker, value) { return any_value_reaches_caller_memory(checker, value^.call^.args) }
+            signature = resolve_call_signature(checker, value)
+            // A stdlib call has no summary: a result that can hold a pointer is assumed to
+            // be read out of its arguments
+            if signature == nil { return type_can_hold_pointer(const_walk_expression_type(checker, value)) && any_value_reaches_caller_memory(checker, value^.call^.args) }
+            ensure_escape_summary(checker, signature)
+            if signature^.returned_global_name != "" { return true }
+            for index in range(0, len(value^.call^.args)) {
+                if index >= MAX_TRACKED_PARAMETERS { break }
+                if signature^.returns_parameter_address bit_and (1 bit_shift_left index) != 0 && value_reaches_caller_memory(checker, value^.call^.args[index]) { return true }
+            }
+            return false
+        }
+        default {
+            // Only a variable's value: `Color.RED` names a type
+            root = escape_root_name(value)
+            return root != "" && scope.scope_lookup(checker^.current_scope, root) != nil && type_can_hold_pointer(const_walk_expression_type(checker, value)) && (is_global_root(checker, root) || pointee_outlives_locals(checker, value))
+        }
+    }
+}
+
+// `holder` now holds a pointer into the caller's memory, if `value` does.
+fn propagate_caller_memory(checker ^TypeChecker, holder string, value ^ast.AstNode) {
+    if holder == "" { return }
+    symbol = scope.scope_lookup(checker^.current_scope, holder)
+    if symbol != nil && value_reaches_caller_memory(checker, value) { symbol^.points_to_caller_memory = true }
+}
+
+// A later pass of a loop sees what an earlier one assigned, so a local the body points
+// into the caller's memory does so from the top of the body.
+fn premark_loop_caller_memory(checker ^TypeChecker, loop_node ^ast.AstNode) {
+    function_node = checker^.current_function
+    if function_node == nil || function_node^.kind != ast.NodeKind.FUNC_DECL { return }
+    mut signature ^FuncSig = nil
+    for_each _, candidate in checker^.funcs {
+        if candidate^.decl == function_node^.func_decl { signature = candidate }
+    }
+    if signature == nil { return }
+    mut current ^scope.Scope = checker^.current_scope
+    as_long_as current != nil && current^.depth + 1 >= checker^.current_function_scope_depth {
+        for_each name, symbol in current^.symbols {
+            if symbol^.points_to_caller_memory || !type_can_hold_pointer(symbol^.sym_type) { continue }
+            mut trace AliasTrace = AliasTrace{names: {}, global_name: ""}
+            bits = bound_parameter_bits(checker, signature, function_node^.func_decl^.body, loop_node, name, trace)
+            if bits != 0 || trace.global_name != "" { symbol^.points_to_caller_memory = true }
+        }
+        current = current^.parent
+    }
 }
 
 // Assignment: implicit declaration (`x = expr` for an unknown `x`), const-target writes, string
@@ -10763,6 +11323,7 @@ fn check_assign_statement(checker ^TypeChecker, node ^ast.AstNode) {
         if arena_target_symbol != nil {
             arena_target_symbol^.mem_arena = ""
             arena_target_symbol^.arena_identifier = ""
+            if !binding_may_not_run(checker, target_name) { arena_target_symbol^.field_mem_arena = "" }
             bind_mem_pointer(checker, arena_target_symbol, ad^.value)
             bind_arena_handle(checker, arena_target_symbol, ad^.value, target_name)
         }
@@ -10802,15 +11363,20 @@ fn check_assignment_escape(checker ^TypeChecker, node ^ast.AstNode, target ^ast.
         } otherwise {
             pointer_symbol = scope.scope_lookup(checker^.current_scope, pointer_name)
             direct_depth, _ = pointer_origin_of(checker, ad^.value)
-            may_keep_earlier_origin = pointer_symbol != nil && checker^.branch_entry_scope_depth > 0 && symbol_scope_depth(checker, pointer_name) <= checker^.branch_entry_scope_depth && pointer_symbol^.origin_depth > direct_depth
+            may_not_run = pointer_symbol != nil && checker^.branch_entry_scope_depth > 0 && symbol_scope_depth(checker, pointer_name) <= checker^.branch_entry_scope_depth
+            may_keep_earlier_origin = may_not_run && pointer_symbol^.origin_depth > direct_depth
+            reaches_caller = value_reaches_caller_memory(checker, ad^.value)
+            did_reach_caller = may_not_run && pointer_symbol^.points_to_caller_memory
             if !may_keep_earlier_origin {
                 record_symbol_origin(checker, pointer_symbol, ad^.value)
             }
+            if pointer_symbol != nil { pointer_symbol^.points_to_caller_memory = reaches_caller || did_reach_caller }
         }
         return
     }
     if target^.kind != ast.NodeKind.MEMBER_EXPR && target^.kind != ast.NodeKind.INDEX_EXPR { return }
     root = assignment_target_root_name(target)
+    propagate_caller_memory(checker, escape_root_name(target), ad^.value)
     if root != "" {
         origin_depth, origin_name = expression_origin(checker, ad^.value)
         root_depth = symbol_scope_depth(checker, root)
@@ -10973,6 +11539,7 @@ fn check_return_statement(checker ^TypeChecker, node ^ast.AstNode) {
         mut slot_expected ^types.GrayType = nil
         if i < len(expected_types) { slot_expected = expected_types[i] }
         checker^.json_parse_target_call = values[i]
+        if slot_expected != nil { reject_non_json_parse_target(checker, node, values[i], slot_expected) }
         arrays.append(value_types, check_expression_as(checker, values[i], slot_expected))
     }
 
@@ -11459,6 +12026,9 @@ fn check_for_each_statement(checker ^TypeChecker, node ^ast.AstNode) {
     if collection_root != "" && fe^.var_name != "" {
         collection_symbol = scope.scope_lookup(outer, collection_root)
         loop_variable_symbol = scope.scope_lookup_local(loop_scope, fe^.var_name)
+        if collection_symbol != nil && loop_variable_symbol != nil {
+            loop_variable_symbol^.points_to_caller_memory = type_can_hold_pointer(loop_variable_symbol^.sym_type) && value_reaches_caller_memory(checker, fe^.collection)
+        }
         if collection_symbol != nil && loop_variable_symbol != nil && collection_symbol^.field_origin_depth != 0 {
             loop_variable_symbol^.origin_depth = collection_symbol^.field_origin_depth
             loop_variable_symbol^.origin_name = collection_symbol^.field_origin_name
@@ -11839,6 +12409,9 @@ fn check_when_statement(checker ^TypeChecker, node ^ast.AstNode) {
                 // A payload read out of a value that holds a pointer to a const-declared
                 // variable is such a pointer
                 propagate_const_source(checker, binding_symbol, wd^.value)
+                if subject_symbol != nil && binding_symbol != nil {
+                    binding_symbol^.points_to_caller_memory = type_can_hold_pointer(binding_symbol^.sym_type) && (subject_symbol^.points_to_caller_memory || is_global_root(checker, subject_root))
+                }
                 if subject_symbol != nil && binding_symbol != nil && subject_symbol^.field_origin_depth != 0 {
                     binding_symbol^.origin_depth = subject_symbol^.field_origin_depth
                     binding_symbol^.origin_name = subject_symbol^.field_origin_name
@@ -12183,6 +12756,9 @@ fn check_statement(checker ^TypeChecker, node ^ast.AstNode) {
     saved_branch_entry_scope_depth = checker^.branch_entry_scope_depth
     if node != nil && (node^.kind == ast.NodeKind.IF_STMT || node^.kind == ast.NodeKind.WHEN_STMT || node^.kind == ast.NodeKind.FOR_STMT || node^.kind == ast.NodeKind.FOR_EACH_STMT || node^.kind == ast.NodeKind.WHILE_STMT || node^.kind == ast.NodeKind.LOOP_STMT) {
         checker^.branch_entry_scope_depth = checker^.current_scope^.depth + 1
+    }
+    if node != nil && (node^.kind == ast.NodeKind.FOR_STMT || node^.kind == ast.NodeKind.FOR_EACH_STMT || node^.kind == ast.NodeKind.WHILE_STMT || node^.kind == ast.NodeKind.LOOP_STMT) {
+        premark_loop_caller_memory(checker, node)
     }
     check_statement_kind(checker, node)
     checker^.branch_entry_scope_depth = saved_branch_entry_scope_depth
@@ -12806,6 +13382,19 @@ fn set_directory_entry(enabled bool) {
     is_directory_entry = enabled
 }
 
+// Pools every declared struct and enum, so a name resolves to its type before the
+// declaration is registered.
+fn pool_declared_types(checker ^TypeChecker, program ^ast.AstNode) {
+    stmts = program^.program^.stmts
+    for_each statement in stmts {
+        if statement^.kind == ast.NodeKind.STRUCT_DECL {
+            mut _ = types.type_struct(checker^.pool, statement^.struct_decl^.name)
+        } or statement^.kind == ast.NodeKind.ENUM_DECL {
+            mut _ = types.type_enum_type(checker^.pool, statement^.enum_decl^.name)
+        }
+    }
+}
+
 fn typecheck_program(program ^ast.AstNode, is_main_optional bool) -> ^TypeChecker {
     checker = typechecker_create()
     checker^.is_main_optional = is_main_optional
@@ -12813,6 +13402,7 @@ fn typecheck_program(program ^ast.AstNode, is_main_optional bool) -> ^TypeChecke
     register_file_scope_const_integers(checker, program)
     register_decl_imports(checker, program)
     check_using_after_import(checker, program)
+    pool_declared_types(checker, program)
     register_decl_aliases(checker, program)
     register_decl_enums(checker, program)
     register_error_code_set(checker, program)
@@ -12838,6 +13428,7 @@ fn typecheck_program(program ^ast.AstNode, is_main_optional bool) -> ^TypeChecke
             add_diagnostic(checker, "E3132", error_registry.registry_message_formatted("E3132", {undefined_target}), target_alias.file, target_alias.line, target_alias.col)
         }
     }
+    check_type_nesting(checker, program)
     checker^.current_check_file = ""
     check_keyword_alias_consistency(checker, program)
     mut previous_file = ""
@@ -12965,7 +13556,6 @@ fn type_name_is_duplicate(checker ^TypeChecker, program ^ast.AstNode, current ^a
 
 // A #json struct, or an array of one: the targets json.parse() can fill.
 fn type_is_json_struct_or_array(checker ^TypeChecker, target_type ^types.GrayType) -> bool {
-    if target_type^.kind == types.TypeKind.MAP { return true }
     if target_type^.kind == types.TypeKind.STRUCT { return struct_has_json_attribute(checker, target_type^.name) }
     if target_type^.kind == types.TypeKind.ARRAY && target_type^.element_type != "" {
         element_type = checker_type_from_name(checker, target_type^.element_type)

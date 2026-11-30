@@ -1,0 +1,37 @@
+/*
+ * sqlite_query_single_statement.gray - query rejects trailing statements
+ */
+
+import @sqlite
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut db, _ = sqlite.open(":memory:")
+    mut _, _ = sqlite.exec(db, "CREATE TABLE sessions (user TEXT); INSERT INTO sessions VALUES ('mallory')")
+
+    mut rejected_rows, rejected_err = sqlite.query(db, "SELECT 1; DELETE FROM sessions")
+    if len(rejected_rows) == 0 && rejected_err != nil && rejected_err.code == ErrorCode.InvalidInput {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("FAIL: query accepted a second statement")
+    }
+
+    mut rows, err = sqlite.query(db, "SELECT user, ';' AS mark FROM sessions; -- trailing; comment\n ;")
+    if err == nil && len(rows) == 1 && rows[0]["mark"] == ";" {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("FAIL: query rejected a single statement: ${err}")
+    }
+
+    sqlite.close(db)
+
+    println("passed: ${passed}, failed: ${failed}")
+    if failed > 0 {
+        panic("Some tests failed!")
+    }
+    println("ALL TESTS PASSED")
+}

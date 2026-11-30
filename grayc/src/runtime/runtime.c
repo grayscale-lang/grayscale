@@ -8,15 +8,26 @@
  * Licensed under the MIT License. See LICENSE for details.
  */
 
+/* The stack-bounds calls are extensions that _POSIX_C_SOURCE hides. */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#elif defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
+
 #include "runtime.h"
 #include "map.h"
 #include "platform_rt.h"
+#include "atomic.h"
 #include "util/colors.h"
 #include <stdarg.h>
 #include <stdlib.h>
 #include <time.h>
 #include <errno.h>
 #include <pthread.h>
+#if GRAY_RUNTIME_WINDOWS
+#include "win32.h"
+#endif
 
 static inline int panic_use_color(void) {
     return gray_runtime_isatty(gray_runtime_stderr_fileno()) && !getenv("NO_COLOR");
@@ -42,6 +53,7 @@ GrayThreadState *gray_thread_state(void) {
     if (!state) {
         state = (GrayThreadState *)calloc(1, sizeof(GrayThreadState));
         if (!state) abort();
+        state->stack_floor = UINTPTR_MAX;
         pthread_setspecific(gray_thread_state_key, state);
     }
     return state;
@@ -103,9 +115,82 @@ GrayArena *gray_arena_create(size_t initial_size) {
  * it like the root arenas. */
 static size_t gray_arena_cap = 0;
 
+/* --- Recoverable threads ---
+ * A thread that serves one unit of work, such as a server connection, marks
+ * itself recoverable. A panic on it then ends that thread instead of the
+ * process. The capped arenas it creates are tracked until destroyed, so the
+ * ones a panic leaves behind can be released. */
+typedef struct {
+    GrayArena **arenas;
+    int32_t count;
+    int32_t capacity;
+} GrayRecoverableThread;
+
+static pthread_key_t gray_recoverable_key;
+static pthread_once_t gray_recoverable_once = PTHREAD_ONCE_INIT;
+/* Zero until some thread is recoverable, so other programs skip the lookup. */
+static int32_t gray_recoverable_used = 0;
+
+static void gray_recoverable_make_key(void) {
+    pthread_key_create(&gray_recoverable_key, NULL);
+}
+
+static GrayRecoverableThread *gray_recoverable_current(void) {
+    if (!gray_atomic_load32(&gray_recoverable_used)) return NULL;
+    return (GrayRecoverableThread *)pthread_getspecific(gray_recoverable_key);
+}
+
+void gray_recoverable_thread_begin(void) {
+    pthread_once(&gray_recoverable_once, gray_recoverable_make_key);
+    gray_atomic_store32(&gray_recoverable_used, 1);
+    /* Without memory for the record, a panic keeps ending the process. */
+    pthread_setspecific(gray_recoverable_key, calloc(1, sizeof(GrayRecoverableThread)));
+}
+
+void gray_recoverable_thread_release(void) {
+    GrayRecoverableThread *thread = gray_recoverable_current();
+    if (!thread) return;
+    pthread_setspecific(gray_recoverable_key, NULL);
+    for (int32_t i = thread->count - 1; i >= 0; i--) {
+        gray_arena_destroy(thread->arenas[i], __FILE__, __LINE__);
+        free(thread->arenas[i]);
+    }
+    free(thread->arenas);
+    free(thread);
+}
+
+void gray_end_recoverable_thread(void) {
+    if (gray_recoverable_current()) pthread_exit(NULL);
+}
+
+static void gray_recoverable_track(GrayArena *arena) {
+    GrayRecoverableThread *thread = gray_recoverable_current();
+    if (!thread) return;
+    if (thread->count == thread->capacity) {
+        int32_t capacity = thread->capacity ? thread->capacity * 2 : 16;
+        GrayArena **arenas = (GrayArena **)realloc(thread->arenas, sizeof(GrayArena *) * (size_t)capacity);
+        if (!arenas) return; /* untracked: a panic would leak it */
+        thread->arenas = arenas;
+        thread->capacity = capacity;
+    }
+    thread->arenas[thread->count++] = arena;
+}
+
+static void gray_recoverable_untrack(const GrayArena *arena) {
+    GrayRecoverableThread *thread = gray_recoverable_current();
+    if (!thread) return;
+    /* Arenas are destroyed in roughly the reverse order of creation. */
+    for (int32_t i = thread->count - 1; i >= 0; i--) {
+        if (thread->arenas[i] != arena) continue;
+        thread->arenas[i] = thread->arenas[--thread->count];
+        return;
+    }
+}
+
 GrayArena *gray_capped_arena_create(size_t initial_size) {
     GrayArena *arena = gray_arena_create(initial_size);
     arena->maximum_bytes = gray_arena_cap;
+    gray_recoverable_track(arena);
     return arena;
 }
 
@@ -167,6 +252,7 @@ void gray_arena_destroy(GrayArena *arena, const char *file, int line) {
     arena->first = NULL;
     arena->current = NULL;
     arena->is_destroyed = true;
+    gray_recoverable_untrack(arena);
     /* Don't free the arena struct — keep it alive so the destroyed flag
      * can be checked if the user calls destroy again. It will be cleaned
      * up at process exit. */
@@ -371,7 +457,47 @@ void gray_scope_restore(GrayArena *arena, GrayScopeMark mark) {
 #if !defined(__TINYC__)
 _Thread_local int gray_call_depth = 0;
 _Thread_local const char *gray_call_names[GRAY_MAX_CALL_DEPTH + 1];
+_Thread_local uintptr_t gray_stack_floor = UINTPTR_MAX;
 #endif
+
+/* Stack kept free below the floor: room for the frame that passed the check,
+ * the runtime calls it makes, and the panic itself. */
+#define GRAY_STACK_RESERVE (256 * 1024)
+
+/* The floor for the calling thread, or 0 (no check) where its stack bounds
+ * cannot be read. */
+static uintptr_t gray_measure_stack_floor(void) {
+    uintptr_t lowest = 0;
+    size_t size = 0;
+#if GRAY_RUNTIME_WINDOWS
+    MEMORY_BASIC_INFORMATION region;
+    if (!VirtualQuery(&region, &region, sizeof(region))) return 0;
+    lowest = (uintptr_t)region.AllocationBase;
+    size = (uintptr_t)region.BaseAddress + region.RegionSize - lowest;
+#elif defined(__APPLE__)
+    size = pthread_get_stacksize_np(pthread_self());
+    lowest = (uintptr_t)pthread_get_stackaddr_np(pthread_self()) - size;
+#elif defined(__linux__)
+    pthread_attr_t attributes;
+    void *base = NULL;
+    if (pthread_getattr_np(pthread_self(), &attributes) != 0) return 0;
+    int result_code = pthread_attr_getstack(&attributes, &base, &size);
+    pthread_attr_destroy(&attributes);
+    if (result_code != 0) return 0;
+    lowest = (uintptr_t)base;
+#endif
+    if (!lowest) return 0;
+    /* A quarter of a small stack, so most of it stays usable. */
+    size_t reserve = size / 4 < GRAY_STACK_RESERVE ? size / 4 : GRAY_STACK_RESERVE;
+    return lowest + reserve;
+}
+
+void gray_check_stack(uintptr_t frame, const char *file, int line) {
+    if (gray_stack_floor == UINTPTR_MAX) gray_stack_floor = gray_measure_stack_floor();
+    if (frame < gray_stack_floor) {
+        gray_panic_code_at(file, line, "P0181", "stack overflow (%d calls deep)", gray_call_depth);
+    }
+}
 
 /* --- Runtime Init/Shutdown --- */
 
@@ -479,6 +605,7 @@ static _Noreturn void gray_panic_implementation(const char *code, const char *fi
     fprintf(stderr, " %s", use_color ? COLOR_BOLD : "");
     vfprintf(stderr, format, arguments);
     fprintf(stderr, "%s\n", use_color ? COLOR_RESET : "");
+    gray_end_recoverable_thread();
     exit(1);
 }
 

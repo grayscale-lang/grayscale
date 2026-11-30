@@ -1,0 +1,117 @@
+/*
+ * error_docs.gray:  "gray man <code>": looks an error, warning or panic code up
+ * in the ERRORS.md that `make build` generates from the error code registry.
+ *
+ * Author:  Marshall A Burns <marshallbcodes@gmail.com>
+ * GitHub: @SchoolyB
+ * Copyright (c) 2026-Present Marshall A Burns
+ * Licensed under the MIT License. See LICENSE for details.
+ */
+
+import @strings, @arrays
+
+const ERRORS_MARKDOWN string = embed("runtime/ERRORS.md")
+
+// The characters that may stand between '%' and the conversion of a format
+// placeholder: flags, width, precision and length.
+const PLACEHOLDER_MODIFIERS string = "-+#0123456789.*hlzjtL"
+const PLACEHOLDER_CONVERSIONS string = "diouxXeEfgGcsp"
+
+const ErrorDoc struct {
+    code string
+    kind string          // "error", "warning" or "panic"
+    category string
+    message string
+}
+
+// find_error_doc returns the entry for a code, ignoring case. found is false
+// when no such code is registered.
+do find_error_doc(name string) -> (ErrorDoc, bool) {
+    code string = strings.to_upper(name)
+    mut doc ErrorDoc = ErrorDoc{code: code, kind: "", category: "", message: ""}
+    if strings.starts_with(code, "E") {
+        doc.kind = "error"
+    } or strings.starts_with(code, "W") {
+        doc.kind = "warning"
+    } or strings.starts_with(code, "P") {
+        doc.kind = "panic"
+    } otherwise {
+        return doc, false
+    }
+
+    row_prefix string = "| `${code}` | "
+    for_each line in strings.split(ERRORS_MARKDOWN, "\n") {
+        row string = strings.trim_right(line)
+        if !strings.starts_with(row, row_prefix) {
+            continue
+        }
+        cells string = strings.remove_suffix(strings.remove_prefix(row, row_prefix), " |")
+        // The message may itself hold a '|', so only the first separator counts.
+        separator i64 = strings.index_of(cells, " | ")
+        if separator < 0 {
+            continue
+        }
+        doc.category = strings.slice(cells, 0, separator)
+        doc.message = hide_placeholders(decode_escapes(strings.slice(cells, separator + 3, len(cells))))
+        return doc, true
+    }
+    return doc, false
+}
+
+// decode_escapes undoes the C string escapes the registry writes messages with.
+do decode_escapes(text string) -> string {
+    mut pieces [string] = {}
+    mut start i64 = 0
+    mut index i64 = 0
+    as_long_as index + 1 < len(text) {
+        if text[index] != '\\' {
+            index = index + 1
+            continue
+        }
+        next char = text[index + 1]
+        if next != '\\' && next != '"' && next != '\'' {
+            index = index + 2
+            continue
+        }
+        // Drop the backslash; the character after it stands for itself.
+        arrays.append(pieces, strings.slice(text, start, index))
+        start = index + 1
+        index = index + 2
+    }
+    arrays.append(pieces, strings.slice(text, start, len(text)))
+    return strings.join(pieces, "")
+}
+
+// hide_placeholders shows each format placeholder as "..." and "%%" as "%". A
+// '%' that begins neither is kept.
+do hide_placeholders(text string) -> string {
+    mut pieces [string] = {}
+    mut start i64 = 0
+    mut index i64 = 0
+    as_long_as index + 1 < len(text) {
+        if text[index] != '%' {
+            index = index + 1
+            continue
+        }
+        mut replacement string = "%"
+        mut end i64 = index + 2
+        if text[index + 1] != '%' {
+            mut conversion i64 = index + 1
+            as_long_as conversion < len(text) && text[conversion] in PLACEHOLDER_MODIFIERS {
+                conversion = conversion + 1
+            }
+            if conversion >= len(text) || text[conversion] not_in PLACEHOLDER_CONVERSIONS {
+                index = index + 1
+                continue
+            }
+            replacement = "..."
+            end = conversion + 1
+        }
+        arrays.append(pieces, strings.slice(text, start, index))
+        arrays.append(pieces, replacement)
+        start = end
+        index = end
+    }
+    arrays.append(pieces, strings.slice(text, start, len(text)))
+    return strings.join(pieces, "")
+}

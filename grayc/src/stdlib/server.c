@@ -18,15 +18,18 @@
 #include "../runtime/net_rt.h"
 #include <pthread.h>
 #include <time.h>
+#include <errno.h>
 
 #define GRAY_SERVER_BUFFER_SIZE          65536
 #define GRAY_SERVER_REQUEST_ARENA     (64 * 1024)
 #define GRAY_SERVER_CORS_BUFFER_SIZE          512
+#define GRAY_SERVER_ALLOW_BUFFER_SIZE         256
 #define GRAY_ROUTER_INITIAL_CAPACITY       16
 #define GRAY_HTTP_METHOD_BUFFER_SIZE          16
 #define GRAY_HTTP_PATH_BUFFER_SIZE_SERVER     2048
 #define GRAY_SERVER_MAX_CONNECTIONS   1024
 #define GRAY_SERVER_READ_TIMEOUT_MILLISECONDS   30000
+#define GRAY_SERVER_DRAIN_TIMEOUT_MILLISECONDS 1000
 
 static int32_t active_connections = 0;
 
@@ -68,11 +71,18 @@ static GrayArena *get_server_arena(void) {
     return server_arena;
 }
 
+/* realloc that panics instead of returning NULL; a NULL pointer allocates. */
+static void *router_reallocate(void *pointer, size_t size) {
+    void *resized = realloc(pointer, size);
+    if (!resized) gray_panic_code("P0178", "server: out of memory allocating router storage");
+    return resized;
+}
+
 GrayRouter gray_server_router(void) {
     GrayRouter router;
     router.count = 0;
     router.capacity = GRAY_ROUTER_INITIAL_CAPACITY;
-    router.routes = malloc(sizeof(GrayRoute) * router.capacity);
+    router.routes = router_reallocate(NULL, sizeof(GrayRoute) * router.capacity);
     router.cors_origin = NULL;
     router.middlewares = NULL;
     router.middleware_count = 0;
@@ -84,12 +94,7 @@ void gray_server_route(GrayRouter *router, GrayString method, GrayString pattern
                      GrayHttpResponse (*handler)(GrayRequest)) {
     if (router->count >= router->capacity) {
         router->capacity *= 2;
-        void *resized_routes = realloc(router->routes, sizeof(GrayRoute) * router->capacity);
-        if (!resized_routes) {
-            fprintf(stderr, "gray: out of memory\n");
-            exit(1);
-        }
-        router->routes = resized_routes;
+        router->routes = router_reallocate(router->routes, sizeof(GrayRoute) * router->capacity);
     }
     GrayRoute *route = &router->routes[router->count++];
 
@@ -124,12 +129,52 @@ void gray_server_cors(GrayRouter *router, GrayString origin) {
 void gray_server_add_middleware(GrayRouter *router, GrayMiddleware middleware) {
     if (router->middleware_count >= router->middleware_capacity) {
         router->middleware_capacity = router->middleware_capacity == 0 ? 8 : router->middleware_capacity * 2;
-        router->middlewares = realloc(router->middlewares, sizeof(GrayMiddleware) * router->middleware_capacity);
+        router->middlewares = router_reallocate(router->middlewares, sizeof(GrayMiddleware) * router->middleware_capacity);
     }
     router->middlewares[router->middleware_count++] = middleware;
 }
 
-/* Check if a route pattern matches a path, extracting params */
+/* The byte the two hex digits after a '%' name, or -1 if they are not two hex
+ * digits within the text. */
+static int escaped_byte(const char *percent, const char *end) {
+    if (end - percent < 3) return -1;
+    int value = 0;
+    for (int i = 1; i <= 2; i++) {
+        char digit = percent[i];
+        if (digit >= '0' && digit <= '9') value = value * 16 + (digit - '0');
+        else if (digit >= 'a' && digit <= 'f') value = value * 16 + (digit - 'a' + 10);
+        else if (digit >= 'A' && digit <= 'F') value = value * 16 + (digit - 'A' + 10);
+        else return -1;
+    }
+    return value;
+}
+
+/* Percent-decodes `length` bytes of `data` into *decoded. In a query, '+' is
+ * also a space. Returns false on a malformed escape. */
+static bool percent_decode(GrayArena *arena, const char *data, int32_t length, bool plus_is_space,
+                           GrayString *decoded) {
+    char *output = gray_arena_alloc_uninitialized(arena, (size_t)length + 1);
+    int32_t output_length = 0;
+    for (int32_t i = 0; i < length; i++) {
+        char character = data[i];
+        if (character == '%') {
+            int value = escaped_byte(data + i, data + length);
+            if (value < 0) return false;
+            character = (char)value;
+            i += 2;
+        } else if (character == '+' && plus_is_space) {
+            character = ' ';
+        }
+        output[output_length++] = character;
+    }
+    output[output_length] = '\0';
+    *decoded = (GrayString){output, output_length};
+    return true;
+}
+
+/* Check if a route pattern matches a path, extracting params. The path is still
+ * encoded, with every escape well formed, so that an escaped '/' stays inside
+ * its segment. */
 static bool match_route(const char *pattern, const char *path,
                         GrayArena *arena, GrayMap *parameters) {
     const char *pattern_cursor = pattern;
@@ -148,12 +193,22 @@ static bool match_route(const char *pattern, const char *path,
             int32_t value_length = (int32_t)(path_cursor - value_start);
 
             GrayString key = gray_string_new(arena, name_start, name_length);
-            GrayString value = gray_string_new(arena, value_start, value_length);
+            GrayString value;
+            if (!percent_decode(arena, value_start, value_length, false, &value)) return false;
             GRAY_MAP_SET(arena, parameters, &key, &value);
         } else {
-            if (*pattern_cursor != *path_cursor) return false;
+            char path_character = *path_cursor;
+            int consumed = 1;
+            if (path_character == '%') {
+                int escaped = escaped_byte(path_cursor, path_cursor + strlen(path_cursor));
+                /* An escaped '/' is data, never a segment separator. */
+                if (escaped < 0 || escaped == '/') return false;
+                path_character = (char)escaped;
+                consumed = 3;
+            }
+            if (*pattern_cursor != path_character) return false;
             pattern_cursor++;
-            path_cursor++;
+            path_cursor += consumed;
         }
     }
 
@@ -162,6 +217,51 @@ static bool match_route(const char *pattern, const char *path,
     if (*pattern_cursor == '\0' && *path_cursor == '/' && *(path_cursor+1) == '\0') return true;
     if (*path_cursor == '\0' && *pattern_cursor == '/' && *(pattern_cursor+1) == '\0') return true;
     return false;
+}
+
+/* The first route for `method` that matches `path`, or NULL. `parameters` is
+ * left holding that route's path parameters only, and none without a match. */
+static GrayRoute *find_route(GrayRouter *router, const char *method, const char *path,
+                             GrayArena *arena, GrayMap *parameters) {
+    for (int i = 0; i < router->count; i++) {
+        GrayRoute *route = &router->routes[i];
+        if (strcmp(route->method, method) != 0) continue;
+        if (match_route(route->pattern, path, arena, parameters)) return route;
+        gray_map_clear(parameters, __FILE__, __LINE__);
+    }
+    return NULL;
+}
+
+/* Appends `method` to the comma-separated `list` unless it is already there or
+ * does not fit. */
+static void add_allowed_method(char *list, size_t size, const char *method) {
+    size_t method_length = strlen(method);
+    for (const char *entry = list; *entry;) {
+        size_t entry_length = strcspn(entry, ",");
+        if (entry_length == method_length && memcmp(entry, method, method_length) == 0) return;
+        entry += entry_length;
+        entry += strspn(entry, ", ");
+    }
+    size_t used = strlen(list);
+    if (used + method_length + 3 > size) return;
+    snprintf(list + used, size - used, "%s%s", used ? ", " : "", method);
+}
+
+/* Writes the methods `path` accepts into `list`, which is left empty when no
+ * route matches the path. */
+static void allowed_methods(GrayRouter *router, const char *path, GrayArena *arena, char *list, size_t size) {
+    GrayMap unused = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 8, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
+    bool has_get = false;
+    list[0] = '\0';
+    for (int i = 0; i < router->count; i++) {
+        GrayRoute *route = &router->routes[i];
+        if (!match_route(route->pattern, path, arena, &unused)) continue;
+        add_allowed_method(list, size, route->method);
+        if (strcmp(route->method, "GET") == 0) has_get = true;
+    }
+    if (!list[0]) return;
+    if (has_get) add_allowed_method(list, size, "HEAD");
+    if (router->cors_origin) add_allowed_method(list, size, "OPTIONS");
 }
 
 /* Parse HTTP request from raw data */
@@ -185,18 +285,25 @@ static bool parse_request(GrayArena *arena, const char *data, int data_length,
         /* Parse query params */
         const char *query_string = qmark + 1;
         int32_t query_string_length = (int32_t)(second_space - query_string);
-        /* Simple key=value&key2=value2 parser */
+        /* key=value&key2=value2; a parameter with no '=' has an empty value,
+         * and the first of a repeated key is kept. One that does not decode is
+         * left out. */
         const char *cursor = query_string;
         const char *end_cursor = query_string + query_string_length;
         while (cursor < end_cursor) {
-            const char *equals_sign = memchr(cursor, '=', end_cursor - cursor);
-            if (!equals_sign) break;
-            const char *ampersand = memchr(equals_sign, '&', end_cursor - equals_sign);
+            const char *ampersand = memchr(cursor, '&', end_cursor - cursor);
             if (!ampersand) ampersand = end_cursor;
+            const char *equals_sign = memchr(cursor, '=', ampersand - cursor);
+            const char *key_end = equals_sign ? equals_sign : ampersand;
+            const char *value_start = equals_sign ? equals_sign + 1 : ampersand;
 
-            GrayString key = gray_string_new(arena, cursor, (int32_t)(equals_sign - cursor));
-            GrayString value = gray_string_new(arena, equals_sign + 1, (int32_t)(ampersand - equals_sign - 1));
-            GRAY_MAP_SET(arena, &request->query, &key, &value);
+            GrayString key, value;
+            if (ampersand > cursor &&
+                percent_decode(arena, cursor, (int32_t)(key_end - cursor), true, &key) &&
+                percent_decode(arena, value_start, (int32_t)(ampersand - value_start), true, &value) &&
+                !gray_map_has(&request->query, &key)) {
+                GRAY_MAP_SET(arena, &request->query, &key, &value);
+            }
 
             cursor = ampersand + 1;
         }
@@ -243,20 +350,25 @@ static bool parse_request(GrayArena *arena, const char *data, int data_length,
 typedef struct {
     int client_descriptor;
     GrayRouter *router;
+    GrayArena *arena; /* the request's arena */
 } ConnCtx;
 
-/* Sends the whole buffer, looping over partial sends. Returns false on error. */
+/* Sends the whole buffer, looping over partial sends. Returns false on error,
+ * including a peer that has gone: every write to a client goes through here so
+ * that none can raise SIGPIPE. */
 static bool send_all(int descriptor, const char *data, size_t length) {
+    gray_sock_suppress_sigpipe(descriptor);
     size_t sent = 0;
     while (sent < length) {
-        int written = (int)send(descriptor, data + sent, length - sent, 0);
+        int written = (int)send(descriptor, data + sent, length - sent, GRAY_SEND_FLAGS);
         if (written <= 0) return false;
         sent += (size_t)written;
     }
     return true;
 }
 
-static void *cleanup_connection(ConnCtx *connection_context, GrayArena *arena) {
+static void cleanup_connection(ConnCtx *connection_context) {
+    GrayArena *arena = connection_context->arena;
     gray_default_arena = NULL;
     gray_arena_destroy(gray_heap_arena, __FILE__, __LINE__);
     free(gray_heap_arena);
@@ -266,7 +378,17 @@ static void *cleanup_connection(ConnCtx *connection_context, GrayArena *arena) {
     gray_arena_destroy(arena, __FILE__, __LINE__);
     free(arena);
     gray_atomic_sub32(&active_connections, 1);
-    return NULL;
+}
+
+/* A panic while serving a request ends its thread, as does a failure under
+ * `gray test`. Nothing has been sent at that point, so the client is told the
+ * server failed, and the connection is released. */
+static void abandon_connection(void *argument) {
+    ConnCtx *connection_context = (ConnCtx *)argument;
+    gray_recoverable_thread_release();
+    const char *error_text = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    send_all(connection_context->client_descriptor, error_text, strlen(error_text));
+    cleanup_connection(connection_context);
 }
 
 /* True for a header the server writes itself, so one in the response's
@@ -340,14 +462,29 @@ static int64_t monotonic_milliseconds(void) {
     return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
+/* Ends the response and discards what the peer is still sending. Closing with
+ * unread data resets the connection, which can lose a response already sent. */
+static void drain_connection(int client_descriptor, char *buffer, int capacity) {
+    shutdown(client_descriptor, GRAY_SHUTDOWN_WRITE);
+    int64_t deadline = monotonic_milliseconds() + GRAY_SERVER_DRAIN_TIMEOUT_MILLISECONDS;
+    for (int64_t remaining = GRAY_SERVER_DRAIN_TIMEOUT_MILLISECONDS; remaining > 0;
+         remaining = deadline - monotonic_milliseconds()) {
+        GRAY_SOCK_TIMEOUT_TYPE timeout_value;
+        gray_sock_timeout_value((int)remaining, &timeout_value);
+        setsockopt(client_descriptor, SOL_SOCKET, SO_RCVTIMEO, gray_sock_timeout_arg(timeout_value), sizeof(timeout_value));
+        if (recv(client_descriptor, buffer, capacity, 0) <= 0) return;
+    }
+}
+
 /* Reads one request into `buffer`: until the headers are complete and the
  * Content-Length bytes of body after them have arrived, the buffer is full,
  * or the peer stops sending. Returns the bytes read; the buffer is
  * NUL-terminated. The whole request has GRAY_SERVER_READ_TIMEOUT_MILLISECONDS
  * to arrive: a socket timeout alone restarts with every byte, so a client
  * sending one byte at a time could hold the connection forever. A request
- * not complete by then returns 0, so the caller drops it. A request whose
- * body is cut short by the peer closing returns RECEIVE_INCOMPLETE, and one that
+ * not complete by then returns 0, so the caller drops it, and so does one whose
+ * headers are cut short by the peer closing. A request whose body is cut short
+ * that way returns RECEIVE_INCOMPLETE, and one whose headers or declared body
  * cannot fit in the buffer returns RECEIVE_TOO_LARGE. */
 #define RECEIVE_INCOMPLETE (-1)
 #define RECEIVE_TOO_LARGE  (-2)
@@ -375,21 +512,20 @@ static int64_t receive_request(int client_descriptor, char *buffer, int capacity
         }
         if (total >= needed) break;
     }
-    if (needed >= 0 && total < needed) return RECEIVE_INCOMPLETE;
+    /* The headers never ended: either they filled the buffer or the peer
+     * stopped sending them. */
+    if (needed < 0) {
+        buffer[0] = '\0';
+        return total >= capacity - 1 ? RECEIVE_TOO_LARGE : 0;
+    }
+    if (total < needed) return RECEIVE_INCOMPLETE;
     buffer[total] = '\0';
     return total;
 }
 
-static void *handle_connection(void *argument) {
-    ConnCtx *connection_context = (ConnCtx *)argument;
-    GrayArena *arena = gray_capped_arena_create(GRAY_SERVER_REQUEST_ARENA); /* 64KB per request */
-    /* The handler and middleware allocate in this thread's default arena, and
-     * a handler's returned response is copied into it; it lives until the
-     * response has been sent. */
-    gray_default_arena = arena;
-    /* new() allocates from the thread's heap arena, which this thread does not
-     * inherit from main; it lives until the connection is cleaned up. */
-    gray_heap_arena = gray_capped_arena_create(GRAY_SERVER_REQUEST_ARENA);
+/* Reads one request from the connection, runs it and sends the response. */
+static void serve_request(ConnCtx *connection_context) {
+    GrayArena *arena = connection_context->arena;
 
     /* Receive request data */
     char buffer[GRAY_SERVER_BUFFER_SIZE];
@@ -398,12 +534,11 @@ static void *handle_connection(void *argument) {
         const char *error_text = bytes_received == RECEIVE_INCOMPLETE
             ? "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             : "HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-        send(connection_context->client_descriptor, error_text, strlen(error_text), 0);
-        return cleanup_connection(connection_context, arena);
+        send_all(connection_context->client_descriptor, error_text, strlen(error_text));
+        drain_connection(connection_context->client_descriptor, buffer, (int)sizeof(buffer));
+        return;
     }
-    if (bytes_received <= 0) {
-        return cleanup_connection(connection_context, arena);
-    }
+    if (bytes_received <= 0) return;
 
     /* Parse request */
     GrayRequest request;
@@ -413,31 +548,49 @@ static void *handle_connection(void *argument) {
     request.params = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 8, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
 
     GrayHttpResponse resp = gray_server_text(arena, 404, gray_string_lit("Not Found"));
+    bool is_head = false;
 
     if (parse_request(arena, buffer, (int)bytes_received, &request)) {
         /* Reject oversized method or path before copying into fixed stack buffers,
          * and a NUL in either: routing compares C strings, which stop there, while
          * middleware and handlers see the full length. */
-        if (request.method.len >= GRAY_HTTP_METHOD_BUFFER_SIZE || request.path.len >= GRAY_HTTP_PATH_BUFFER_SIZE_SERVER ||
-            memchr(request.method.data, '\0', request.method.len) || memchr(request.path.data, '\0', request.path.len)) {
+        /* Routing matches the encoded path; middleware and handlers see it
+         * decoded, which must succeed and hold no NUL either. */
+        GrayString encoded_path = request.path;
+        if (request.method.len >= GRAY_HTTP_METHOD_BUFFER_SIZE || encoded_path.len >= GRAY_HTTP_PATH_BUFFER_SIZE_SERVER ||
+            memchr(request.method.data, '\0', request.method.len) || memchr(encoded_path.data, '\0', encoded_path.len) ||
+            !percent_decode(arena, encoded_path.data, encoded_path.len, false, &request.path) ||
+            memchr(request.path.data, '\0', request.path.len)) {
             const char *error_text = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            send(connection_context->client_descriptor, error_text, strlen(error_text), 0);
-            return cleanup_connection(connection_context, arena);
+            send_all(connection_context->client_descriptor, error_text, strlen(error_text));
+            return;
         }
 
         /* Find matching route */
         char method_buffer[GRAY_HTTP_METHOD_BUFFER_SIZE], path_buffer[GRAY_HTTP_PATH_BUFFER_SIZE_SERVER];
         memcpy(method_buffer, request.method.data, request.method.len);
         method_buffer[request.method.len] = '\0';
-        memcpy(path_buffer, request.path.data, request.path.len);
-        path_buffer[request.path.len] = '\0';
+        memcpy(path_buffer, encoded_path.data, encoded_path.len);
+        path_buffer[encoded_path.len] = '\0';
 
-        for (int i = 0; i < connection_context->router->count; i++) {
-            GrayRoute *route = &connection_context->router->routes[i];
-            if (strcmp(route->method, method_buffer) == 0 &&
-                match_route(route->pattern, path_buffer, arena, &request.params)) {
-                resp = route->handler(request);
-                break;
+        GrayRouter *router = connection_context->router;
+        is_head = strcmp(method_buffer, "HEAD") == 0;
+        GrayRoute *route = find_route(router, method_buffer, path_buffer, arena, &request.params);
+        /* A GET route answers HEAD unless one is registered for HEAD itself. */
+        if (!route && is_head) route = find_route(router, "GET", path_buffer, arena, &request.params);
+        if (route) {
+            resp = route->handler(request);
+        } else {
+            char allowed[GRAY_SERVER_ALLOW_BUFFER_SIZE];
+            allowed_methods(router, path_buffer, arena, allowed, sizeof(allowed));
+            if (allowed[0] && router->cors_origin && strcmp(method_buffer, "OPTIONS") == 0) {
+                /* A CORS preflight */
+                resp = gray_server_text(arena, 204, gray_string_lit(""));
+            } else if (allowed[0]) {
+                resp = gray_server_text(arena, 405, gray_string_lit("Method Not Allowed"));
+                GrayString key = gray_string_lit("Allow");
+                GrayString value = gray_string_new(arena, allowed, (int32_t)strlen(allowed));
+                GRAY_MAP_SET(arena, &resp.headers, &key, &value);
             }
         }
 
@@ -463,55 +616,82 @@ static void *handle_connection(void *argument) {
 
     char response_head[GRAY_SERVER_BUFFER_SIZE + GRAY_SERVER_CORS_BUFFER_SIZE + 256];
     int status = (int)resp.status;
+    /* A 204 has no body and states no length. */
+    char length_header[40] = "";
+    if (status != 204)
+        snprintf(length_header, sizeof(length_header), "Content-Length: %d\r\n", (int)resp.body.len);
     int head_length = snprintf(response_head, sizeof(response_head),
         "HTTP/1.1 %d %s\r\n"
         "%s"
-        "Content-Length: %d\r\n"
+        "%s"
         "%s"
         "Connection: close\r\n"
         "\r\n",
         status, http_reason_phrase(status),
         response_headers,
-        (int)resp.body.len,
+        length_header,
         cors_hdrs);
 
-    if (send_all(connection_context->client_descriptor, response_head, (size_t)head_length)) {
+    /* A HEAD response is the headers alone, whatever the body holds. */
+    if (send_all(connection_context->client_descriptor, response_head, (size_t)head_length) &&
+        !is_head && status != 204) {
         send_all(connection_context->client_descriptor, resp.body.data, (size_t)resp.body.len);
     }
-    return cleanup_connection(connection_context, arena);
+}
+
+static void *handle_connection(void *argument) {
+    ConnCtx *connection_context = (ConnCtx *)argument;
+    /* The handler and middleware allocate in this thread's default arena, and
+     * a handler's returned response is copied into it; it lives until the
+     * response has been sent. */
+    connection_context->arena = gray_capped_arena_create(GRAY_SERVER_REQUEST_ARENA); /* 64KB per request */
+    gray_default_arena = connection_context->arena;
+    /* new() allocates from the thread's heap arena, which this thread does not
+     * inherit from main; it lives until the connection is cleaned up. */
+    gray_heap_arena = gray_capped_arena_create(GRAY_SERVER_REQUEST_ARENA);
+
+    pthread_cleanup_push(abandon_connection, connection_context);
+    gray_recoverable_thread_begin();
+    serve_request(connection_context);
+    gray_recoverable_thread_release();
+    pthread_cleanup_pop(0);
+    cleanup_connection(connection_context);
+    return NULL;
 }
 
 void gray_server_listen_host(int64_t port, GrayString host, GrayRouter *router) {
     GrayArena *arena = get_server_arena();
     GraySocket listener = gray_net_listen(arena, port, host);
-    if (listener.file_descriptor < 0) {
-        fprintf(stderr, "server: failed to listen on %.*s:%d\n", host.len, host.data, (int)port);
-        return;
+    if (listener.id == 0) {
+        gray_panic_code("P0183", "server.listen: cannot listen on %.*s:%lld: %s",
+            (int)host.len, host.data, (long long)port,
+            errno == ENOENT ? "the host did not resolve" : strerror(errno));
     }
 
     printf("Grayscale server listening on %.*s:%d\n", host.len, host.data, (int)port);
     fflush(stdout);
 
     while (1) {
-        GraySocket client = gray_net_accept(arena, listener);
-        if (client.file_descriptor < 0) continue;
+        /* The connection's thread owns the descriptor from here on. */
+        int client_descriptor = gray_net_detach(gray_net_accept(arena, listener));
+        if (client_descriptor < 0) continue;
 
         int32_t previous_value = gray_atomic_add32(&active_connections, 1);
         if (previous_value >= GRAY_SERVER_MAX_CONNECTIONS) {
             gray_atomic_sub32(&active_connections, 1);
             const char *service_unavailable_response = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            send(client.file_descriptor, service_unavailable_response, strlen(service_unavailable_response), 0);
-            gray_sock_close(client.file_descriptor);
+            send_all(client_descriptor, service_unavailable_response, strlen(service_unavailable_response));
+            gray_sock_close(client_descriptor);
             continue;
         }
 
         ConnCtx *connection_context = malloc(sizeof(ConnCtx));
         if (!connection_context) {
             gray_atomic_sub32(&active_connections, 1);
-            gray_sock_close(client.file_descriptor);
+            gray_sock_close(client_descriptor);
             continue;
         }
-        connection_context->client_descriptor = client.file_descriptor;
+        connection_context->client_descriptor = client_descriptor;
         connection_context->router = router;
 
         pthread_t thread;
@@ -519,7 +699,7 @@ void gray_server_listen_host(int64_t port, GrayString host, GrayRouter *router) 
             gray_atomic_sub32(&active_connections, 1);
             fprintf(stderr, "server: failed to create thread\n");
             free(connection_context);
-            gray_sock_close(client.file_descriptor);
+            gray_sock_close(client_descriptor);
             continue;
         }
         pthread_detach(thread);

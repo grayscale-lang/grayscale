@@ -1,0 +1,14 @@
+/*
+ * Error Test: E3164 - array filled with a pointer, read after mem.destroy()
+ */
+
+import @mem
+import @arrays
+
+unsafe do main() {
+    mut a = mem.arena(1024)
+    mut l [^i64] = {}
+    arrays.fill(l, mem.alloc(a, 7), 2)
+    mem.destroy(a)
+    println(l[0]^)
+}

@@ -52,7 +52,7 @@ uint64_t gray_strconv_to_u64(GrayString string, int64_t base);
  *@module strconv
  *@group Parsing
  *@sig to_f64(s string) -> (f64, Error)
- *@desc Parses s as a floating-point number. Accepts standard decimal notation and "inf", "infinity", "nan" (case-insensitive). Fallible: the result must be destructured (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile-time error (E3089). On invalid input err is non-nil; with `_`, v is 0.0.
+ *@desc Parses s as a floating-point number. Accepts standard decimal notation and "inf", "infinity", "nan" (case-insensitive). A value too small to represent parses as a subnormal or zero. Fallible: the result must be destructured (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile-time error (E3089). On invalid input err is non-nil; with `_`, v is 0.0.
  *@example
  *   import @strconv
  *   mut f, err = strconv.to_f64("3.14")

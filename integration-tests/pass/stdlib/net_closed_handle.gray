@@ -1,0 +1,99 @@
+/*
+ * Test: a closed socket or listener, every copy of it, and a zero-value handle
+ * touch no other connection, and closing wakes a thread blocked on the handle
+ */
+
+import @net
+import @threads
+
+const TEST_PORT i64 = 47244
+
+mut blocking_listener Listener
+mut blocking_socket Socket
+mut woken_accept bool = false
+mut woken_receive bool = false
+
+do wait_for_connection() {
+    mut _, accept_err = net.accept(blocking_listener)
+    woken_accept = accept_err != nil && accept_err.code == .Closed
+}
+
+do wait_for_data() {
+    mut _, receive_err = net.receive(blocking_socket, 100)
+    woken_receive = receive_err != nil && receive_err.code == .Closed
+}
+
+do check(name string, condition bool, &passed i64, &failed i64) {
+    if condition {
+        println("  [PASS] ${name}")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${name}")
+        failed += 1
+    }
+}
+
+unsafe do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut listener, _ = net.listen(TEST_PORT, "127.0.0.1")
+
+    mut first, _ = net.connect("127.0.0.1", TEST_PORT)
+    mut _, _ = net.accept(listener)
+    mut first_copy Socket = first
+    net.close(first)
+
+    mut second, _ = net.connect("127.0.0.1", TEST_PORT)
+    mut second_peer, _ = net.accept(listener)
+
+    mut _, send_err = net.send(first, "stale")
+    check("send on a closed socket is Closed", send_err != nil && send_err.code == .Closed, passed, failed)
+    mut _, copy_err = net.send(first_copy, "stale")
+    check("send on a copy is Closed", copy_err != nil && copy_err.code == .Closed, passed, failed)
+    mut _, receive_err = net.receive(first, 100)
+    check("receive on a closed socket is Closed", receive_err != nil && receive_err.code == .Closed, passed, failed)
+    mut _, line_err = net.receive_line(first_copy, 100)
+    check("receive_line on a copy is Closed", line_err != nil && line_err.code == .Closed, passed, failed)
+
+    net.set_timeout(first, 100)
+    net.close(first)
+    net.close(first_copy)
+    mut _, live_err = net.send(second, "intact")
+    mut got, _ = net.receive(second_peer, 100)
+    check("the later connection is untouched", live_err == nil && got == "intact", passed, failed)
+
+    mut unset Socket
+    mut _, unset_err = net.send(unset, "nothing")
+    check("send on a zero-value socket is Closed", unset_err != nil && unset_err.code == .Closed, passed, failed)
+    net.close(unset)
+
+    blocking_socket = second_peer
+    mut receiver = threads.spawn(()wait_for_data)
+    sleep_ms(200)
+    net.close(second_peer)
+    threads.join(receiver)
+    check("close wakes a blocked receive", woken_receive, passed, failed)
+
+    blocking_listener = listener
+    mut acceptor = threads.spawn(()wait_for_connection)
+    sleep_ms(200)
+    net.close(listener)
+    threads.join(acceptor)
+    check("close wakes a blocked accept", woken_accept, passed, failed)
+
+    mut _, accept_err = net.accept(listener)
+    check("accept on a closed listener is Closed", accept_err != nil && accept_err.code == .Closed, passed, failed)
+
+    mut reopened, reopen_err = net.listen(TEST_PORT, "127.0.0.1")
+    check("the port is free again", reopen_err == nil, passed, failed)
+    net.close(reopened)
+    net.close(second)
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

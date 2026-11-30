@@ -550,8 +550,7 @@ static const char *parse_complex_type_unbounded(Parser *parser) {
         }
         next_token(parser); /* consume ( */
         /* Build the parameter list */
-        char parameter_list[MESSAGE_BUFFER_LARGE_SIZE] = {0};
-        size_t parameter_list_length = 0;
+        const char *parameter_list = "";
         if (!peek_token_is(parser, TOKEN_RIGHT_PARENTHESIS)) {
             next_token(parser); /* first parameter */
             for (;;) {
@@ -562,10 +561,8 @@ static const char *parse_complex_type_unbounded(Parser *parser) {
                 }
                 const char *parameter_type = parse_complex_type(parser);
                 if (!parameter_type) return NULL;
-                int written_length = snprintf(parameter_list + parameter_list_length, sizeof(parameter_list) - parameter_list_length,
-                    "%s%s%s", parameter_list_length ? "," : "", is_mutable_parameter ? "&" : "", parameter_type);
-                if (written_length < 0 || (size_t)written_length >= sizeof(parameter_list) - parameter_list_length) return NULL;
-                parameter_list_length += (size_t)written_length;
+                parameter_list = arena_format(parser->arena, "%s%s%s%s", parameter_list,
+                    *parameter_list ? "," : "", is_mutable_parameter ? "&" : "", parameter_type);
                 if (!peek_token_is(parser, TOKEN_COMMA)) break;
                 next_token(parser); /* , */
                 next_token(parser); /* next parameter */
@@ -575,15 +572,13 @@ static const char *parse_complex_type_unbounded(Parser *parser) {
         /* Optional -> R | -> (R1, R2, ...).
          * Absence of -> means "no return value" (the canonical encoding
          * just omits the suffix; there is no user-facing 'void' type). */
-        char return_list[MESSAGE_BUFFER_SIZE] = {0};
+        const char *return_list = "";
         bool has_return = false;
         if (peek_token_is(parser, TOKEN_ARROW)) {
             next_token(parser); /* -> */
             next_token(parser); /* first return type or ( */
             has_return = true;
             if (current_token_is(parser, TOKEN_LEFT_PARENTHESIS)) {
-                size_t return_list_length = 0;
-                return_list[return_list_length++] = '(';
                 next_token(parser); /* first return type */
                 for (;;) {
                     const char *return_type = parse_complex_type(parser);
@@ -592,18 +587,14 @@ static const char *parse_complex_type_unbounded(Parser *parser) {
                         diagnostic_error_code(parser->diagnostics, "E3068", parser->file, parser->current_token.line, parser->current_token.column, 0);
                         return NULL;
                     }
-                    int written_length = snprintf(return_list + return_list_length, sizeof(return_list) - return_list_length, "%s%s",
-                        return_list_length > 1 ? "," : "", return_type);
-                    if (written_length < 0 || (size_t)written_length >= sizeof(return_list) - return_list_length) return NULL;
-                    return_list_length += (size_t)written_length;
+                    return_list = arena_format(parser->arena, "%s%s%s", return_list,
+                        *return_list ? "," : "", return_type);
                     if (!peek_token_is(parser, TOKEN_COMMA)) break;
                     next_token(parser); /* , */
                     next_token(parser); /* next return type */
                 }
                 if (!expect_peek_token(parser, TOKEN_RIGHT_PARENTHESIS)) return NULL;
-                if (return_list_length + 2 >= sizeof(return_list)) return NULL;
-                return_list[return_list_length++] = ')';
-                return_list[return_list_length] = '\0';
+                return_list = arena_format(parser->arena, "(%s)", return_list);
             } else {
                 const char *return_type = parse_complex_type(parser);
                 if (!return_type) return NULL;
@@ -611,17 +602,11 @@ static const char *parse_complex_type_unbounded(Parser *parser) {
                     diagnostic_error_code(parser->diagnostics, "E3068", parser->file, parser->current_token.line, parser->current_token.column, 0);
                     return NULL;
                 }
-                snprintf(return_list, sizeof(return_list), "%s", return_type);
+                return_list = return_type;
             }
         }
-        size_t type_name_length = 5 /* "func(" */ + parameter_list_length + 5 /* ")->\0" + slack */ + strlen(return_list) + 1;
-        char *built_type_name = arena_allocate(parser->arena, type_name_length);
-        if (has_return) {
-            snprintf(built_type_name, type_name_length, "func(%s)->%s", parameter_list, return_list);
-        } else {
-            snprintf(built_type_name, type_name_length, "func(%s)", parameter_list);
-        }
-        return built_type_name;
+        if (has_return) return arena_format(parser->arena, "func(%s)->%s", parameter_list, return_list);
+        return arena_format(parser->arena, "func(%s)", parameter_list);
     } else {
         /* Plain type name (possibly qualified: module.Type) */
         return read_type_name(parser);

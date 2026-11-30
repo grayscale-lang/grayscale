@@ -595,6 +595,10 @@ Keep the description short (under ~72 characters), lowercase, no period at the e
 
 ## Reporting Issues
 
+### Security Vulnerabilities
+
+**Never report a security vulnerability in a public issue or pull request.** Read [SECURITY.md](SECURITY.md) and report it privately.
+
 ### Bug Reports
 
 Open a bug issue and fill in the form — it walks you through severity, summary,

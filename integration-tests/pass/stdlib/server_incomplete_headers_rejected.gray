@@ -1,0 +1,70 @@
+/*
+ * Test: a request whose headers are cut short runs no handler, and one whose
+ * headers do not fit in 64 KiB is answered 413 without running one
+ */
+
+import @net
+import @server
+import @strings
+import @threads
+
+const TEST_PORT i64 = 47241
+
+mut handler_runs i64 = 0
+
+do item_route(req HttpRequest) -> HttpResponse {
+    handler_runs += 1
+    return server.text(200, "done")
+}
+
+do count_route(req HttpRequest) -> HttpResponse {
+    return server.text(200, "runs=${handler_runs}")
+}
+
+do serve() {
+    mut router = server.add_router()
+    server.add_route(router, "DELETE", "/item", ()item_route)
+    server.add_route(router, "GET", "/count", ()count_route)
+    server.listen(router, TEST_PORT, "127.0.0.1")
+}
+
+unsafe do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut listener = threads.spawn(()serve)
+    sleep_ms(300)
+
+    mut cut_short, _ = net.connect("127.0.0.1", TEST_PORT)
+    mut _, _ = net.send(cut_short, "DELETE /item HTTP/1.1\r\nHost: x\r\n")
+    net.close(cut_short)
+    sleep_ms(300)
+
+    mut oversized, _ = net.connect("127.0.0.1", TEST_PORT)
+    mut _, _ = net.send(oversized, "DELETE /item HTTP/1.1\r\nX-Pad: ${strings.repeat("a", 70000)}\r\n\r\n")
+    mut reply, _ = net.receive(oversized, 65536)
+    net.close(oversized)
+
+    if strings.contains(reply, "413 Payload Too Large") {
+        println("  [PASS] oversized headers answered 413")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] reply: ${reply}")
+        failed += 1
+    }
+
+    mut counter, _ = net.connect("127.0.0.1", TEST_PORT)
+    mut _, _ = net.send(counter, "GET /count HTTP/1.1\r\nHost: x\r\n\r\n")
+    mut count_reply, _ = net.receive(counter, 65536)
+    net.close(counter)
+
+    if strings.contains(count_reply, "runs=0") {
+        println("  [PASS] no handler ran for either request")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] reply: ${count_reply}")
+        failed += 1
+    }
+
+    println("Results: ${passed} passed, ${failed} failed")
+}

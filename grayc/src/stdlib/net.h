@@ -14,16 +14,17 @@
 #include "../runtime/runtime.h"
 #include "io.h" /* GrayResult_string */
 
-/* Opaque socket handle */
+/* Opaque socket handle: names an entry in the net module's socket table, so
+ * closing it kills every copy. Zero names no socket. */
 typedef struct {
-    int file_descriptor;
+    uint64_t id;
 } GraySocket;
 
 /*@man connect
  *@module net
  *@group Client
  *@sig connect(host string, port i64) -> (Socket, Error)
- *@desc Opens a TCP connection to host on port. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
+ *@desc Opens a TCP connection to host on port, which must be 1 to 65535; any other port returns an InvalidInput Error. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
  *@example
  *   import @net
  *   mut sock, err = net.connect("example.com", 80)
@@ -36,7 +37,7 @@ typedef struct {
  *@module net
  *@group Server
  *@sig listen(port i64, host string = "0.0.0.0") -> (Listener, Error)
- *@desc Opens a TCP listener on port, bound to host. Pass a host to bind a specific interface, e.g. listen(8080, "127.0.0.1"); the default "0.0.0.0" binds all interfaces. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
+ *@desc Opens a TCP listener on port, bound to host. host is an IPv4 address or a hostname, which binds its first IPv4 address, e.g. listen(8080, "localhost"); the default "0.0.0.0" binds all interfaces. A host that does not resolve, including an empty one, returns a NotFound Error. port must be 0 to 65535, where 0 picks a free port; any other port returns an InvalidInput Error. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
  *@example
  *   import @net
  *   mut listener, err = net.listen(8080)
@@ -101,7 +102,7 @@ typedef struct {
  *@module net
  *@group Lifecycle
  *@sig close(sock Socket)
- *@desc Closes a socket or listener. No return value.
+ *@desc Closes a socket or listener, and every copy of the handle with it. A call blocked on it returns a Closed Error, as does any later send, receive, receive_line or accept; closing it again does nothing. No return value.
  *@example
  *   import @net
  *   mut listener, _ = net.listen(8080)
@@ -137,6 +138,10 @@ typedef struct {
 /* TCP client */
 GraySocket gray_net_dial(GrayArena *arena, GrayString host, int64_t port);
 void gray_net_close(GraySocket sock);
+
+/* Removes sock from the table and returns its descriptor, which the caller
+ * now owns, or -1 for a dead handle. */
+int gray_net_detach(GraySocket sock);
 
 /* Send/receive raw data */
 int64_t gray_net_send(GraySocket sock, GrayString data);

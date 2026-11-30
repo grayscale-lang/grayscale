@@ -1,0 +1,48 @@
+/*
+ * Test: io.list_dir returns names in the same sorted order as io.walk
+ */
+
+import @io
+import @strings
+
+do check_string(label string, got string, want string) -> i64 {
+    if got == want {
+        println("  [PASS] ${label}")
+        return 1
+    }
+    println("  [FAIL] ${label}: got ${got} want ${want}")
+    return 0
+}
+
+do main() {
+    mut passed i64 = 0
+
+    directory, directory_err = io.temp_dir()
+    if directory_err != nil {
+        println("SOME TESTS FAILED")
+        exit(1)
+    }
+    for_each name in {"m.txt", "b.txt", "z.txt", "a.txt", "D.txt", "10.txt", "9.txt"} {
+        _, _ = io.write_file("${directory}/${name}", "x")
+    }
+    _, _ = io.make_dir("${directory}/c")
+
+    entries, entries_err = io.list_dir(directory)
+    passed += check_string("listed", "${entries_err == nil}", "true")
+    passed += check_string("sorted", strings.join(entries, ","), "10.txt,9.txt,D.txt,a.txt,b.txt,c,m.txt,z.txt")
+
+    walked, walked_err = io.walk(directory)
+    passed += check_string("walked", "${walked_err == nil}", "true")
+    passed += check_string("matches walk", strings.join(walked, ","), strings.join(entries, ","))
+
+    _, _ = io.remove_dir_all(directory)
+
+    println("")
+    println("Results: ${passed}/4 passed")
+    if passed == 4 {
+        println("ALL TESTS PASSED")
+    } otherwise {
+        println("SOME TESTS FAILED")
+        exit(1)
+    }
+}

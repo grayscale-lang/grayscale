@@ -86,7 +86,9 @@
     X(GRAY_REGEX_END_OF_LINE) \
     X(GRAY_REGEX_GROUP) \
     X(GRAY_REGEX_H) \
+    X(GRAY_REGEX_MAX_DEPTH) \
     X(GRAY_REGEX_MAX_REPEAT) \
+    X(GRAY_REGEX_MAX_STEPS) \
     X(GRAY_REGEX_SPAN_TYPE) \
     X(GRAY_REGEX_WIN_H) \
     X(GRAY_RESULT_BOOL_DEFINED) \
@@ -96,6 +98,7 @@
     X(GRAY_RUNTIME_WINDOWS) \
     X(GRAY_SEND_FLAGS) \
     X(GRAY_SERVER_H) \
+    X(GRAY_SHUTDOWN_WRITE) \
     X(GRAY_SOCK_TIMEOUT_TYPE) \
     X(GRAY_SQLITE_H) \
     X(GRAY_STRCONV_H) \
@@ -474,6 +477,7 @@
     X(gray_chars_to_lower) \
     X(gray_chars_to_upper) \
     X(gray_chars_width) \
+    X(gray_check_stack) \
     X(gray_crypto_constant_time_equal) \
     X(gray_crypto_crc32) \
     X(gray_crypto_entropy) \
@@ -523,6 +527,7 @@
     X(gray_encoding_to_string) \
     X(gray_encoding_url_decode) \
     X(gray_encoding_url_encode) \
+    X(gray_end_recoverable_thread) \
     X(gray_enter_func) \
     X(gray_enum_cast_check) \
     X(gray_enum_cast_check_string) \
@@ -797,6 +802,7 @@
     X(gray_net_accept) \
     X(gray_net_accept_result) \
     X(gray_net_close) \
+    X(gray_net_detach) \
     X(gray_net_dial) \
     X(gray_net_dial_result) \
     X(gray_net_listen) \
@@ -864,6 +870,8 @@
     X(gray_random_string) \
     X(gray_random_u8) \
     X(gray_range_advance) \
+    X(gray_recoverable_thread_begin) \
+    X(gray_recoverable_thread_release) \
     X(gray_regex_ascii_class_has) \
     X(gray_regex_bracket_codepoint) \
     X(gray_regex_class_add_range) \
@@ -933,6 +941,8 @@
     X(gray_sized_neg_check) \
     X(gray_sized_sub_check) \
     X(gray_sock_close) \
+    X(gray_sock_interrupt) \
+    X(gray_sock_set_errno) \
     X(gray_sock_suppress_sigpipe) \
     X(gray_sock_timeout_arg) \
     X(gray_sock_timeout_value) \
@@ -947,6 +957,7 @@
     X(gray_sqlite_open_result) \
     X(gray_sqlite_query_params_result) \
     X(gray_sqlite_query_result) \
+    X(gray_stack_floor) \
     X(gray_state) \
     X(gray_strconv_format_i64) \
     X(gray_strconv_format_u64) \
@@ -1035,6 +1046,7 @@
     X(gray_test_end) \
     X(gray_test_env) \
     X(gray_test_fail) \
+    X(gray_test_on_runner_thread) \
     X(gray_test_run) \
     X(gray_test_vfail) \
     X(gray_thread_state) \

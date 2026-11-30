@@ -45,6 +45,20 @@ do extract_define_flags(args [string]) -> ([string], [string], Error) {
     return rest, defines, nil
 }
 
+// command_accepts_define reports whether -define: may accompany command: the
+// commands that compile a program, and the completion requests, whose arguments
+// are a command line still being typed.
+do command_accepts_define(command string) -> bool {
+    when command {
+        is "", "build", "check", "cross build", "test", "watch", "__complete", "__completeNoDesc" {
+            return true
+        }
+        default {
+            return false
+        }
+    }
+}
+
 // define_args turns the collected overrides into grayc arguments.
 do define_args(defines [string]) -> [string] {
     mut args [string] = {}

@@ -1,0 +1,19 @@
+/*
+ * gray report labels a build with its channel, and an experimental one with
+ * none.
+ */
+
+import info "../../../cli/info"
+import versions "../../../cli/versions"
+
+do tag_of(version string) -> string {
+    return info.report_channel_tag(versions.version_info(version).channel)
+}
+
+do main() {
+    assert(tag_of("experimental-20261122-build8") == "", "experimental build was labelled")
+    assert(tag_of("grayscale-v0.13.0") == "  (stable)", "stable label")
+    assert(tag_of("grayscale-v0.14.0-beta.1") == "  (pre-release)", "pre-release label")
+    assert(tag_of("experimental-20261122-build8-16-g2925a683") == "  (dev)", "dev label")
+    println("ALL TESTS PASSED")
+}

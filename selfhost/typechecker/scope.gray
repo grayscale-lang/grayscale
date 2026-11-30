@@ -41,6 +41,9 @@ const Symbol struct {
     // The same for a pointer buried in a field or element of this aggregate
     field_origin_depth i64
     field_origin_name string
+    // Holds a pointer into memory the caller owns: a copy of a pointer parameter, or a
+    // pointer read through one
+    points_to_caller_memory bool
     // Bound to a new() result: the pointee lives in the heap arena
     is_heap bool
     // The @mem arena a pointer variable points into, and the arena epoch when it was
@@ -51,6 +54,8 @@ const Symbol struct {
     field_mem_epoch i64
     // The arena handle this variable names (itself, or the handle it aliases)
     arena_identifier string
+    // A local const integer's value in the checker's constant table, plus 1; 0 otherwise
+    constant_index i64
 }
 
 const Scope struct {
@@ -81,6 +86,17 @@ fn scope_lookup(scope ^Scope, name string) -> ^Symbol {
         found = scope_lookup_local(cur, name)
         if found != nil { return found }
         cur = cur^.parent
+    }
+    return nil
+}
+
+// The symbol `name` is bound to below file scope, or nil.
+fn scope_lookup_function_local(scope ^Scope, name string) -> ^Symbol {
+    mut current = scope
+    as_long_as current != nil && current^.parent != nil {
+        found = scope_lookup_local(current, name)
+        if found != nil { return found }
+        current = current^.parent
     }
     return nil
 }

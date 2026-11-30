@@ -1,0 +1,75 @@
+/*
+ * Test: a copy of a map keyed by an enum finds every key of the original,
+ * when its values hold storage of their own
+ */
+
+const Side enum {
+    LEFT
+    RIGHT
+}
+
+const Word enum {
+    FIRST = "first"
+    SECOND = "second"
+}
+
+const Holder struct {
+    deep map[Side:map[Side:i64]]
+}
+
+do check(name string, actual i64, expected i64, &passed i64, &failed i64) {
+    if actual == expected {
+        println("  [PASS] ${name}")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${name}: ${actual}, expected ${expected}")
+        failed += 1
+    }
+}
+
+do copied_map() -> map[Side:map[Side:i64]] {
+    mut source map[Side:map[Side:i64]] = {:}
+    source[Side.RIGHT] = {Side.RIGHT: 6}
+    mut copy_of_source = source
+    return copy_of_source
+}
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut holder Holder
+    holder.deep[Side.LEFT] = {Side.RIGHT: 4}
+    mut other Holder = holder
+    check("struct holding a nested map", other.deep[Side.LEFT][Side.RIGHT], 4, passed, failed)
+
+    mut returned = copied_map()
+    check("returned nested map", returned[Side.RIGHT][Side.RIGHT], 6, passed, failed)
+
+    mut three map[Side:map[Side:map[Side:i64]]] = {:}
+    three[Side.RIGHT] = {Side.LEFT: {Side.RIGHT: 8}}
+    mut three_copy = three
+    check("three levels", three_copy[Side.RIGHT][Side.LEFT][Side.RIGHT], 8, passed, failed)
+
+    mut lists map[Side:[i64]] = {:}
+    lists[Side.RIGHT] = {9, 10}
+    mut lists_copy = lists
+    check("array values", lists_copy[Side.RIGHT][1], 10, passed, failed)
+
+    mut sides map[Side:map[i64:Side]] = {:}
+    sides[Side.RIGHT] = {1: Side.RIGHT}
+    mut sides_copy = sides
+    check("enum values below an enum key", cast(sides_copy[Side.RIGHT][1], i64), 1, passed, failed)
+
+    mut words map[Word:map[Word:i64]] = {:}
+    words[Word.SECOND] = {Word.FIRST: 12}
+    mut words_copy = words
+    check("string enum keys", words_copy[Word.SECOND][Word.FIRST], 12, passed, failed)
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

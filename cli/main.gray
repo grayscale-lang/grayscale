@@ -37,9 +37,17 @@ do main() {
         exit(1)
     }
 
+    command_path, _ = args.find_target(args.build_commands(), rest)
+    if len(defines) > 0 && !define.command_accepts_define(command_path) {
+        reject_define()
+    }
     result args.ParseResult = args.parse_args(rest, {})
     if result.handled {
         exit(result.exit_code)
+    }
+    // gray with no file prints the banner and compiles nothing.
+    if len(defines) > 0 && result.invocation.command == "" && len(result.invocation.positional) == 0 {
+        reject_define()
     }
     exit(run_command(result.invocation, defines))
 }
@@ -91,10 +99,14 @@ do run_command(invocation args.Invocation, defines [string]) -> i64 {
             return scaffold.run_new(invocation)
         }
         is "test" {
-            return test.run_tests(invocation)
+            return test.run_tests(invocation, defines)
         }
         is "fmt" {
-            return fmt.run_fmt(invocation.positional, commands.flag_is_set(invocation, "check"))
+            check_mode bool = commands.flag_is_set(invocation, "check")
+            if commands.flag_is_set(invocation, "stdin") {
+                return fmt.run_fmt_stdin(invocation.positional, check_mode)
+            }
+            return fmt.run_fmt(invocation.positional, check_mode)
         }
         is "doc" {
             output string = "DOCS.md"
@@ -115,6 +127,12 @@ do run_command(invocation args.Invocation, defines [string]) -> i64 {
             return 1
         }
     }
+}
+
+// reject_define reports -define: on a command that compiles nothing and exits.
+do reject_define() {
+    eprintln("error: -define: is only accepted by gray <file>, build, check, test, watch and cross build")
+    exit(1)
 }
 
 // first_positional is the first positional argument, or "" when there is none.

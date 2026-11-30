@@ -308,19 +308,22 @@ do report_c_compiler() -> (string, string, string) {
     return compiler_path, compiler_version, triple
 }
 
+// report_channel_tag is the channel note after the version in gray report. An
+// experimental build has none: its version already names its channel.
+do report_channel_tag(channel string) -> string {
+    if channel == "experimental" {
+        return ""
+    }
+    return "  (${channel})"
+}
+
 // run_report is gray report.
 do run_report() -> i64 {
     println("Grayscale Bug Report Info")
     println("======================")
 
     info versions.VersionInfo = versions.version_info(version.VERSION)
-    mut channel string = "stable"
-    if info.channel == "pre-release" {
-        channel = "pre-release"
-    } or info.channel == "dev" {
-        channel = "dev"
-    }
-    println("Grayscale Version:  ${info.display}  (${channel})")
+    println("Grayscale Version:  ${info.display}${report_channel_tag(info.channel)}")
 
     if info.commit == "" {
         println("Commit:      (released build)")

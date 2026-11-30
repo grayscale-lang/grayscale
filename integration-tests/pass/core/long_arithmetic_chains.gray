@@ -1,0 +1,103 @@
+/*
+ * A long chain of checked integer arithmetic compiles in reasonable time.
+ */
+
+do one() -> i64 { return 1 }
+
+do narrow_one() -> i32 { return 1 }
+
+do main() {
+    println("=== Long Arithmetic Chains ===")
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut first_div_i64 i64 = 1000
+    mut step_div_i64 i64 = 1
+    div_i64 i64 = first_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64 / step_div_i64
+    if div_i64 == 1000 {
+        println("  PASS: i64 div chain")
+        passed++
+    } otherwise {
+        println("  FAIL: i64 div chain")
+        failed++
+    }
+    mut first_div_i32 i32 = 1000
+    mut step_div_i32 i32 = 1
+    div_i32 i32 = first_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32 / step_div_i32
+    if div_i32 == 1000 {
+        println("  PASS: i32 div chain")
+        passed++
+    } otherwise {
+        println("  FAIL: i32 div chain")
+        failed++
+    }
+    mut first_div_u64 u64 = 1000
+    mut step_div_u64 u64 = 1
+    div_u64 u64 = first_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64 / step_div_u64
+    if div_u64 == 1000 {
+        println("  PASS: u64 div chain")
+        passed++
+    } otherwise {
+        println("  FAIL: u64 div chain")
+        failed++
+    }
+    mut first_div_u8 u8 = 200
+    mut step_div_u8 u8 = 1
+    div_u8 u8 = first_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8 / step_div_u8
+    if div_u8 == 200 {
+        println("  PASS: u8 div chain")
+        passed++
+    } otherwise {
+        println("  FAIL: u8 div chain")
+        failed++
+    }
+    mut first_mod_i64 i64 = 1000
+    mut step_mod_i64 i64 = 7
+    mod_i64 i64 = first_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64 % step_mod_i64
+    if mod_i64 == 6 {
+        println("  PASS: i64 mod chain")
+        passed++
+    } otherwise {
+        println("  FAIL: i64 mod chain")
+        failed++
+    }
+    mut first_mod_u64 u64 = 1000
+    mut step_mod_u64 u64 = 7
+    mod_u64 u64 = first_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64 % step_mod_u64
+    if mod_u64 == 6 {
+        println("  PASS: u64 mod chain")
+        passed++
+    } otherwise {
+        println("  FAIL: u64 mod chain")
+        failed++
+    }
+    mut shifted i64 = 5
+    mut none i64 = 0
+    left_shift i64 = shifted bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none bit_shift_left none
+    if left_shift == 5 {
+        println("  PASS: shift chain")
+        passed++
+    } otherwise {
+        println("  FAIL: shift chain")
+        failed++
+    }
+    calls i64 = one() + one() + one() + one() + one() + one() + one() + one() + one() + one() + one() + one() + one() + one() + one() + one() + one() + one() + one() + one() + one() + one() + one() + one()
+    if calls == 24 {
+        println("  PASS: call addition chain")
+        passed++
+    } otherwise {
+        println("  FAIL: call addition chain")
+        failed++
+    }
+    narrow_calls i32 = narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one() + narrow_one()
+    if narrow_calls == 24 {
+        println("  PASS: sized call addition chain")
+        passed++
+    } otherwise {
+        println("  FAIL: sized call addition chain")
+        failed++
+    }
+
+    println("")
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

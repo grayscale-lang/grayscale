@@ -1,0 +1,14 @@
+/*
+ * A const local to one function cannot size a fixed array in another.
+ */
+
+do first() {
+    const N i64 = 2
+    println(N)
+}
+
+do main() {
+    first()
+    const arr [i64, N] = {1, 2}
+    println(len(arr))
+}

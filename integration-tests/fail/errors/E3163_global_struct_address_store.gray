@@ -1,0 +1,21 @@
+/*
+ * Error Test: E3163 - a local's address stored through a global struct's address
+ * Expected: E3163 error
+ */
+
+const Box struct {
+    p ^i64
+}
+
+mut G Box
+
+do leak() {
+    mut x i64 = 7
+    mut view = addr(G)
+    view.p = addr(x)
+}
+
+do main() {
+    leak()
+    println(G.p^)
+}
