@@ -1400,7 +1400,17 @@ fn main() {
 
     if opts.emit_c_only {
         mut c_output_path string = "${path_basename(strip_gray_ext(opts.input_file))}.c"
-        if opts.output_file != "" { c_output_path = opts.output_file }
+        if opts.output_file != "" {
+            c_output_path = opts.output_file
+        } otherwise {
+            // A derived name is one the user did not type, so a symlink there could
+            // send the generated C anywhere
+            output_info, stat_err = io.stat(c_output_path)
+            if stat_err == nil && output_info.is_symlink {
+                eprintln("gray: '${c_output_path}' is a symlink and is not written to; choose another path with -o <path>")
+                exit(1)
+            }
+        }
         _, write_err = io.write_file(c_output_path, c_source)
         if write_err != nil {
             eprintln("gray: failed to write C output: ${c_output_path}")
