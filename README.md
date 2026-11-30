@@ -163,6 +163,7 @@ Source files end in `.gray` or `.grayscale`; both work everywhere and can be mix
 | `gray check <file>` | Type check without compiling | `gray check main.gray` |
 | `gray check <file> --json` | Report diagnostics as JSON | `gray check main.gray --json` |
 | `gray test [path...]` | Compile and run `#test` functions | `gray test ./src/...` |
+| `gray test --filter <text>` | Run only the tests whose name contains `<text>` | `gray test --filter adds` |
 | `gray watch <file>` | Watch for changes, re-run on save | `gray watch main.gray` |
 | `gray fmt <path>` | Format `.gray` and `.grayscale` source files in place | `gray fmt .` or `gray fmt ./...` |
 | `gray fmt --check <path>` | Check formatting without modifying files (CI gate) | `gray fmt --check ./...` |

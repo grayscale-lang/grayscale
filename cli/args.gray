@@ -232,7 +232,7 @@ do build_commands() -> [CommandSpec] {
 
     mut test CommandSpec = new_command("test", "[path...]", "Compile and run #test functions", args_text.LONG_TEST, .ARBITRARY)
     test.completer = .SOURCE
-    test.flags = {bool_flag("no-color", "", NO_COLOR_USAGE)}
+    test.flags = {string_flag("filter", "", "Run only the tests whose name contains `text`", ""), bool_flag("no-color", "", NO_COLOR_USAGE)}
     arrays.append(commands, test)
 
     mut update CommandSpec = new_command("update", "", "Check for updates and upgrade Grayscale", args_text.LONG_UPDATE, .NO_ARGS_UNLESS_CONFIRM)

@@ -855,6 +855,59 @@ do check_json_output(tally ^Tally, runner Runner) {
     mut _, _ = io.delete_file(broken_path)
 }
 
+// check_test_filter pins which tests gray test --filter runs and lists.
+do check_test_filter(tally ^Tally, runner Runner) {
+    mut temp_directory, temp_err = io.temp_dir()
+    if temp_err != nil {
+        fail(tally, "test-filter", "(no temp directory)")
+        return
+    }
+    mut math_path string = "${temp_directory}/math.gray"
+    mut other_path string = "${temp_directory}/adds_other.gray"
+    mut _, math_err = io.write_file(math_path, "#test\ndo adds_numbers() { }\n\n#test\ndo subtracts_numbers() { assert(false, \"ran\") }\n")
+    mut _, other_err = io.write_file(other_path, "#test\ndo multiplies() { assert(false, \"ran\") }\n")
+    if math_err != nil || other_err != nil {
+        fail(tally, "test-filter", "(could not set up the project)")
+        return
+    }
+
+    path_arguments [string] = {math_path, temp_directory, "${temp_directory}/..."}
+    for_each position, path_argument in path_arguments {
+        mut output, succeeded = run_gray(runner, {"test", path_argument, "--filter", "adds", "--no-color"})
+        if succeeded && strings.contains(output, "1 passed, 0 failed, 1 total") && !strings.contains(output, "subtracts") && !strings.contains(output, "adds_other") {
+            pass(tally, "test-filter/path-form-${position}")
+        } otherwise {
+            fail(tally, "test-filter/path-form-${position}", "(expected only adds_numbers to run)")
+        }
+    }
+
+    mut unmatched, unmatched_ok = run_gray(runner, {"test", temp_directory, "--filter", "ADDS"})
+    if !unmatched_ok && strings.contains(unmatched, "No tests match 'ADDS'.") {
+        pass(tally, "test-filter/no-match")
+    } otherwise {
+        fail(tally, "test-filter/no-match", "(expected a failing run naming the filter)")
+    }
+
+    mut empty, empty_ok = run_gray(runner, {"test", temp_directory, "--filter="})
+    if !empty_ok && strings.contains(empty, "--filter requires a non-empty value") {
+        pass(tally, "test-filter/empty-value")
+    } otherwise {
+        fail(tally, "test-filter/empty-value", "(expected a usage error)")
+    }
+
+    mut broken_path string = "${temp_directory}/broken.gray"
+    mut _, broken_err = io.write_file(broken_path, "#test\ndo multiplies_broken() { missing() }\n")
+    mut broken, broken_ok = run_gray(runner, {"test", temp_directory, "--filter", "adds", "--no-color"})
+    if broken_err == nil && !broken_ok && strings.contains(broken, "could not compile") && strings.contains(broken, "1 passed, 0 failed, 1 total") {
+        pass(tally, "test-filter/compile-failure")
+    } otherwise {
+        fail(tally, "test-filter/compile-failure", "(expected the file that does not compile to be reported)")
+    }
+    mut _, _ = io.delete_file(math_path)
+    mut _, _ = io.delete_file(other_path)
+    mut _, _ = io.delete_file(broken_path)
+}
+
 // build runs a command, printing its output, and exits 1 with message if it fails.
 do build_or_exit(command string, args [string], failure string) {
     mut result, err = os.exec(command, args)
@@ -978,6 +1031,7 @@ do main() {
     check_doc_symlink_output(addr(tally), runner, "${test_dir}/pass/core")
     check_fmt_symlinks(addr(tally), runner)
     check_symlinked_directories(addr(tally), runner)
+    check_test_filter(addr(tally), runner)
     check_json_output(addr(tally), runner)
     check_emit_c_symlink(addr(tally), runner)
     check_planted_temp_directory(addr(tally), "${test_dir}/pass/core")

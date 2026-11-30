@@ -5578,6 +5578,7 @@ own temporary test binary and run.
 
 | Flag | Description |
 |------|-------------|
+| `--filter <text>` | Run only the `#test` functions whose name contains `<text>`. |
 | `--no-color` | Disable colored output. |
 | `-define:NAME=VALUE` | Override a `#define` constant in every test binary (see [7.5.7](#757-define-attribute)). |
 
@@ -5585,8 +5586,14 @@ A failed `assert`, runtime panic, or `exit` call inside a `#test` function is
 reported as a failure and the runner continues. The exit code is non-zero if any test fails
 or any file fails to compile.
 
+`--filter` matches function names, not file names, and is case-sensitive. A test that does not
+match is not executed, the totals count only the tests that ran, and a file with no matching test
+is not listed. A file that fails to compile is still reported. If no test matches in any file,
+`gray test` says so and exits non-zero. An empty value is an error.
+
 ```bash
 gray test
+gray test --filter adds
 gray test math_test.gray
 gray test ./src/...
 ```

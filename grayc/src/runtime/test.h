@@ -15,10 +15,11 @@
 
 #include "runtime.h"
 
-/* Reset the pass/fail counters. Called once before any test runs. */
+/* Reset the pass/fail counters and read GRAY_TEST_FILTER. Called once before
+ * any test runs. */
 void gray_test_begin(void);
 
-/* Run one #test function. `fn` is the generated gray_fn_<name>; `file` and
+/* Run one #test function, unless its name does not contain the filter. `fn` is the generated gray_fn_<name>; `file` and
  * `line` locate its declaration (used when a failure carries no location).
  * Prints one machine-readable result line to stdout:
  *   GRAYTEST PASS <name>

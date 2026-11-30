@@ -14,6 +14,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* Per-run nonce the `gray test` runner passes in via the environment. Every
  * protocol line is prefixed with it so a #test that prints "GRAYTEST ..." to
@@ -26,6 +27,10 @@ static char gray_test_nonce_buffer[128];
 static const char *gray_test_nonce(void) {
     return gray_test_nonce_buffer;
 }
+
+/* The text of `gray test --filter`: only the tests whose name contains it run.
+ * NULL runs every test. Copied once in gray_test_begin(), like the nonce. */
+static char *gray_test_filter = NULL;
 
 /* --- Failure hook (referenced from runtime.c and builtins.c) --- */
 
@@ -95,9 +100,14 @@ void gray_test_begin(void) {
     } else {
         gray_test_nonce_buffer[0] = '\0';
     }
+
+    const char *filter = getenv("GRAY_TEST_FILTER");
+    gray_test_filter = filter ? strdup(filter) : NULL;
 }
 
 void gray_test_run(const char *name, void (*fn)(void), const char *file, int line) {
+    if (gray_test_filter && !strstr(name, gray_test_filter)) return;
+
     pthread_mutex_lock(&gray_test_fail_lock);
     gray_test_failed = false;
     gray_test_fail_message[0] = '\0';
