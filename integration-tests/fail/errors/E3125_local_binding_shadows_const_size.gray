@@ -1,0 +1,12 @@
+/*
+ * A local mutable variable hides a file-scope const of the same name, so it
+ * cannot size a fixed array.
+ */
+
+const N i64 = 2
+
+do main() {
+    mut N i64 = 5
+    const arr [i64, N] = {1, 2}
+    println(len(arr) + N)
+}

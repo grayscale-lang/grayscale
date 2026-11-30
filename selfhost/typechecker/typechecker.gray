@@ -646,7 +646,7 @@ fn fold_enum_variant_value(checker ^TypeChecker, program ^ast.AstNode, node ^ast
     } or node^.kind == ast.NodeKind.INDEX_EXPR && node^.index_data^.left^.kind == ast.NodeKind.LABEL {
         declaration = find_file_scope_const(program, node, node^.index_data^.left^.label^.value)
         if declaration == nil || declaration^.var_decl^.value^.kind != ast.NodeKind.ARRAY_VALUE { return nil }
-        index_value, index_is_constant = folding.constant_fold(checker^.const_integers, node^.index_data^.index_expr)
+        index_value, index_is_constant = fold_constant(checker, node^.index_data^.index_expr)
         if !index_is_constant || index_value.is_decimal { return nil }
         index, index_fits = folding.literal_value_as_i64(index_value)
         elements = declaration^.var_decl^.value^.array_value^.elements
@@ -656,7 +656,7 @@ fn fold_enum_variant_value(checker ^TypeChecker, program ^ast.AstNode, node ^ast
         return fold_enum_variant_value(checker, program, element, depth + 1)
     }
     if folding.is_literal_expression(node) { return nil }
-    folded, is_constant = folding.constant_fold(checker^.const_integers, node)
+    folded, is_constant = fold_constant(checker, node)
     if !is_constant || folded.is_decimal || folded.is_too_large { return nil }
     number, fits_i64 = folding.literal_value_as_i64(folded)
     if !fits_i64 || number == -9223372036854775807 - 1 { return nil }
@@ -771,7 +771,7 @@ fn register_decl_enums(checker ^TypeChecker, program ^ast.AstNode) {
                 }
                 if variant_value != nil {
                     if folding.is_literal_expression(variant_value) && !folding.literal_expression_is_decimal(variant_value) {
-                        folded, is_constant = folding.constant_fold(checker^.const_integers, variant_value)
+                        folded, is_constant = fold_constant(checker, variant_value)
                         if is_constant && !folded.is_too_large {
                             as_i64, fits_i64 = folding.literal_value_as_i64(folded)
                             // A value past i64 is reported when the declaration is checked
@@ -2172,7 +2172,7 @@ fn operator_display_name(operator token.TokenKind) -> string {
 // whether the expression folded, and whether a step overflowed or the value
 // does not fit i64.
 fn fold_const_integer(checker ^TypeChecker, node ^ast.AstNode) -> (i64, bool, bool) {
-    folded, is_constant = folding.constant_fold(checker^.const_integers, node)
+    folded, is_constant = fold_constant(checker, node)
     if !is_constant || folded.is_decimal { return 0, false, false }
     if folded.is_too_large { return 0, false, true }
     value, fits = folding.literal_value_as_i64(folded)
@@ -2598,7 +2598,7 @@ fn resolve_expression(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayTyp
 // and whether it is a constant.
 #[discard]
 fn literal_take_type(checker ^TypeChecker, node ^ast.AstNode, taken ^types.GrayType) -> (folding.LiteralValue, bool) {
-    value, is_constant = folding.constant_fold(checker^.const_integers, node)
+    value, is_constant = fold_constant(checker, node)
     if checker^.suppress_type_writes { return value, is_constant }
     node^.resolved_type = types.type_display_name(taken)
     node^.is_literal_typed = true
@@ -2739,7 +2739,7 @@ fn constant_case_key(checker ^TypeChecker, node ^ast.AstNode) -> string {
             return ""
         }
         default {
-            folded, is_constant = folding.constant_fold(checker^.const_integers, node)
+            folded, is_constant = fold_constant(checker, node)
             if !is_constant || folded.is_too_large { return "" }
             return "n:${folding.literal_text(folded)}"
         }
@@ -9246,6 +9246,7 @@ fn resolve_array_size_text(checker ^TypeChecker, type_text string, file string, 
     if dot > 0 {
         lookup_name = "${resolve_import_alias(checker, strings.slice(size_text, 0, dot))}_${strings.slice(size_text, dot + 1, len(size_text))}"
     }
+    checker^.const_integers^.current_scope = checker^.current_scope
     index = folding.constant_table_find(checker^.const_integers, lookup_name)
     if index < 0 {
         add_diagnostic(checker, "E3125", error_registry.registry_message_formatted("E3125", {size_text}), file, line, col)
@@ -9492,8 +9493,6 @@ fn check_variable_declaration(checker ^TypeChecker, node ^ast.AstNode) {
         add_diagnostic(checker, "W1005", "typed blank identifier; '_' doesn't need a type annotation, use 'mut _ = <expr>' instead", node^.tok.file, node^.tok.line, node^.tok.col)
     }
 
-    check_const_integer_value(checker, node)
-
     // A composite type is not hashable as a map key (enums are integer-backed)
     if declared^.kind == types.TypeKind.MAP && declared^.key_type != "" {
         key_type_name = resolve_type_alias(checker, declared^.key_type)
@@ -9517,12 +9516,29 @@ fn check_variable_declaration(checker ^TypeChecker, node ^ast.AstNode) {
         }
     }
     declare_variable_symbol(checker, node, declared)
+    // after the declaration: a local const's value is held by its symbol
+    check_const_integer_value(checker, node)
 }
 
-// Records a const integer's folded value for later folding.
+// `node` folded to a constant, its names read from the current scope.
+fn fold_constant(checker ^TypeChecker, node ^ast.AstNode) -> (folding.LiteralValue, bool) {
+    checker^.const_integers^.current_scope = checker^.current_scope
+    folded, is_constant = folding.constant_fold(checker^.const_integers, node)
+    return folded, is_constant
+}
+
+// Records a const integer's folded value for later folding. A file-scope const is found by its
+// name; a function-local one only through its symbol.
 fn register_const_integer(checker ^TypeChecker, name string, value folding.LiteralValue) {
-    arrays.append(checker^.const_integers^.names, name)
+    is_local = checker^.current_scope^.parent != nil
+    mut table_name = name
+    if is_local { table_name = "" }
+    arrays.append(checker^.const_integers^.names, table_name)
     arrays.append(checker^.const_integers^.values, value)
+    if is_local {
+        symbol = scope.scope_lookup_local(checker^.current_scope, name)
+        if symbol != nil { symbol^.constant_index = len(checker^.const_integers^.values) }
+    }
 }
 
 // Tracks a const integer's value for constant folding in later declarations and
@@ -9531,7 +9547,7 @@ fn check_const_integer_value(checker ^TypeChecker, node ^ast.AstNode) {
     variable_data = node^.var_decl
     if variable_data^.is_mutable || variable_data^.type_name == "" || variable_data^.value == nil || folding.integer_type_bits(variable_data^.type_name) == 0 { return }
     checker^.const_integers^.typed_as = variable_data^.type_name
-    folded, is_constant = folding.constant_fold(checker^.const_integers, variable_data^.value)
+    folded, is_constant = fold_constant(checker, variable_data^.value)
     checker^.const_integers^.typed_as = ""
     if !is_constant || folded.is_decimal { return }
     if !folded.is_too_large {
@@ -9548,7 +9564,7 @@ fn register_file_scope_const_integers(checker ^TypeChecker, program ^ast.AstNode
         variable_data = statement^.var_decl
         if variable_data^.is_mutable || variable_data^.is_synthetic || variable_data^.type_name == "" || variable_data^.value == nil { continue }
         if folding.integer_type_bits(variable_data^.type_name) == 0 { continue }
-        folded, is_constant = folding.constant_fold(checker^.const_integers, variable_data^.value)
+        folded, is_constant = fold_constant(checker, variable_data^.value)
         if is_constant && !folded.is_decimal && !folded.is_too_large {
             register_const_integer(checker, variable_data^.name, folded)
         }

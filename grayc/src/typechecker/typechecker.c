@@ -6320,8 +6320,20 @@ static void literal_add(LiteralValue *total, const LiteralValue *left, const Lit
 
 static bool constant_fold(TypeChecker *checker, AstNode *node, LiteralValue *result);
 
-/* Index of the file-scope const integer `name`, or -1. */
+/* The symbol `name` is bound to below file scope, or NULL. */
+static const Symbol *find_function_local_symbol(TypeChecker *checker, const char *name) {
+    for (Scope *scope = checker->current_scope; scope && scope->parent; scope = scope->parent) {
+        const Symbol *symbol = scope_lookup_local(scope, name);
+        if (symbol) return symbol;
+    }
+    return NULL;
+}
+
+/* Index of the const integer `name`, or -1. A local binding hides a file-scope
+ * const of the same name. */
 static int find_const_integer(TypeChecker *checker, const char *name) {
+    const Symbol *local_symbol = find_function_local_symbol(checker, name);
+    if (local_symbol) return local_symbol->constant_index - 1;
     if (!checker->const_integer_slots) return -1;
     uint32_t mask = (uint32_t)(checker->const_integer_slot_capacity - 1);
     for (uint32_t slot = scope_string_hash(name) & mask; checker->const_integer_slots[slot];
@@ -6970,7 +6982,8 @@ static void const_integer_slot_insert(TypeChecker *checker, int index) {
     checker->const_integer_slots[slot] = index + 1;
 }
 
-/* Register a file-scope const integer value for later constant folding. */
+/* Register a const integer value for later constant folding. A file-scope const
+ * is found by its name; a function-local one only through its symbol. */
 static void typechecker_register_const_integer(TypeChecker *checker, const char *name, LiteralValue value) {
     if (checker->const_integer_count >= checker->const_integer_capacity) {
         checker->const_integer_capacity = checker->const_integer_capacity ? checker->const_integer_capacity * 2 : 8;
@@ -6979,16 +6992,23 @@ static void typechecker_register_const_integer(TypeChecker *checker, const char 
         checker->const_integer_values = xrealloc(checker->const_integer_values,
             sizeof(LiteralValue) * (size_t)checker->const_integer_capacity);
     }
-    checker->const_integer_names[checker->const_integer_count] = name;
+    bool is_local = checker->current_scope && checker->current_scope->parent;
+    checker->const_integer_names[checker->const_integer_count] = is_local ? NULL : name;
     checker->const_integer_values[checker->const_integer_count] = value;
     checker->const_integer_count++;
+    if (is_local) {
+        Symbol *symbol = scope_lookup_local(checker->current_scope, name);
+        if (symbol) symbol->constant_index = checker->const_integer_count;
+        return;
+    }
     if ((size_t)checker->const_integer_count * 2 > (size_t)checker->const_integer_slot_capacity) {
         free(checker->const_integer_slots);
         int slot_capacity = checker->const_integer_slot_capacity ? checker->const_integer_slot_capacity * 2 : 16;
         checker->const_integer_slots = xcalloc((size_t)slot_capacity, sizeof(int));
         checker->const_integer_slot_capacity = slot_capacity;
         for (int index = 0; index < checker->const_integer_count; index++)
-            const_integer_slot_insert(checker, index);
+            if (checker->const_integer_names[index])
+                const_integer_slot_insert(checker, index);
     } else {
         const_integer_slot_insert(checker, checker->const_integer_count - 1);
     }
@@ -7046,7 +7066,8 @@ static void typechecker_resolve_array_size_text(TypeChecker *checker,
      * which another module's const may share. */
     LiteralValue resolved;
     char *qualifier_dot = strchr(size_text, '.');
-    if (qualifier_dot || checker->modules) {
+    const Symbol *local_symbol = qualifier_dot ? NULL : find_function_local_symbol(checker, size_text);
+    if (!local_symbol && (qualifier_dot || checker->modules)) {
         DeclarationEntry *entry = NULL;
         ResolveStatus status = RESOLVE_NO_MODULE;
         if (qualifier_dot) {
@@ -7065,11 +7086,20 @@ static void typechecker_resolve_array_size_text(TypeChecker *checker,
             status = RESOLVE_OK;
         }
         AstNode *declaration = status == RESOLVE_OK && entry && entry->kind == DECLARATION_CONST ? entry->ast_node : NULL;
+        /* The declaration's initializer names file-scope consts, whatever the
+         * locals here are called. */
+        Scope *use_scope = checker->current_scope;
+        while (checker->current_scope && checker->current_scope->parent)
+            checker->current_scope = checker->current_scope->parent;
+        bool is_folded = declaration && declaration->kind == NODE_VARIABLE_DECLARATION &&
+            declaration->data.variable_declaration.value &&
+            constant_fold(checker, declaration->data.variable_declaration.value, &resolved);
+        checker->current_scope = use_scope;
         if (!declaration || declaration->kind != NODE_VARIABLE_DECLARATION ||
             declaration->data.variable_declaration.is_mutable || !declaration->data.variable_declaration.value ||
             !declaration->data.variable_declaration.type_name ||
             !is_integer_type_name(declaration->data.variable_declaration.type_name) ||
-            !constant_fold(checker, declaration->data.variable_declaration.value, &resolved) ||
+            !is_folded ||
             resolved.is_decimal || resolved.is_too_large) {
             diagnostic_error_code_formatted(checker->diagnostics, "E3125", file, line, column, 0, size_text);
             return;
@@ -16269,7 +16299,6 @@ static void check_variable_declaration(TypeChecker *checker, AstNode *node) {
         checker->initialized_variable_name = saved_name;
         checker->is_initializer_reading_own_name = saved_read;
     }
-    check_const_integer_value(checker, node);
 
     /* E3062 (): handle types (channels, mutexes, threads)
      * cannot be declared const; every meaningful operation on
@@ -16293,6 +16322,8 @@ static void check_variable_declaration(TypeChecker *checker, AstNode *node) {
     }
 
     declare_variable_symbol(checker, node, declared);
+    /* After the declaration: a local const's value is held by its symbol. */
+    check_const_integer_value(checker, node);
 }
 
 /* The symbol a bare name binds to. A module-level declaration is bound in

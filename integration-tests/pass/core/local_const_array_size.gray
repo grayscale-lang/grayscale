@@ -1,9 +1,18 @@
 /*
  * Test: a fixed-size array can take its length from a function-local
- * const or a file-scope const.
+ * const or a file-scope const, and a local const hides a file-scope or
+ * another function's const of the same name.
  */
 
 const G i64 = 3
+const S i64 = 2
+const FROM_S i64 = S + 1
+
+do other_size() -> i64 {
+    const S i64 = 4
+    const arr [i64, S] = {1, 2, 3, 4}
+    return len(arr)
+}
 
 do main() {
     mut passed i64 = 0
@@ -24,6 +33,43 @@ do main() {
     } otherwise {
         println("[FAIL] file-scope const size")
         failed += 1
+    }
+
+    const S i64 = 5
+    const shadow_arr [i64, S] = {1, 2, 3, 4, 5}
+    if len(shadow_arr) == 5 && other_size() == 4 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] shadowing local const size")
+        failed += 1
+    }
+
+    const NEXT i64 = S + 1
+    const next_arr [i64, NEXT] = {1, 2, 3, 4, 5, 6}
+    if len(next_arr) == 6 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] size derived from a shadowing const")
+        failed += 1
+    }
+
+    const outer_arr [i64, FROM_S] = {1, 2, 3}
+    if len(outer_arr) == 3 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] file-scope const size under a shadowing local")
+        failed += 1
+    }
+
+    if true {
+        const S u8 = 7
+        const block_arr [i64, S] = {1, 2, 3, 4, 5, 6, 7}
+        if len(block_arr) == 7 {
+            passed += 1
+        } otherwise {
+            println("[FAIL] block-local const size")
+            failed += 1
+        }
     }
 
     println("Results: ${passed} passed, ${failed} failed")
