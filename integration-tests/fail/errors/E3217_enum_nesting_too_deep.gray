@@ -1,0 +1,327 @@
+/*
+ * A tagged enum may span at most 64 levels.
+ */
+
+const E0 enum {
+    A([i64])
+    B
+}
+
+const E1 enum {
+    A(E0)
+    B
+}
+
+const E2 enum {
+    A(E1)
+    B
+}
+
+const E3 enum {
+    A(E2)
+    B
+}
+
+const E4 enum {
+    A(E3)
+    B
+}
+
+const E5 enum {
+    A(E4)
+    B
+}
+
+const E6 enum {
+    A(E5)
+    B
+}
+
+const E7 enum {
+    A(E6)
+    B
+}
+
+const E8 enum {
+    A(E7)
+    B
+}
+
+const E9 enum {
+    A(E8)
+    B
+}
+
+const E10 enum {
+    A(E9)
+    B
+}
+
+const E11 enum {
+    A(E10)
+    B
+}
+
+const E12 enum {
+    A(E11)
+    B
+}
+
+const E13 enum {
+    A(E12)
+    B
+}
+
+const E14 enum {
+    A(E13)
+    B
+}
+
+const E15 enum {
+    A(E14)
+    B
+}
+
+const E16 enum {
+    A(E15)
+    B
+}
+
+const E17 enum {
+    A(E16)
+    B
+}
+
+const E18 enum {
+    A(E17)
+    B
+}
+
+const E19 enum {
+    A(E18)
+    B
+}
+
+const E20 enum {
+    A(E19)
+    B
+}
+
+const E21 enum {
+    A(E20)
+    B
+}
+
+const E22 enum {
+    A(E21)
+    B
+}
+
+const E23 enum {
+    A(E22)
+    B
+}
+
+const E24 enum {
+    A(E23)
+    B
+}
+
+const E25 enum {
+    A(E24)
+    B
+}
+
+const E26 enum {
+    A(E25)
+    B
+}
+
+const E27 enum {
+    A(E26)
+    B
+}
+
+const E28 enum {
+    A(E27)
+    B
+}
+
+const E29 enum {
+    A(E28)
+    B
+}
+
+const E30 enum {
+    A(E29)
+    B
+}
+
+const E31 enum {
+    A(E30)
+    B
+}
+
+const E32 enum {
+    A(E31)
+    B
+}
+
+const E33 enum {
+    A(E32)
+    B
+}
+
+const E34 enum {
+    A(E33)
+    B
+}
+
+const E35 enum {
+    A(E34)
+    B
+}
+
+const E36 enum {
+    A(E35)
+    B
+}
+
+const E37 enum {
+    A(E36)
+    B
+}
+
+const E38 enum {
+    A(E37)
+    B
+}
+
+const E39 enum {
+    A(E38)
+    B
+}
+
+const E40 enum {
+    A(E39)
+    B
+}
+
+const E41 enum {
+    A(E40)
+    B
+}
+
+const E42 enum {
+    A(E41)
+    B
+}
+
+const E43 enum {
+    A(E42)
+    B
+}
+
+const E44 enum {
+    A(E43)
+    B
+}
+
+const E45 enum {
+    A(E44)
+    B
+}
+
+const E46 enum {
+    A(E45)
+    B
+}
+
+const E47 enum {
+    A(E46)
+    B
+}
+
+const E48 enum {
+    A(E47)
+    B
+}
+
+const E49 enum {
+    A(E48)
+    B
+}
+
+const E50 enum {
+    A(E49)
+    B
+}
+
+const E51 enum {
+    A(E50)
+    B
+}
+
+const E52 enum {
+    A(E51)
+    B
+}
+
+const E53 enum {
+    A(E52)
+    B
+}
+
+const E54 enum {
+    A(E53)
+    B
+}
+
+const E55 enum {
+    A(E54)
+    B
+}
+
+const E56 enum {
+    A(E55)
+    B
+}
+
+const E57 enum {
+    A(E56)
+    B
+}
+
+const E58 enum {
+    A(E57)
+    B
+}
+
+const E59 enum {
+    A(E58)
+    B
+}
+
+const E60 enum {
+    A(E59)
+    B
+}
+
+const E61 enum {
+    A(E60)
+    B
+}
+
+const E62 enum {
+    A(E61)
+    B
+}
+
+const E63 enum {
+    A(E62)
+    B
+}
+
+
+do main() {
+}

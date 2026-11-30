@@ -32,6 +32,8 @@ const ANALYSIS_IN_PROGRESS i64 = 1
 const ANALYSIS_DONE i64 = 2
 // The longest alias chain followed before it is taken to be a cycle.
 const MAX_ALIAS_CHAIN i64 = 32
+// The levels a struct or tagged enum may span
+const MAX_TYPE_NESTING i64 = 64
 // The deepest type spelled out when showing a type in a message.
 const MAX_TYPE_DISPLAY_DEPTH i64 = 8
 // A suggestion must be closer than this many edits.
@@ -988,6 +990,153 @@ fn struct_contains_by_value(checker ^TypeChecker, program ^ast.AstNode, decl ^as
         }
     }
     return false
+}
+
+// --- Type nesting ---
+// Types that reach each other form a group (Tarjan's strongly connected component), whose
+// members can all sit inside one another.
+
+// One struct or tagged enum in the walk that measures type nesting
+const NestingNode struct {
+    // 0 until visited
+    visit_order i64
+    low_link i64
+    // Levels this type spans, set when its group closes
+    depth i64
+    // Deepest arrays and maps leading back into the group
+    internal_levels i64
+    // Deepest path leaving the group
+    exit_levels i64
+    is_open bool
+}
+
+const NestingWalk struct {
+    // Indexed by program statement
+    nodes [NestingNode]
+    // The statement declaring each struct and enum
+    statement_indices map[string:i64]
+    // Statements whose group has not closed
+    open_statements [i64]
+    visit_count i64
+    // The statement that passed the limit, or -1
+    too_deep i64
+}
+
+fn measure_member_nesting(checker ^TypeChecker, program ^ast.AstNode, walk ^NestingWalk, statement_index i64, written string, level i64) {
+    if written == "" || walk^.too_deep >= 0 { return }
+    checker^.current_check_file = program^.program^.stmts[statement_index]^.tok.file
+    mut type_name = written
+    mut containers i64 = 0
+    mut held_index i64 = -1
+    as_long_as type_name != "" && containers <= MAX_TYPE_NESTING {
+        type_name = resolve_type_alias(checker, strip_stdlib_qualifiers(checker, type_name))
+        if strings.starts_with(type_name, "[") {
+            type_name = types.type_from_name(checker^.pool, type_name)^.element_type
+        } or strings.starts_with(type_name, "map[") {
+            type_name = types.type_from_name(checker^.pool, type_name)^.value_type
+        } otherwise {
+            if maps.contains_key(walk^.statement_indices, type_name) { held_index = walk^.statement_indices[type_name] }
+            break
+        }
+        containers += 1
+    }
+    if held_index < 0 {
+        if containers > walk^.nodes[statement_index].exit_levels { walk^.nodes[statement_index].exit_levels = containers }
+        return
+    }
+    if walk^.nodes[held_index].visit_order == 0 {
+        measure_type_nesting(checker, program, walk, held_index, level + 1)
+        if walk^.too_deep >= 0 { return }
+        if walk^.nodes[held_index].is_open && walk^.nodes[held_index].low_link < walk^.nodes[statement_index].low_link {
+            walk^.nodes[statement_index].low_link = walk^.nodes[held_index].low_link
+        }
+    } or walk^.nodes[held_index].is_open && walk^.nodes[held_index].visit_order < walk^.nodes[statement_index].low_link {
+        walk^.nodes[statement_index].low_link = walk^.nodes[held_index].visit_order
+    }
+    if walk^.nodes[held_index].is_open {
+        if containers > walk^.nodes[statement_index].internal_levels { walk^.nodes[statement_index].internal_levels = containers }
+    } or containers + walk^.nodes[held_index].depth > walk^.nodes[statement_index].exit_levels {
+        walk^.nodes[statement_index].exit_levels = containers + walk^.nodes[held_index].depth
+    }
+}
+
+fn measure_type_nesting(checker ^TypeChecker, program ^ast.AstNode, walk ^NestingWalk, statement_index i64, level i64) {
+    if level > MAX_TYPE_NESTING {
+        walk^.too_deep = statement_index
+        return
+    }
+    statement = program^.program^.stmts[statement_index]
+    walk^.visit_count += 1
+    walk^.nodes[statement_index].visit_order = walk^.visit_count
+    walk^.nodes[statement_index].low_link = walk^.visit_count
+    walk^.nodes[statement_index].is_open = true
+    arrays.append(walk^.open_statements, statement_index)
+    if statement^.kind == ast.NodeKind.STRUCT_DECL {
+        for_each field in statement^.struct_decl^.struct_fields {
+            measure_member_nesting(checker, program, walk, statement_index, field.type_name, level)
+        }
+    } otherwise {
+        for_each variant in statement^.enum_decl^.values {
+            for_each payload in variant.payload_types {
+                measure_member_nesting(checker, program, walk, statement_index, payload, level)
+            }
+        }
+    }
+    if walk^.too_deep >= 0 || walk^.nodes[statement_index].low_link != walk^.nodes[statement_index].visit_order { return }
+
+    mut first i64 = len(walk^.open_statements) - 1
+    as_long_as walk^.open_statements[first] != statement_index { first -= 1 }
+    mut members_levels i64 = 0
+    mut exit_levels i64 = 0
+    for position in range(first, len(walk^.open_statements)) {
+        member = walk^.nodes[walk^.open_statements[position]]
+        members_levels += 1 + member.internal_levels
+        if member.exit_levels > exit_levels { exit_levels = member.exit_levels }
+    }
+    as_long_as len(walk^.open_statements) > first {
+        member_index = arrays.remove_last(walk^.open_statements)
+        walk^.nodes[member_index].depth = members_levels + exit_levels
+        walk^.nodes[member_index].is_open = false
+    }
+    if members_levels + exit_levels > MAX_TYPE_NESTING { walk^.too_deep = statement_index }
+}
+
+// E3217: the C emitted to copy or print a value nests once per level, so the levels a struct
+// or tagged enum may span are bounded. Reports the first declaration found past the limit.
+fn check_type_nesting(checker ^TypeChecker, program ^ast.AstNode) {
+    walk = new(NestingWalk)
+    walk^.too_deep = -1
+    stmts = program^.program^.stmts
+    for statement_index in range(0, len(stmts)) {
+        arrays.append(walk^.nodes, NestingNode{})
+        statement = stmts[statement_index]
+        mut declared_name = ""
+        if statement^.kind == ast.NodeKind.STRUCT_DECL {
+            declared_name = statement^.struct_decl^.name
+        } or statement^.kind == ast.NodeKind.ENUM_DECL {
+            declared_name = statement^.enum_decl^.name
+        }
+        if declared_name != "" && !maps.contains_key(walk^.statement_indices, declared_name) { walk^.statement_indices[declared_name] = statement_index }
+    }
+    saved_check_file = checker^.current_check_file
+    for statement_index in range(0, len(stmts)) {
+        if walk^.too_deep >= 0 { break }
+        statement = stmts[statement_index]
+        holds_types = statement^.kind == ast.NodeKind.STRUCT_DECL || (statement^.kind == ast.NodeKind.ENUM_DECL && statement^.enum_decl^.is_tagged)
+        if holds_types && walk^.nodes[statement_index].visit_order == 0 { measure_type_nesting(checker, program, walk, statement_index, 1) }
+    }
+    if walk^.too_deep >= 0 {
+        statement = stmts[walk^.too_deep]
+        checker^.current_check_file = statement^.tok.file
+        mut display = ""
+        if statement^.kind == ast.NodeKind.STRUCT_DECL {
+            display = struct_display_name_for(statement)
+        } otherwise {
+            display = enum_display_name_for(statement)
+        }
+        add_diagnostic(checker, "E3217", error_registry.registry_message_formatted("E3217", {display, "${MAX_TYPE_NESTING}"}), statement^.tok.file, statement^.tok.line, statement^.tok.col)
+    }
+    checker^.current_check_file = saved_check_file
 }
 
 // Recursively validate that every named type inside a field's type string
@@ -13279,6 +13428,7 @@ fn typecheck_program(program ^ast.AstNode, is_main_optional bool) -> ^TypeChecke
             add_diagnostic(checker, "E3132", error_registry.registry_message_formatted("E3132", {undefined_target}), target_alias.file, target_alias.line, target_alias.col)
         }
     }
+    check_type_nesting(checker, program)
     checker^.current_check_file = ""
     check_keyword_alias_consistency(checker, program)
     mut previous_file = ""
