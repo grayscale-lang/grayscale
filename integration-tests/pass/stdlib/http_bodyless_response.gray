@@ -1,0 +1,90 @@
+/*
+ * Test: bytes that follow the headers of a reply to head, or of a 204 or 304
+ * response, are not returned as its body
+ */
+
+import @net
+import @http
+import @threads
+
+const TEST_PORT i64 = 47261
+const URL string = "http://127.0.0.1:47261/"
+
+mut canned string = ""
+mut listener Listener
+
+do serve() {
+    mut conn, _ = net.accept(listener)
+    mut _, _ = net.receive(conn, 65536)
+    mut _, _ = net.send(conn, canned)
+    net.close(conn)
+}
+
+unsafe do fetch(response string, is_head bool) -> (HttpResponse, Error) {
+    canned = response
+    mut server_thread = threads.spawn(()serve)
+    mut no_headers map[string:string] = {:}
+    mut resp HttpResponse
+    mut err Error = nil
+    if is_head {
+        mut head_resp, head_err = http.head(URL, no_headers)
+        resp = head_resp
+        err = head_err
+    } otherwise {
+        mut get_resp, get_err = http.get(URL, no_headers)
+        resp = get_resp
+        err = get_err
+    }
+    threads.join(server_thread)
+    return resp, err
+}
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut bound, _ = net.listen(TEST_PORT, "127.0.0.1")
+    listener = bound
+
+    head_replies map[string:string] = {
+        "head with trailing bytes": "HTTP/1.1 200 OK\r\n\r\nuntil-close",
+        "head with Content-Length and bytes": "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc",
+        "head with chunked bytes": "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
+        "head with malformed chunked bytes": "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz",
+    }
+    for_each name, response in head_replies {
+        mut resp, err = fetch(response, true)
+        if err == nil && resp.status == 200 && len(resp.body) == 0 {
+            println("  [PASS] ${name} has an empty body")
+            passed += 1
+        } otherwise {
+            println("  [FAIL] ${name}: status=${resp.status} body=${resp.body}")
+            failed += 1
+        }
+    }
+
+    get_replies map[string:string] = {
+        "status 204 with trailing bytes": "HTTP/1.1 204 No Content\r\n\r\nextra",
+        "status 304 with trailing bytes": "HTTP/1.1 304 Not Modified\r\n\r\nextra",
+        "status 204 with chunked bytes": "HTTP/1.1 204 No Content\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
+        "status 304 with Content-Length and bytes": "HTTP/1.1 304 Not Modified\r\nContent-Length: 5\r\n\r\nextra",
+    }
+    for_each name, response in get_replies {
+        mut resp, err = fetch(response, false)
+        if err == nil && len(resp.body) == 0 {
+            println("  [PASS] ${name} has an empty body")
+            passed += 1
+        } otherwise {
+            println("  [FAIL] ${name}: status=${resp.status} body=${resp.body}")
+            failed += 1
+        }
+    }
+
+    net.close(listener)
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

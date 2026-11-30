@@ -253,14 +253,14 @@ static GrayHttpResponse parse_response(GrayArena *arena, const char *data, int d
     }
     /* A HEAD reply and these statuses end at the headers, whatever they declare. */
     bool carries_body = !is_head && resp.status >= 200 && resp.status != 204 && resp.status != 304;
+    if (!carries_body) return resp;
     int32_t body_length = (int32_t)(data_length - (int)(body_start - data));
     if (response_is_chunked(&resp.headers)) {
-        if ((carries_body || body_length > 0) &&
-            !decode_chunked_body(arena, body_start, body_length, &resp.body))
+        if (!decode_chunked_body(arena, body_start, body_length, &resp.body))
             *failure = "malformed chunked response body";
         return resp;
     }
-    if (carries_body && body_is_short(&resp.headers, body_length))
+    if (body_is_short(&resp.headers, body_length))
         *failure = "response body is shorter than its Content-Length";
     if (body_length > 0) resp.body = gray_string_new(arena, body_start, body_length);
 
