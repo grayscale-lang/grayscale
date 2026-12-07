@@ -1,0 +1,25 @@
+/*
+ * Error Test: E5074 - threads.spawn_arg cannot pass a func value
+ */
+// expect-error: E5074
+// expect-error-count: 1
+
+import @threads
+
+const Job struct {
+    run func(i64)
+}
+
+do step(amount i64) {
+    println("${amount}")
+}
+
+do worker(job Job) {
+    println("worker")
+}
+
+unsafe do main() {
+    mut job Job = Job{run: ()step}
+    mut t Thread = threads.spawn_arg(()worker, job)
+    threads.join(t)
+}

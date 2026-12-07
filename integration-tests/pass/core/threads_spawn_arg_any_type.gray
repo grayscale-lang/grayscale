@@ -1,0 +1,65 @@
+/*
+ * threads_spawn_arg_any_type.gray - threads.spawn_arg passes a copy of an
+ * argument of any type that holds no pointer or function value: a struct with
+ * a string and an array, a string, a map, and a Channel handle. The spawner's
+ * scope may end before the thread reads the copy.
+ */
+
+import @threads
+import @channels
+
+const Job struct {
+    name string
+    values [i64]
+}
+
+do report_job(job Job, results Channel) {
+    channels.send(results, len(job.name) * 100 + job.values[0] + job.values[2])
+}
+
+const Task struct {
+    results Channel
+    job Job
+}
+
+do run_task(task Task) {
+    report_job(task.job, task.results)
+}
+
+do count_text(text string) {
+    assert(text == "hello")
+}
+
+do count_map(counts map[string:i64]) {
+    assert(counts["b"] == 2)
+}
+
+do start_task(results Channel) -> Thread {
+    mut values [i64] = {1, 2, 3}
+    mut name string = "alpha" + "beta"
+    mut task Task = Task{results: results, job: Job{name: name, values: values}}
+    unsafe { return threads.spawn_arg(()run_task, task) }
+}
+
+do forward(results Channel) {
+    channels.send(results, 7)
+}
+
+unsafe do main() {
+    mut results Channel = channels.open(4)
+
+    mut task_thread Thread = start_task(results)
+    threads.join(task_thread)
+    assert(channels.receive(results) == 904)
+
+    mut text_thread Thread = threads.spawn_arg(()count_text, "hello")
+    threads.join(text_thread)
+
+    mut counts map[string:i64] = {"a": 1, "b": 2}
+    mut map_thread Thread = threads.spawn_arg(()count_map, counts)
+    threads.join(map_thread)
+
+    mut channel_thread Thread = threads.spawn_arg(()forward, results)
+    threads.join(channel_thread)
+    assert(channels.receive(results) == 7)
+}

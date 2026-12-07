@@ -59,8 +59,8 @@ typedef struct {
 /*@man spawn_arg
  *@module threads
  *@group Lifecycle
- *@sig spawn_arg(fn func(i64), arg i64) -> Thread
- *@desc Spawn a new thread running fn, passing arg to it as its single i64 parameter. Unsafe: requires an unsafe block or an unsafe function.
+ *@sig spawn_arg(fn func(T), arg T) -> Thread
+ *@desc Spawn a new thread running fn, passing a copy of arg to it as its single parameter. T is the type of arg and must be the parameter type of fn exactly; it may not hold a pointer or a function value. Strings, arrays and maps in arg are copied into the new thread. Unsafe: requires an unsafe block or an unsafe function.
  *@example
  *   import @threads
  *   unsafe {
@@ -70,10 +70,12 @@ typedef struct {
  *@end
  */
 /* Spawn a new thread running the given function.
- * The function pointer must match: void (*fn)(void) or void (*fn)(int64_t)
+ * spawn_arg takes a generated `call` that applies `entry` to the `argument_size`
+ * bytes at `argument`, which are copied; `argument_arena` (or NULL) holds the
+ * strings, arrays and maps in them and becomes the thread's default arena.
  * Returns a thread handle for joining. */
 GrayThread gray_threads_spawn(void (*fn)(void));
-GrayThread gray_threads_spawn_arg(void (*fn)(int64_t), int64_t argument);
+GrayThread gray_threads_spawn_arg(void (*call)(void *, void *), void *entry, const void *argument, size_t argument_size, GrayArena *argument_arena);
 
 /*@man join
  *@module threads

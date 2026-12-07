@@ -4163,7 +4163,7 @@ static const StdlibFunctionMetadata stdlib_function_metadata[] = {
     {"threads", "is_alive",     1, 1, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_THREAD}}, "bool"},
     {"threads", "join",         1, 1, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_THREAD}}, "void"},
     {"threads", "spawn",        1, 1, false, FALLIBLE_TYPE_NONE, 0, {{0}},"Thread"},
-    {"threads", "spawn_arg",    2, 2, false, FALLIBLE_TYPE_NONE, 1, {{1, EXPECTED_ARGUMENT_I64}},"Thread"},
+    {"threads", "spawn_arg",    2, 2, false, FALLIBLE_TYPE_NONE, 0, {{0}},"Thread"},
     {"threads", "thread_count", 0, 0, false, FALLIBLE_TYPE_NONE, 0, {{0}},"i64"},
     {"threads", "yield",        0, 0, false, FALLIBLE_TYPE_NONE, 0, {{0}},"void"},
     /* time */
@@ -4439,6 +4439,7 @@ static void typechecker_check_io_read_lines_limit(TypeChecker *checker, const ch
 }
 
 static void typechecker_check_binary_encode_argument(TypeChecker *checker, const char *function_name, AstNode *node);
+static void check_spawn_arg_call(TypeChecker *checker, AstNode *node);
 static void reject_void_in_context(TypeChecker *checker, AstNode *expression, GrayType *type, const char *context);
 
 /* A function-typed stdlib argument must have exactly the signature the
@@ -8534,10 +8535,10 @@ static GrayType *resolve_stdlib_call(TypeChecker *checker, AstNode *node, const 
             report_write_to_const_container(checker, node, first_argument_node, "string builder");
         }
     } else if (strcmp(module_name, "threads") == 0) {
-        if ((strcmp(member_function_name, "spawn") == 0 || strcmp(member_function_name, "spawn_arg") == 0) &&
-            node->data.call.argument_count >= 1) {
-            check_function_argument_signature(checker, node->data.call.arguments[0], "threads", member_function_name, 1,
-                strcmp(member_function_name, "spawn") == 0 ? "func()" : "func(i64)");
+        if (strcmp(member_function_name, "spawn") == 0 && node->data.call.argument_count >= 1) {
+            check_function_argument_signature(checker, node->data.call.arguments[0], "threads", member_function_name, 1, "func()");
+        } else if (strcmp(member_function_name, "spawn_arg") == 0 && node->data.call.argument_count == 2) {
+            check_spawn_arg_call(checker, node);
         }
     } else if (strcmp(module_name, "server") == 0) {
         if (strcmp(member_function_name, "add_route") == 0 && node->data.call.argument_count == 4) {
@@ -9857,6 +9858,63 @@ static const char *handle_type_in_copied_type(TypeChecker *checker, GrayType *ty
         if (found) return found;
     }
     return NULL;
+}
+
+/* True when a value of this type holds a pointer or a function value, reached
+ * through struct fields, array elements, map values or enum payloads. A thread
+ * given such a value would reach the spawner's memory, or `new()` memory
+ * shared without synchronization. */
+static bool holds_pointer_or_function(TypeChecker *checker, GrayType *type, int depth) {
+    if (!type || depth > 8) return false;
+    if (type->kind == TYPE_KIND_POINTER || type->kind == TYPE_KIND_FUNCTION || type->kind == TYPE_KIND_C_FUNCTION) return true;
+    if (type->kind == TYPE_KIND_ARRAY && type->element_type)
+        return holds_pointer_or_function(checker, typechecker_type_from_name(checker, type->element_type), depth + 1);
+    if (type->kind == TYPE_KIND_MAP && type->value_type)
+        return holds_pointer_or_function(checker, typechecker_type_from_name(checker, type->value_type), depth + 1);
+    if (type->kind == TYPE_KIND_ENUM && type->name) {
+        int enum_index = find_enum_index(checker, type->name);
+        if (enum_index < 0 || !checker->is_enum_tagged[enum_index]) return false;
+        for (int variant_index = 0; variant_index < checker->enum_value_counts[enum_index]; variant_index++)
+            for (int payload_index = 0; payload_index < checker->enum_payload_counts[enum_index][variant_index]; payload_index++)
+                if (holds_pointer_or_function(checker, typechecker_type_from_name(checker, checker->enum_payload_types[enum_index][variant_index][payload_index]), depth + 1))
+                    return true;
+        return false;
+    }
+    if (type->kind != TYPE_KIND_STRUCT || !type->name) return false;
+    StructInfo *struct_info = find_struct(checker, type->name);
+    if (!struct_info) return false;
+    for (int i = 0; i < struct_info->field_count; i++)
+        if (holds_pointer_or_function(checker, struct_info->field_types[i], depth + 1)) return true;
+    return false;
+}
+
+/* threads.spawn_arg(fn, argument): `fn` must be func(T) for the exact type T of
+ * `argument` (E5026 otherwise, E3066 for any other function signature), and T
+ * may not hold a pointer or function value (E5074). */
+static void check_spawn_arg_call(TypeChecker *checker, AstNode *node) {
+    AstNode *function_node = node->data.call.arguments[0];
+    AstNode *value_node = node->data.call.arguments[1];
+    GrayType *function_type = resolve_expression(checker, function_node);
+    GrayType *value_type = resolve_expression(checker, value_node);
+    if (!function_type || function_type->kind == TYPE_KIND_UNKNOWN || !value_type || value_type->kind == TYPE_KIND_UNKNOWN) return;
+    if (holds_pointer_or_function(checker, value_type, 0)) {
+        NODE_ERROR_FORMATTED(checker, value_node, "E5074", type_display_name(checker, value_type));
+        return;
+    }
+    const char *value_name = type_name(value_type);
+    /* func(P) with P not the argument's type: the argument is what mismatches. */
+    const char *function_name = function_type->kind == TYPE_KIND_FUNCTION ? function_type->name : NULL;
+    size_t function_name_length = function_name ? strlen(function_name) : 0;
+    if (function_name_length > 6 && strncmp(function_name, "func(", 5) == 0 && function_name[function_name_length - 1] == ')' &&
+        !strstr(function_name, "->") && !strchr(function_name, ',')) {
+        const char *parameter_name = typechecker_format(checker, "%.*s", (int)(function_name_length - 6), function_name + 5);
+        if (strcmp(parameter_name, value_name) != 0) {
+            typechecker_error_argument_type(checker, value_node, 2, "threads.spawn_arg", parameter_name, type_display_name(checker, value_type));
+            return;
+        }
+    }
+    check_function_argument_signature(checker, function_node, "threads", "spawn_arg", 1,
+        typechecker_format(checker, "func(%s)", value_name));
 }
 
 /* Reject an argument to print/println/eprint/eprintln that is not a printable

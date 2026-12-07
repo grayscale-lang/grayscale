@@ -199,6 +199,8 @@ const CodeGen struct {
     printing [string]
     // Struct types being walked for storage a copy would share, outermost first
     copy_walk [string]
+    // One threads.spawn_arg call helper per call site, placed before the function bodies
+    spawn_thunks [string]
     // The program's type aliases, `distinct` ones included: codegen only sees
     // the representation
     alias_names [string]
@@ -2209,6 +2211,21 @@ fn value_deep_copy(generator ^CodeGen, written_type string, source string) -> st
     return struct_deep_copy(generator, type_name, source)
 }
 
+// threads.spawn_arg(fn, argument): the argument is copied at spawn. A value holding strings,
+// arrays or maps is deep-copied into a fresh arena that the new thread adopts as its own, so
+// the spawner's scope can end before the thread reads it.
+fn gen_spawn_arg(generator ^CodeGen, function_node ^ast.AstNode, argument_node ^ast.AstNode) -> string {
+    argument_type = expr_type(generator, argument_node)
+    argument_c_type = ctype(generator, argument_type)
+    id = next_id(generator)
+    arrays.append(generator^.spawn_thunks, "static void gray_spawn_call${id}(void *entry, void *argument) { ((void (*)(${argument_c_type}))entry)(*(${argument_c_type} *)argument); }\n")
+    mut copy_text = "GrayArena *_sn${id} = NULL; ${argument_c_type} _sc${id} = _sa${id}; "
+    if needs_copy_walk(generator, argument_type, true) {
+        copy_text = "GrayArena *_sn${id} = gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE); GrayArena *_so${id} = gray_default_arena; gray_default_arena = _sn${id}; ${argument_c_type} _sc${id} = ${value_deep_copy(generator, argument_type, "_sa${id}")}; gray_default_arena = _so${id}; "
+    }
+    return "({ void *_sf${id} = (void *)${gen_expr(generator, function_node)}; ${argument_c_type} _sa${id} = ${gen_expr(generator, argument_node)}; ${copy_text}gray_threads_spawn_arg(gray_spawn_call${id}, _sf${id}, &_sc${id}, sizeof(_sc${id}), _sn${id}); })"
+}
+
 fn array_deep_copy(generator ^CodeGen, type_name string, source string) -> string {
     element = array_element_type(type_name)
     if !needs_copy_walk(generator, element, true) { return "gray_array_copy(gray_default_arena, &${source})" }
@@ -3701,7 +3718,7 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
         return "gray_binary_${decode_name}(${address_of_arg(generator, arguments[0])}, ${location_args(generator, node)})"
     }
     if module_name == "threads" && function_name == "spawn" && len(arguments) == 1 { return "gray_threads_spawn(${gen_expr(generator, arguments[0])})" }
-    if module_name == "threads" && function_name == "spawn_arg" && len(arguments) == 2 { return "gray_threads_spawn_arg(${gen_expr(generator, arguments[0])}, ${gen_expr(generator, arguments[1])})" }
+    if module_name == "threads" && function_name == "spawn_arg" && len(arguments) == 2 { return gen_spawn_arg(generator, arguments[0], arguments[1]) }
     if module_name == "threads" && (function_name == "join" || function_name == "detach") && len(arguments) == 1 {
         return "gray_threads_${function_name}(${handle_address(generator, arguments[0], "GrayThread")})"
     }
@@ -6156,6 +6173,7 @@ fn generate_program(program ^ast.AstNode, file string) -> string {
     }
     emit(generator, "\n")
     gen_global_declarations(generator, program)
+    bodies_index = len(generator^.out)
     for_each statement in program^.program^.stmts {
         if statement^.kind != ast.NodeKind.FUNC_DECL { continue }
         if !ast.func_has_generic_params(statement^.func_decl) {
@@ -6224,6 +6242,8 @@ fn generate_program(program ^ast.AstNode, file string) -> string {
     }
     generator^.out[collection_include_index] = "${generator^.out[collection_include_index]}${collection_includes}"
     generator^.out[undefine_index] = "${generator^.out[undefine_index]}${undefines}"
+    // The spawn_arg helpers need the argument types and come before the bodies that call them
+    generator^.out[bodies_index] = "${strings.join(generator^.spawn_thunks, "")}${generator^.out[bodies_index]}"
     return strings.join(generator^.out, "")
 }
 

@@ -9319,6 +9319,46 @@ static bool emit_threads_call(CodeGen *codegen, AstNode *node, const char *funct
         emit(codegen, ")");
         return true;
     }
+    if (strcmp(function_name, "spawn_arg") == 0 && node->data.call.argument_count == 2) {
+        /* The argument is copied at spawn: a value holding strings, arrays or
+         * maps is deep-copied into a fresh arena that the new thread adopts as
+         * its own, so the spawner's scope can end before the thread reads it. */
+        GrayType *argument_type = codegen_type_of(codegen, node->data.call.arguments[1]);
+        const char *type_name = argument_type->name ? argument_type->name : "";
+        if (argument_type->kind == TYPE_KIND_ARRAY)
+            type_name = arena_format(codegen->modules->arena, "[%s]", argument_type->element_type ? argument_type->element_type : "");
+        else if (argument_type->kind == TYPE_KIND_MAP)
+            type_name = arena_format(codegen->modules->arena, "map[%s:%s]",
+                argument_type->key_type ? argument_type->key_type : "", argument_type->value_type ? argument_type->value_type : "");
+        char c_type[MESSAGE_BUFFER_SIZE];
+        snprintf(c_type, sizeof(c_type), "%s", gray_type_to_c_codegen(codegen, type_name));
+        bool copies_into_arena = type_needs_deep_copy(codegen, type_name);
+        int unique_id = codegen_next_id(codegen);
+        emit_formatted(codegen,
+            "({ void *_sf%d = (void *)", unique_id);
+        emit_expression(codegen, node->data.call.arguments[0]);
+        emit_formatted(codegen, "; %s _sa%d = ", c_type, unique_id);
+        emit_expression(codegen, node->data.call.arguments[1]);
+        emit(codegen, "; ");
+        if (copies_into_arena) {
+            emit_formatted(codegen,
+                "GrayArena *_sn%d = gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE); "
+                "GrayArena *_so%d = gray_default_arena; gray_default_arena = _sn%d; "
+                "%s _sc%d = ", unique_id, unique_id, unique_id, c_type, unique_id);
+            char source_variable[SHORT_VARIABLE_BUFFER_SIZE];
+            snprintf(source_variable, sizeof(source_variable), "_sa%d", unique_id);
+            emit_value_deep_copy(codegen, type_name, source_variable);
+            emit_formatted(codegen, "; gray_default_arena = _so%d; ", unique_id);
+        } else {
+            emit_formatted(codegen, "GrayArena *_sn%d = NULL; %s _sc%d = _sa%d; ", unique_id, c_type, unique_id, unique_id);
+        }
+        emit_formatted(codegen, "gray_threads_spawn_arg(gray_spawn_call%d, _sf%d, &_sc%d, sizeof(_sc%d), _sn%d); })",
+            unique_id, unique_id, unique_id, unique_id, unique_id);
+        append_string_to_buffer(&codegen->spawn_thunks, "static void gray_spawn_call");
+        append_string_to_buffer(&codegen->spawn_thunks, arena_format(codegen->modules->arena,
+            "%d(void *entry, void *argument) { ((void (*)(%s))entry)(*(%s *)argument); }\n", unique_id, c_type, c_type));
+        return true;
+    }
     if (strcmp(function_name, "join") == 0) {
         emit(codegen, "gray_threads_join(");
         emit_cleared_handle_argument(codegen, node->data.call.arguments[0], "GrayThread");
@@ -15049,6 +15089,7 @@ CodeGen codegen_create(const char *file) {
     CodeGen codegen = {0};
     codegen.output = buffer_create(OUTPUT_BUFFER_INITIAL_SIZE);
     codegen.global_initializer = buffer_create(MESSAGE_BUFFER_SIZE);
+    codegen.spawn_thunks = buffer_create(MESSAGE_BUFFER_SIZE);
     codegen.indent = 0;
     codegen.has_mem = false;
     codegen.has_fmt = false;
@@ -16314,8 +16355,19 @@ void codegen_generate(CodeGen *codegen, AstNode *program) {
     codegen_emit_type_definitions(codegen, &top_level);
     codegen_emit_json_helpers(codegen);
     codegen_emit_forward_declarations(codegen, &top_level);
+    size_t spawn_thunk_anchor = codegen->output.length;
     codegen_emit_bodies(codegen, &top_level);
     codegen_emit_main(codegen, &top_level);
+    /* Splice the spawn_arg helpers in after the forward declarations: they
+     * need the argument types, and the bodies that call them come after. */
+    if (codegen->spawn_thunks.length > 0) {
+        StringBuffer *output = &codegen->output;
+        size_t tail_length = output->length - spawn_thunk_anchor;
+        append_bytes_to_buffer(output, codegen->spawn_thunks.data, codegen->spawn_thunks.length);
+        memmove(output->data + spawn_thunk_anchor + codegen->spawn_thunks.length,
+                output->data + spawn_thunk_anchor, tail_length);
+        memcpy(output->data + spawn_thunk_anchor, codegen->spawn_thunks.data, codegen->spawn_thunks.length);
+    }
     emit(codegen, "\nconst GrayFunctionSignatureEntry gray_function_signatures[] = {\n");
     for (int index = 0; index < codegen->function_signature_count; index++)
         emit_formatted(codegen, "    { (void *)%s, \"%s\" },\n",
@@ -16377,6 +16429,7 @@ const char *codegen_result(CodeGen *codegen) {
 void codegen_destroy(CodeGen *codegen) {
     buffer_destroy(&codegen->output);
     buffer_destroy(&codegen->global_initializer);
+    buffer_destroy(&codegen->spawn_thunks);
     free(codegen->file_owned);
     free(codegen->file_literal_source);
     free(codegen->file_literal_text);

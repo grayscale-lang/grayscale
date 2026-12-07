@@ -1,13 +1,13 @@
 /*
- * Error Test: E3066 - threads.spawn_arg requires a func(i64) reference
+ * Error Test: E3066 - threads.spawn_arg requires a function with one parameter and no result
  */
 // expect-error: E3066
 // expect-error-count: 1
 
 import @threads
 
-do named(s string) {
-    println(s)
+do named(a i64, b i64) {
+    println("${a}")
 }
 
 unsafe do main() {

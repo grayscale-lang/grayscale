@@ -1,5 +1,5 @@
 /*
- * Error Test: E3066 - a func value passed to threads.spawn_arg must match func(i64)
+ * Error Test: E3066 - a func value passed to threads.spawn_arg must match func(T) for the argument type T
  */
 
 // expect-error: E3066
@@ -7,15 +7,15 @@
 
 import @threads
 
-do run(worker func(string)) {
+do run(worker func(string) -> string) {
     unsafe {
-        mut t = threads.spawn_arg(worker, 1)
+        mut t = threads.spawn_arg(worker, "text")
         threads.join(t)
     }
 }
 
-do show(text string) {
-    println(text)
+do show(text string) -> string {
+    return text
 }
 
 do main() {

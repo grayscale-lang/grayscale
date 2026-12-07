@@ -1,0 +1,26 @@
+/*
+ * threads.spawn_arg passes a struct, and an array of them, declared in an
+ * imported module: the function's parameter type matches the argument's.
+ */
+
+import @threads
+import "./lib"
+
+do check_item(item lib.Item) {
+    assert(item.label == "lm")
+    assert(item.tags[1] == "b")
+}
+
+do check_items(items [lib.Item]) {
+    assert(len(items) == 1)
+    assert(items[0].tags[0] == "a")
+}
+
+unsafe do main() {
+    mut item lib.Item = lib.Item{label: "l" + "m", tags: {"a", "b"}}
+    mut items [lib.Item] = {item}
+    mut first Thread = threads.spawn_arg(()check_item, item)
+    mut second Thread = threads.spawn_arg(()check_items, items)
+    threads.join(first)
+    threads.join(second)
+}

@@ -42,6 +42,7 @@ typedef struct WatermarkProbe {
 typedef struct {
     StringBuffer output;
     StringBuffer global_initializer; /* Deferred initialization for file-scope arrays */
+    StringBuffer spawn_thunks;       /* One threads.spawn_arg call helper per call site, spliced in before the function bodies */
     int indent;
     bool has_mem;       /* Whether @mem was imported */
     bool has_fmt;       /* Whether @fmt was imported */
