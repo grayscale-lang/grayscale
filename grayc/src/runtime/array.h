@@ -46,6 +46,12 @@ GrayArray gray_array_new(GrayArena *arena, int32_t element_size, int32_t initial
 GrayArray gray_array_from(GrayArena *arena, const void *data, int32_t element_size, int32_t count,
                           int32_t element_kind);
 
+/* Create an array of `total` slots on arena: the first `count` copied from
+ * data, the rest zero. Unlike gray_array_from, the C literal never has to
+ * hold all `total` slots, so a large fixed-size array needs no stack. */
+GrayArray gray_array_from_padded(GrayArena *arena, const void *data, int32_t element_size, int32_t count,
+                                 int32_t total, int32_t element_kind);
+
 /* The GrayElemKind of C element type T. Generated code creates every array
  * through GRAY_ARRAY_NEW_OF / GRAY_ARRAY_FROM_OF, naming the element's C type,
  * so an array's kind always matches the type its elements are stored as. A

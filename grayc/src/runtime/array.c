@@ -43,6 +43,24 @@ GrayArray gray_array_from(GrayArena *arena, const void *data, int32_t element_si
     return array;
 }
 
+GrayArray gray_array_from_padded(GrayArena *arena, const void *data, int32_t element_size, int32_t count,
+                                 int32_t total, int32_t element_kind) {
+    GrayArray array;
+    array.arena = arena;
+    array.elem_size = element_size;
+    array.elem_kind = element_kind;
+    array.len = total;
+    array.capacity = total > 0 ? total : GRAY_ARRAY_MIN_CAPACITY;
+    array.iterating = 0;
+    array.data = gray_arena_alloc_uninitialized(arena, (size_t)array.capacity * (size_t)array.elem_size);
+    if (count > 0 && data) {
+        memcpy(array.data, data, (size_t)count * (size_t)element_size);
+    }
+    memset((char *)array.data + (size_t)count * (size_t)element_size, 0,
+           (size_t)(array.capacity - count) * (size_t)element_size);
+    return array;
+}
+
 void gray_array_oob_panic(int64_t index, int32_t length, const char *file, int line) {
     gray_panic_code_at(file, line, "P0033", "index out of bounds; tried to access index %lld but the length is %d", (long long)index, length);
 }

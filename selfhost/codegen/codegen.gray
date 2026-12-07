@@ -1923,8 +1923,7 @@ fn gen_array_literal(generator ^CodeGen, node ^ast.AstNode) -> string {
     if len(elements) == 0 {
         // a fixed-size array written {} leaves every slot to C's zero fill
         if fixed_array_size(generator, expr_type(generator, node)) > 0 && zero_value_text(generator, array_element_type(expr_type(generator, node))) == "" {
-            literal_size = fixed_array_size(generator, expr_type(generator, node))
-            return "gray_array_from(gray_default_arena, (${element_type}[${literal_size}]){}, sizeof(${element_type}), ${literal_size}, GRAY_ELEM_KIND_OF(${element_type}))"
+            return padded_array_text(generator, element_type, {}, "", fixed_array_size(generator, expr_type(generator, node)), "GRAY_ELEM_KIND_OF(${element_type})")
         }
         return empty_array_text(generator, expr_type(generator, node))
     }
@@ -1935,17 +1934,13 @@ fn gen_array_literal(generator ^CodeGen, node ^ast.AstNode) -> string {
     mut count = len(elements)
     array_text = expr_type(generator, node)
     declared_size = fixed_array_size(generator, array_text)
-    if declared_size > count {
-        slot_zero = zero_value_text(generator, element_written)
-        if slot_zero != "" {
-            for slot in range(count, declared_size) { arrays.append(pieces, slot_zero) }
-        }
-        count = declared_size
-    }
     mut element_kind = "GRAY_ELEM_KIND_OF(${element_type})"
     // rows that are themselves literals, and maps, have kinds of their own
     if elements[0]^.kind == ast.NodeKind.ARRAY_VALUE { element_kind = "GRAY_ELEM_ARRAY" }
     if elements[0]^.kind == ast.NodeKind.MAP_VALUE { element_kind = "GRAY_ELEM_MAP" }
+    if declared_size > count {
+        return padded_array_text(generator, element_type, pieces, zero_value_text(generator, element_written), declared_size, element_kind)
+    }
     return "gray_array_from(gray_default_arena, (${element_type}[${count}]){${strings.join(pieces, ", ")}}, sizeof(${element_type}), ${count}, ${element_kind})"
 }
 
@@ -6284,6 +6279,20 @@ fn fixed_array_size(generator ^CodeGen, type_name string) -> i64 {
     return declared_size
 }
 
+// A `[T, N]` array on the default arena: the written pieces first, then `size - len(pieces)` zero
+// slots. Only the written pieces go through a C literal, so a large N never lands on the stack.
+// A zero that is not C's zero (`slot_zero` is not empty) is stored slot by slot, so each slot
+// gets its own map or array.
+fn padded_array_text(generator ^CodeGen, element_c string, pieces [string], slot_zero string, size i64, element_kind string) -> string {
+    written = len(pieces)
+    mut literal = "NULL"
+    if written > 0 { literal = "(${element_c}[${written}]){${strings.join(pieces, ", ")}}" }
+    built = "gray_array_from_padded(gray_default_arena, ${literal}, sizeof(${element_c}), ${written}, ${size}, ${element_kind})"
+    if slot_zero == "" { return built }
+    id = next_id(generator)
+    return "({ GrayArray _fa${id} = ${built}; for (int32_t _fi${id} = ${written}; _fi${id} < ${size}; _fi${id}++) ((${element_c} *)_fa${id}.data)[_fi${id}] = ${slot_zero}; _fa${id}; })"
+}
+
 // An array with no elements written: empty, or N zero slots for a `[T, N]` type.
 fn empty_array_text(generator ^CodeGen, type_name string) -> string {
     element_c = ctype(generator, array_element_type(type_name))
@@ -6292,13 +6301,7 @@ fn empty_array_text(generator ^CodeGen, type_name string) -> string {
         // the slots of a fixed-size array are typed the way a map's are: a plain enum is an int64, a string enum its string
         if maps.contains_key(generator^.enums, eff(generator, array_element_type(type_name))) { element_c = map_slot_c(generator, array_element_type(type_name)) }
         if is_string_enum(generator, array_element_type(type_name)) { element_c = "GrayString" }
-        slot_zero = zero_value_text(generator, array_element_type(type_name))
-        if slot_zero != "" {
-            mut slots [string] = {}
-            for slot in range(0, size) { arrays.append(slots, slot_zero) }
-            return "gray_array_from(gray_default_arena, (${element_c}[${size}]){${strings.join(slots, ", ")}}, sizeof(${element_c}), ${size}, GRAY_ELEM_KIND_OF(${element_c}))"
-        }
-        return "gray_array_from(gray_default_arena, (${element_c}[${size}]){}, sizeof(${element_c}), ${size}, GRAY_ELEM_KIND_OF(${element_c}))"
+        return padded_array_text(generator, element_c, {}, zero_value_text(generator, array_element_type(type_name)), size, "GRAY_ELEM_KIND_OF(${element_c})")
     }
     return "GRAY_ARRAY_NEW_OF(gray_default_arena, ${element_c}, 4)"
 }

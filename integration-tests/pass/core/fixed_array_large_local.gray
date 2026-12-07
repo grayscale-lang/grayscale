@@ -1,0 +1,53 @@
+/*
+ * fixed_array_large_local.gray
+ * A fixed-size array far larger than the thread's stack is allocated in the
+ * arena, not built on the stack: a local, a struct field, and an array of
+ * structs whose zero value is not all-zero bytes (#3602).
+ */
+
+const Cell struct {
+    value i64 = 5
+}
+
+const Holder struct {
+    items [i64, 2000000]
+}
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    const numbers [i64, 2000000] = {7}
+    if len(numbers) == 2000000 && numbers[0] == 7 && numbers[1] == 0 && numbers[1999999] == 0 {
+        println("  [PASS] large local fixed-size array")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] large local fixed-size array")
+        failed += 1
+    }
+
+    const cells [Cell, 1000000] = {}
+    if len(cells) == 1000000 && cells[0].value == 5 && cells[999999].value == 5 {
+        println("  [PASS] large array of structs with field defaults")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] large array of structs with field defaults")
+        failed += 1
+    }
+
+    const holder Holder = Holder{}
+    if len(holder.items) == 2000000 && holder.items[1999999] == 0 {
+        println("  [PASS] large fixed-size array field")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] large fixed-size array field")
+        failed += 1
+    }
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}
