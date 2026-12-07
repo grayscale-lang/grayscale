@@ -1351,7 +1351,11 @@ fn gen_string_value(generator ^CodeGen, data ^ast.StringValueData) -> string {
         if cursor + 2 < total { third = strings.char_at(text, cursor + 2) }
         fourth = ' '
         if cursor + 3 < total { fourth = strings.char_at(text, cursor + 3) }
-        if character == '\\' && next_char == 'x' && third == '0' && fourth == '0' {
+        if data^.is_raw {
+            // a raw string has no escapes: every byte is itself
+            byte_count = byte_count + 1
+            cursor = cursor + 1
+        } or character == '\\' && next_char == 'x' && third == '0' && fourth == '0' {
             has_null = true
             byte_count = byte_count + 1
             cursor = cursor + NUL_HEX_ESCAPE_LENGTH

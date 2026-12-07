@@ -1,0 +1,36 @@
+/*
+ * raw_string_backslash_zero_length.gray
+ * A raw string keeps every byte as written: a literal backslash followed by
+ * 0 or x00 is two or four bytes, not a NUL escape, so len() counts all of
+ * them and the text prints whole (#3606).
+ */
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    const zero string = `a\0b`
+    if len(zero) == 4 && zero == "a\\0b" {
+        println("  [PASS] raw backslash-zero")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] raw backslash-zero: ${len(zero)}")
+        failed += 1
+    }
+
+    const hex string = `a\x00b`
+    if len(hex) == 6 && hex == "a\\x00b" {
+        println("  [PASS] raw backslash-x00")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] raw backslash-x00: ${len(hex)}")
+        failed += 1
+    }
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

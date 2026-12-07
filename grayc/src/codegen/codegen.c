@@ -2494,8 +2494,12 @@ static void emit_string_value(CodeGen *codegen, AstNode *node) {
      * length since strlen() would truncate at the null. */
     bool has_null = false;
     int string_length = 0;
+    /* A raw string has no escapes: every byte is itself. */
+    bool is_raw = node->data.string_value.is_raw;
     for (const char *scan = node->data.string_value.value; *scan; scan++) {
-        if (scan[0] == '\\' && scan[1] == 'x' && scan[2] == '0' && scan[3] == '0') {
+        if (is_raw) {
+            string_length++;
+        } else if (scan[0] == '\\' && scan[1] == 'x' && scan[2] == '0' && scan[3] == '0') {
             has_null = true;
             string_length++; /* \x00 = 1 byte */
             scan += 3;
