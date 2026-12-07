@@ -5282,6 +5282,11 @@ static int64_t thread_test_id;
 
 static void thread_sets_flag(void) { gray_atomic_store(&thread_test_flag, 1); }
 static void thread_records_argument(int64_t argument) { gray_atomic_store(&thread_test_received, argument); }
+static void thread_calls_with_i64(void *entry, void *argument) { ((void (*)(int64_t))entry)(*(int64_t *)argument); }
+
+static GrayThread spawn_recording_thread(int64_t argument) {
+    return gray_threads_spawn_arg(thread_calls_with_i64, (void *)thread_records_argument, &argument, sizeof(argument), NULL);
+}
 static void thread_records_id(void) { gray_atomic_store(&thread_test_id, gray_threads_id()); }
 
 static void thread_waits_for_gate(void) {
@@ -5297,16 +5302,16 @@ static void test_threads_spawn_runs_the_function_and_join_waits_for_it(void) {
 
 static void test_threads_spawn_arg_passes_the_argument(void) {
     gray_atomic_store(&thread_test_received, 0);
-    GrayThread thread = gray_threads_spawn_arg(thread_records_argument, 424242);
+    GrayThread thread = spawn_recording_thread(424242);
     gray_threads_join(&thread);
     ASSERT_EQ(gray_atomic_load(&thread_test_received), 424242);
 }
 
 static void test_threads_spawn_arg_passes_negative_and_extreme_arguments(void) {
-    GrayThread negative = gray_threads_spawn_arg(thread_records_argument, -7);
+    GrayThread negative = spawn_recording_thread(-7);
     gray_threads_join(&negative);
     ASSERT_EQ(gray_atomic_load(&thread_test_received), -7);
-    GrayThread extreme = gray_threads_spawn_arg(thread_records_argument, INT64_MAX);
+    GrayThread extreme = spawn_recording_thread(INT64_MAX);
     gray_threads_join(&extreme);
     ASSERT_EQ(gray_atomic_load(&thread_test_received), INT64_MAX);
 }
