@@ -1819,8 +1819,8 @@ static bool element_needs_zero_value(CodeGen *codegen, const char *element_type_
     return codegen_enum_default_variant(codegen, codegen_resolve_type(codegen, element_type_name)) != NULL;
 }
 
-static void emit_zero_value_slots(CodeGen *codegen, const char *element_type_name, int count,
-                                  bool after_element, const char *arena);
+static void emit_padded_array(CodeGen *codegen, const char *arena, const char *c_element_type,
+                              const char *element_type, AstNode *literal, int fixed_size);
 
 /* Emits the zero value of an array element of type `element_type_name`, for
  * an element that element_needs_zero_value: an enum's default variant, an
@@ -1833,9 +1833,7 @@ static void emit_element_zero_value(CodeGen *codegen, const char *element_type_n
         const char *inner = extract_array_element_type(element_type_name);
         const char *inner_element_type = arena_copy_string(codegen->modules->arena, inner ? inner : "i64");
         snprintf(c_element_type, sizeof(c_element_type), "%s", array_slot_c_type(codegen, inner_element_type));
-        emit_formatted(codegen, "gray_array_from(%s, (%s[%d]){", arena, c_element_type, fixed_size);
-        emit_zero_value_slots(codegen, inner_element_type, fixed_size, false, arena);
-        emit_formatted(codegen, "}, sizeof(%s), %d, GRAY_ELEM_KIND_OF(%s))", c_element_type, fixed_size, c_element_type);
+        emit_padded_array(codegen, arena, c_element_type, inner_element_type, NULL, fixed_size);
         return;
     }
     if (strncmp(element_type_name, "map[", 4) == 0) {
@@ -1853,19 +1851,41 @@ static void emit_element_zero_value(CodeGen *codegen, const char *element_type_n
     emit_formatted(codegen, "GrayEnum_%s_%s", enum_name, codegen_enum_default_variant(codegen, enum_name));
 }
 
-/* Emits `count` array initializer slots holding the zero value of the
- * element type `element_type_name`, each preceded by ", " unless it is the
- * first slot of the initializer. Emits nothing when C's zero is already that
- * zero value, since C zero-fills the slots an initializer omits. */
-static void emit_zero_value_slots(CodeGen *codegen, const char *element_type_name, int count,
-                                  bool after_element, const char *arena) {
-    if (!element_needs_zero_value(codegen, element_type_name)) return;
-    /* Copied because the name may be extract_array_element_type's static
-     * buffer, which emitting a fixed-size array element reuses. */
-    const char *element_type = arena_copy_string(codegen->modules->arena, element_type_name);
-    for (int i = 0; i < count; i++) {
-        if (after_element || i > 0) emit(codegen, ", ");
+/* Emits a [T,N] array of `fixed_size` slots allocated on `arena`: the
+ * elements of `literal` (NULL for none) first, then the zero value of
+ * `element_type` in every remaining slot. Only the written elements pass
+ * through a C literal, so a large N never lands on the stack. Slots whose
+ * zero value is not C's zero are filled one by one, so each gets its own
+ * map or array. */
+static void emit_padded_array(CodeGen *codegen, const char *arena, const char *c_element_type,
+                              const char *element_type, AstNode *literal, int fixed_size) {
+    /* Copied because the names may be static buffers, which emitting the
+     * elements or a nested fixed-size array reuses. */
+    c_element_type = arena_copy_string(codegen->modules->arena, c_element_type);
+    if (element_type) element_type = arena_copy_string(codegen->modules->arena, element_type);
+    int written_count = literal ? literal->data.array_value.count : 0;
+    bool fills_slots = element_needs_zero_value(codegen, element_type);
+    int unique_id = codegen_next_id(codegen);
+    if (fills_slots) emit_formatted(codegen, "({ GrayArray _fa%d = ", unique_id);
+    emit_formatted(codegen, "gray_array_from_padded(%s, ", arena);
+    if (written_count > 0) {
+        emit_formatted(codegen, "(%s[%d]){", c_element_type, written_count);
+        for (int i = 0; i < written_count; i++) {
+            if (i > 0) emit(codegen, ", ");
+            emit_expression(codegen, literal->data.array_value.elements[i]);
+        }
+        emit(codegen, "}");
+    } else {
+        emit(codegen, "NULL");
+    }
+    emit_formatted(codegen, ", sizeof(%s), %d, %d, GRAY_ELEM_KIND_OF(%s))",
+                   c_element_type, written_count, fixed_size, c_element_type);
+    if (fills_slots) {
+        emit_formatted(codegen, "; for (int32_t _fi%d = %d; _fi%d < %d; _fi%d++) ((%s *)_fa%d.data)[_fi%d] = ",
+                       unique_id, written_count, unique_id, fixed_size, unique_id, c_element_type,
+                       unique_id, unique_id);
         emit_element_zero_value(codegen, element_type, arena);
+        emit_formatted(codegen, "; _fa%d; })", unique_id);
     }
 }
 
@@ -2474,8 +2494,12 @@ static void emit_string_value(CodeGen *codegen, AstNode *node) {
      * length since strlen() would truncate at the null. */
     bool has_null = false;
     int string_length = 0;
+    /* A raw string has no escapes: every byte is itself. */
+    bool is_raw = node->data.string_value.is_raw;
     for (const char *scan = node->data.string_value.value; *scan; scan++) {
-        if (scan[0] == '\\' && scan[1] == 'x' && scan[2] == '0' && scan[3] == '0') {
+        if (is_raw) {
+            string_length++;
+        } else if (scan[0] == '\\' && scan[1] == 'x' && scan[2] == '0' && scan[3] == '0') {
             has_null = true;
             string_length++; /* \x00 = 1 byte */
             scan += 3;
@@ -3066,9 +3090,7 @@ static void emit_struct_field_zero_default(CodeGen *codegen, StructField *struct
         if (field_type && field_type->element_type) c_element_type = array_slot_c_type(codegen, field_type->element_type);
         int fixed_size = extract_array_size(field_type_name);
         if (fixed_size > 0) {
-            emit_formatted(codegen, "gray_array_from(gray_default_arena, (%s[%d]){", c_element_type, fixed_size);
-            emit_zero_value_slots(codegen, field_type->element_type, fixed_size, false, "gray_default_arena");
-            emit_formatted(codegen, "}, sizeof(%s), %d, GRAY_ELEM_KIND_OF(%s))", c_element_type, fixed_size, c_element_type);
+            emit_padded_array(codegen, "gray_default_arena", c_element_type, field_type->element_type, NULL, fixed_size);
         } else {
             emit_formatted(codegen, "GRAY_ARRAY_NEW_OF(gray_default_arena, %s, 4)", c_element_type);
         }
@@ -3337,9 +3359,7 @@ static void emit_struct_value(CodeGen *codegen, AstNode *node) {
                  * compound literal an empty `= {}` initializer would. */
                 int fixed_size = extract_array_size(field_type_name);
                 if (fixed_size > 0) {
-                    emit_formatted(codegen, "gray_array_from(gray_default_arena, (%s[%d]){", c_element_type, fixed_size);
-                    emit_zero_value_slots(codegen, field_type->element_type, fixed_size, false, "gray_default_arena");
-                    emit_formatted(codegen, "}, sizeof(%s), %d, GRAY_ELEM_KIND_OF(%s))", c_element_type, fixed_size, c_element_type);
+                    emit_padded_array(codegen, "gray_default_arena", c_element_type, field_type->element_type, NULL, fixed_size);
                 } else {
                     emit_formatted(codegen, "GRAY_ARRAY_NEW_OF(gray_default_arena, %s, 4)", c_element_type);
                 }
@@ -5015,11 +5035,9 @@ static void emit_new_struct_initializer(CodeGen *codegen, AstNode *struct_declar
             /* A [T,N] field holds N zero-valued slots, as it does in Type{}. */
             int fixed_size = extract_array_size(field_type);
             if (fixed_size > 0) {
-                emit_formatted(codegen, "%s%s = gray_array_from(gray_heap_arena, (%s[%d]){",
-                    access, sanitize_name(field_name), c_element_type, fixed_size);
-                emit_zero_value_slots(codegen, argument_type ? argument_type->element_type : NULL, fixed_size, false, "gray_heap_arena");
-                emit_formatted(codegen, "}, sizeof(%s), %d, GRAY_ELEM_KIND_OF(%s)); ",
-                    c_element_type, fixed_size, c_element_type);
+                emit_formatted(codegen, "%s%s = ", access, sanitize_name(field_name));
+                emit_padded_array(codegen, "gray_heap_arena", c_element_type, argument_type ? argument_type->element_type : NULL, NULL, fixed_size);
+                emit(codegen, "; ");
             } else {
                 emit_formatted(codegen, "%s%s = GRAY_ARRAY_NEW_OF(gray_heap_arena, %s, 4); ",
                     access, sanitize_name(field_name), c_element_type);
@@ -9301,6 +9319,46 @@ static bool emit_threads_call(CodeGen *codegen, AstNode *node, const char *funct
         emit(codegen, ")");
         return true;
     }
+    if (strcmp(function_name, "spawn_arg") == 0 && node->data.call.argument_count == 2) {
+        /* The argument is copied at spawn: a value holding strings, arrays or
+         * maps is deep-copied into a fresh arena that the new thread adopts as
+         * its own, so the spawner's scope can end before the thread reads it. */
+        GrayType *argument_type = codegen_type_of(codegen, node->data.call.arguments[1]);
+        const char *type_name = argument_type->name ? argument_type->name : "";
+        if (argument_type->kind == TYPE_KIND_ARRAY)
+            type_name = arena_format(codegen->modules->arena, "[%s]", argument_type->element_type ? argument_type->element_type : "");
+        else if (argument_type->kind == TYPE_KIND_MAP)
+            type_name = arena_format(codegen->modules->arena, "map[%s:%s]",
+                argument_type->key_type ? argument_type->key_type : "", argument_type->value_type ? argument_type->value_type : "");
+        char c_type[MESSAGE_BUFFER_SIZE];
+        snprintf(c_type, sizeof(c_type), "%s", gray_type_to_c_codegen(codegen, type_name));
+        bool copies_into_arena = type_needs_deep_copy(codegen, type_name);
+        int unique_id = codegen_next_id(codegen);
+        emit_formatted(codegen,
+            "({ void *_sf%d = (void *)", unique_id);
+        emit_expression(codegen, node->data.call.arguments[0]);
+        emit_formatted(codegen, "; %s _sa%d = ", c_type, unique_id);
+        emit_expression(codegen, node->data.call.arguments[1]);
+        emit(codegen, "; ");
+        if (copies_into_arena) {
+            emit_formatted(codegen,
+                "GrayArena *_sn%d = gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE); "
+                "GrayArena *_so%d = gray_default_arena; gray_default_arena = _sn%d; "
+                "%s _sc%d = ", unique_id, unique_id, unique_id, c_type, unique_id);
+            char source_variable[SHORT_VARIABLE_BUFFER_SIZE];
+            snprintf(source_variable, sizeof(source_variable), "_sa%d", unique_id);
+            emit_value_deep_copy(codegen, type_name, source_variable);
+            emit_formatted(codegen, "; gray_default_arena = _so%d; ", unique_id);
+        } else {
+            emit_formatted(codegen, "GrayArena *_sn%d = NULL; %s _sc%d = _sa%d; ", unique_id, c_type, unique_id, unique_id);
+        }
+        emit_formatted(codegen, "gray_threads_spawn_arg(gray_spawn_call%d, _sf%d, &_sc%d, sizeof(_sc%d), _sn%d); })",
+            unique_id, unique_id, unique_id, unique_id, unique_id);
+        append_string_to_buffer(&codegen->spawn_thunks, "static void gray_spawn_call");
+        append_string_to_buffer(&codegen->spawn_thunks, arena_format(codegen->modules->arena,
+            "%d(void *entry, void *argument) { ((void (*)(%s))entry)(*(%s *)argument); }\n", unique_id, c_type, c_type));
+        return true;
+    }
     if (strcmp(function_name, "join") == 0) {
         emit(codegen, "gray_threads_join(");
         emit_cleared_handle_argument(codegen, node->data.call.arguments[0], "GrayThread");
@@ -11090,14 +11148,7 @@ static void emit_fixed_size_array_initializer(CodeGen *codegen, AstNode *value,
         char c_element_type[TYPE_NAME_MAX];
         const char *element_type = arena_copy_string(codegen->modules->arena, element_type_name);
         snprintf(c_element_type, sizeof(c_element_type), "%s", gray_type_to_c_codegen(codegen, element_type));
-        int count = value->data.array_value.count;
-        emit_formatted(codegen, "gray_array_from(gray_default_arena, (%s[%d]){", c_element_type, fixed_size);
-        for (int i = 0; i < count; i++) {
-            if (i > 0) emit(codegen, ", ");
-            emit_expression(codegen, value->data.array_value.elements[i]);
-        }
-        emit_zero_value_slots(codegen, element_type, fixed_size - count, count > 0, "gray_default_arena");
-        emit_formatted(codegen, "}, sizeof(%s), %d, GRAY_ELEM_KIND_OF(%s))", c_element_type, fixed_size, c_element_type);
+        emit_padded_array(codegen, "gray_default_arena", c_element_type, element_type, value, fixed_size);
     } else {
         emit_expression(codegen, value);
     }
@@ -15038,6 +15089,7 @@ CodeGen codegen_create(const char *file) {
     CodeGen codegen = {0};
     codegen.output = buffer_create(OUTPUT_BUFFER_INITIAL_SIZE);
     codegen.global_initializer = buffer_create(MESSAGE_BUFFER_SIZE);
+    codegen.spawn_thunks = buffer_create(MESSAGE_BUFFER_SIZE);
     codegen.indent = 0;
     codegen.has_mem = false;
     codegen.has_fmt = false;
@@ -16303,8 +16355,19 @@ void codegen_generate(CodeGen *codegen, AstNode *program) {
     codegen_emit_type_definitions(codegen, &top_level);
     codegen_emit_json_helpers(codegen);
     codegen_emit_forward_declarations(codegen, &top_level);
+    size_t spawn_thunk_anchor = codegen->output.length;
     codegen_emit_bodies(codegen, &top_level);
     codegen_emit_main(codegen, &top_level);
+    /* Splice the spawn_arg helpers in after the forward declarations: they
+     * need the argument types, and the bodies that call them come after. */
+    if (codegen->spawn_thunks.length > 0) {
+        StringBuffer *output = &codegen->output;
+        size_t tail_length = output->length - spawn_thunk_anchor;
+        append_bytes_to_buffer(output, codegen->spawn_thunks.data, codegen->spawn_thunks.length);
+        memmove(output->data + spawn_thunk_anchor + codegen->spawn_thunks.length,
+                output->data + spawn_thunk_anchor, tail_length);
+        memcpy(output->data + spawn_thunk_anchor, codegen->spawn_thunks.data, codegen->spawn_thunks.length);
+    }
     emit(codegen, "\nconst GrayFunctionSignatureEntry gray_function_signatures[] = {\n");
     for (int index = 0; index < codegen->function_signature_count; index++)
         emit_formatted(codegen, "    { (void *)%s, \"%s\" },\n",
@@ -16366,6 +16429,7 @@ const char *codegen_result(CodeGen *codegen) {
 void codegen_destroy(CodeGen *codegen) {
     buffer_destroy(&codegen->output);
     buffer_destroy(&codegen->global_initializer);
+    buffer_destroy(&codegen->spawn_thunks);
     free(codegen->file_owned);
     free(codegen->file_literal_source);
     free(codegen->file_literal_text);

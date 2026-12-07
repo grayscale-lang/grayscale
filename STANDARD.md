@@ -4554,7 +4554,7 @@ Thread lifecycle management. Compiler-only feature; requires POSIX threads.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `spawn` | `(fn func()) -> Thread` | Spawn a new thread running `fn`, any `func()` value |
-| `spawn_arg` | `(fn func(i64), arg i64) -> Thread` | Spawn a new thread running `fn`, any `func(i64)` value, passing `arg` as its i64 parameter |
+| `spawn_arg` | `(fn func(T), arg T) -> Thread` | Spawn a new thread running `fn`, any `func(T)` value, passing it a copy of `arg`. `T` is the type of `arg` and must equal `fn`'s parameter type exactly (E5026 otherwise; any other function signature is E3066). A `T` that holds a pointer or a function value is rejected (E5074). Strings, arrays and maps in `arg`, including those inside a struct, are copied into the new thread, so the spawner's scope may exit before the thread reads it. A `Channel`, `Mutex` or `SpinLock` handle is allowed and refers to the same object |
 | `join` | `(t Thread)` | Wait for a thread to finish |
 | `detach` | `(t Thread)` | Release ownership; the thread runs independently. After detach the handle must not be joined or queried |
 | `is_alive` | `(t Thread) -> bool` | True while the thread's body has not returned. Not valid after `detach` or `join` |

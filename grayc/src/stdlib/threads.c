@@ -25,11 +25,17 @@ typedef struct {
 
 static int64_t gray_threads_live_count = 0;
 
-/* Unified thread wrapper: entry_without_argument is set for no-arg spawns, entry_with_argument for one-arg. */
+/* Unified thread wrapper: entry_without_argument is set for no-arg spawns;
+ * for one-arg spawns call_with_argument calls entry_with_argument on the
+ * owned copy `argument`, whose strings, arrays and maps live in
+ * argument_arena (NULL when the value holds none), which the thread adopts
+ * as its default arena. */
 typedef struct {
     void (*entry_without_argument)(void);
-    void (*entry_with_argument)(int64_t);
-    int64_t argument;
+    void (*call_with_argument)(void *entry, void *argument);
+    void *entry_with_argument;
+    void *argument;
+    GrayArena *argument_arena;
     GrayThreadInternal *state;
 } ThreadArg;
 
@@ -39,18 +45,20 @@ static void thread_finished(void *raw_argument) {
     ThreadArg *thread_argument = (ThreadArg *)raw_argument;
     __atomic_fetch_sub(&gray_threads_live_count, 1, __ATOMIC_SEQ_CST);
     __atomic_store_n(&thread_argument->state->alive, 0, __ATOMIC_SEQ_CST);
+    free(thread_argument->argument);
     free(thread_argument);
 }
 
 static void *thread_entry(void *raw_argument) {
     ThreadArg *thread_argument = (ThreadArg *)raw_argument;
     pthread_cleanup_push(thread_finished, thread_argument);
-    gray_default_arena = gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE);
+    gray_default_arena = thread_argument->argument_arena
+        ? thread_argument->argument_arena : gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE);
     /* new() allocates from the thread's heap arena, which a spawned thread does
      * not inherit from main; it lives until the thread exits. */
     gray_heap_arena = gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE);
     if (thread_argument->entry_with_argument)
-        thread_argument->entry_with_argument(thread_argument->argument);
+        thread_argument->call_with_argument(thread_argument->entry_with_argument, thread_argument->argument);
     else
         thread_argument->entry_without_argument();
     gray_arena_destroy(gray_default_arena, __FILE__, __LINE__);
@@ -83,6 +91,11 @@ static GrayThread spawn_thread(ThreadArg *thread_argument) {
         __atomic_fetch_sub(&gray_threads_live_count, 1, __ATOMIC_SEQ_CST);
         __atomic_store_n(&state->alive, 0, __ATOMIC_SEQ_CST);
         free(state);
+        if (thread_argument->argument_arena) {
+            gray_arena_destroy(thread_argument->argument_arena, __FILE__, __LINE__);
+            free(thread_argument->argument_arena);
+        }
+        free(thread_argument->argument);
         free(thread_argument);
         gray_panic_code("P0108",
             "threads.spawn: failed to create OS thread (%s); the process thread limit was likely reached",
@@ -104,17 +117,22 @@ static void *thread_allocate(size_t size) {
 GrayThread gray_threads_spawn(void (*entry)(void)) {
     ThreadArg *thread_argument = thread_allocate(sizeof(ThreadArg));
     thread_argument->entry_without_argument = entry;
+    thread_argument->call_with_argument = NULL;
     thread_argument->entry_with_argument = NULL;
-    thread_argument->argument = 0;
+    thread_argument->argument = NULL;
+    thread_argument->argument_arena = NULL;
     thread_argument->state = thread_allocate(sizeof(GrayThreadInternal));
     return spawn_thread(thread_argument);
 }
 
-GrayThread gray_threads_spawn_arg(void (*entry)(int64_t), int64_t argument) {
+GrayThread gray_threads_spawn_arg(void (*call)(void *, void *), void *entry, const void *argument, size_t argument_size, GrayArena *argument_arena) {
     ThreadArg *thread_argument = thread_allocate(sizeof(ThreadArg));
     thread_argument->entry_without_argument = NULL;
+    thread_argument->call_with_argument = call;
     thread_argument->entry_with_argument = entry;
-    thread_argument->argument = argument;
+    thread_argument->argument = thread_allocate(argument_size);
+    memcpy(thread_argument->argument, argument, argument_size);
+    thread_argument->argument_arena = argument_arena;
     thread_argument->state = thread_allocate(sizeof(GrayThreadInternal));
     return spawn_thread(thread_argument);
 }

@@ -1,6 +1,6 @@
 /*
  * Error Test: E5026 - threads.spawn_arg rejects string
- * Expected: "expected integer"
+ * Expected: "expected i64, got string"
  */
 
 import @threads

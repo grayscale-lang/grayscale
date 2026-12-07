@@ -5214,6 +5214,66 @@ fn handle_type_in_copied_type(checker ^TypeChecker, copied_type ^types.GrayType,
     return ""
 }
 
+// True when a value of this type holds a pointer or a function value, reached
+// through struct fields, array elements, map values or enum payloads. A thread
+// given such a value would reach the spawner's memory, or `new()` memory
+// shared without synchronization.
+fn holds_pointer_or_function(checker ^TypeChecker, value_type ^types.GrayType, depth i64) -> bool {
+    if value_type == nil || depth > MAX_TYPE_DISPLAY_DEPTH { return false }
+    kind = value_type^.kind
+    if kind == types.TypeKind.POINTER || kind == types.TypeKind.FUNCTION || kind == types.TypeKind.C_FUNCTION { return true }
+    if kind == types.TypeKind.ARRAY && value_type^.element_type != "" {
+        return holds_pointer_or_function(checker, checker_type_from_name(checker, value_type^.element_type), depth + 1)
+    }
+    if kind == types.TypeKind.MAP && value_type^.value_type != "" {
+        return holds_pointer_or_function(checker, checker_type_from_name(checker, value_type^.value_type), depth + 1)
+    }
+    if kind == types.TypeKind.ENUM && value_type^.name != "" {
+        enum_info = find_enum(checker, value_type^.name)
+        if enum_info == nil || !enum_info^.is_tagged { return false }
+        for_each payloads in enum_info^.variant_payload_types {
+            for_each payload_type in payloads {
+                if holds_pointer_or_function(checker, checker_type_from_name(checker, payload_type), depth + 1) { return true }
+            }
+        }
+        return false
+    }
+    if kind != types.TypeKind.STRUCT || value_type^.name == "" { return false }
+    struct_info = find_struct(checker, value_type^.name)
+    if struct_info == nil { return false }
+    for_each field_type in struct_info^.field_types {
+        if holds_pointer_or_function(checker, field_type, depth + 1) { return true }
+    }
+    return false
+}
+
+// threads.spawn_arg(fn, argument): `fn` must be func(T) for the exact type T of
+// `argument` (E5026 otherwise, E3066 for any other function signature), and T
+// may not hold a pointer or function value (E5074).
+fn check_spawn_arg_call(checker ^TypeChecker, node ^ast.AstNode, arg_types [^types.GrayType]) {
+    arguments = node^.call^.args
+    function_type = arg_types[0]
+    value_type = arg_types[1]
+    if function_type^.kind == types.TypeKind.UNKNOWN || value_type^.kind == types.TypeKind.UNKNOWN { return }
+    value_node = arguments[1]
+    value_name = types.type_display_name(value_type)
+    shown_name = shown_type(checker, value_type)
+    if holds_pointer_or_function(checker, value_type, 0) {
+        add_diagnostic(checker, "E5074", error_registry.registry_message_formatted("E5074", {shown_name}), value_node^.tok.file, value_node^.tok.line, value_node^.tok.col)
+        return
+    }
+    // func(P) with P not the argument's type: the argument is what mismatches.
+    function_name = function_type^.name
+    if function_type^.kind == types.TypeKind.FUNCTION && strings.starts_with(function_name, "func(") && strings.ends_with(function_name, ")") && !strings.contains(function_name, "->") && !strings.contains(function_name, ",") {
+        parameter_name = strings.slice(function_name, 5, len(function_name) - 1)
+        if parameter_name != "" && parameter_name != value_name {
+            report_argument_type(checker, value_node, 2, "threads.spawn_arg", parameter_name, shown_name)
+            return
+        }
+    }
+    check_function_argument_signature(checker, arguments[0], function_type, "threads.spawn_arg", 1, "func(${value_name})")
+}
+
 // error(code ErrorCode, message string = ""): the code is an ErrorCode or a
 // #error_code enum value, the message a string. Returns Error.
 fn resolve_error_call(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayType {
@@ -5695,10 +5755,10 @@ fn check_stdlib_module_arguments(checker ^TypeChecker, node ^ast.AstNode, signat
     callee = "${signature^.module}.${signature^.name}"
     argument_count = len(arguments)
     if signature^.module == "threads" {
-        if (signature^.name == "spawn" || signature^.name == "spawn_arg") && argument_count >= 1 && len(arg_types) >= 1 {
-            mut expected_signature = "func()"
-            if signature^.name == "spawn_arg" { expected_signature = "func(i64)" }
-            check_function_argument_signature(checker, arguments[0], arg_types[0], callee, 1, expected_signature)
+        if signature^.name == "spawn" && argument_count >= 1 && len(arg_types) >= 1 {
+            check_function_argument_signature(checker, arguments[0], arg_types[0], callee, 1, "func()")
+        } or signature^.name == "spawn_arg" && argument_count == 2 && len(arg_types) >= 2 {
+            check_spawn_arg_call(checker, node, arg_types)
         }
     } or signature^.module == "server" {
         if signature^.name == "add_route" && argument_count == 4 && len(arg_types) >= 4 {

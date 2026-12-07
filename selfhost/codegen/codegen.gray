@@ -199,6 +199,8 @@ const CodeGen struct {
     printing [string]
     // Struct types being walked for storage a copy would share, outermost first
     copy_walk [string]
+    // One threads.spawn_arg call helper per call site, placed before the function bodies
+    spawn_thunks [string]
     // The program's type aliases, `distinct` ones included: codegen only sees
     // the representation
     alias_names [string]
@@ -1351,7 +1353,11 @@ fn gen_string_value(generator ^CodeGen, data ^ast.StringValueData) -> string {
         if cursor + 2 < total { third = strings.char_at(text, cursor + 2) }
         fourth = ' '
         if cursor + 3 < total { fourth = strings.char_at(text, cursor + 3) }
-        if character == '\\' && next_char == 'x' && third == '0' && fourth == '0' {
+        if data^.is_raw {
+            // a raw string has no escapes: every byte is itself
+            byte_count = byte_count + 1
+            cursor = cursor + 1
+        } or character == '\\' && next_char == 'x' && third == '0' && fourth == '0' {
             has_null = true
             byte_count = byte_count + 1
             cursor = cursor + NUL_HEX_ESCAPE_LENGTH
@@ -1923,8 +1929,7 @@ fn gen_array_literal(generator ^CodeGen, node ^ast.AstNode) -> string {
     if len(elements) == 0 {
         // a fixed-size array written {} leaves every slot to C's zero fill
         if fixed_array_size(generator, expr_type(generator, node)) > 0 && zero_value_text(generator, array_element_type(expr_type(generator, node))) == "" {
-            literal_size = fixed_array_size(generator, expr_type(generator, node))
-            return "gray_array_from(gray_default_arena, (${element_type}[${literal_size}]){}, sizeof(${element_type}), ${literal_size}, GRAY_ELEM_KIND_OF(${element_type}))"
+            return padded_array_text(generator, element_type, {}, "", fixed_array_size(generator, expr_type(generator, node)), "GRAY_ELEM_KIND_OF(${element_type})")
         }
         return empty_array_text(generator, expr_type(generator, node))
     }
@@ -1935,17 +1940,13 @@ fn gen_array_literal(generator ^CodeGen, node ^ast.AstNode) -> string {
     mut count = len(elements)
     array_text = expr_type(generator, node)
     declared_size = fixed_array_size(generator, array_text)
-    if declared_size > count {
-        slot_zero = zero_value_text(generator, element_written)
-        if slot_zero != "" {
-            for slot in range(count, declared_size) { arrays.append(pieces, slot_zero) }
-        }
-        count = declared_size
-    }
     mut element_kind = "GRAY_ELEM_KIND_OF(${element_type})"
     // rows that are themselves literals, and maps, have kinds of their own
     if elements[0]^.kind == ast.NodeKind.ARRAY_VALUE { element_kind = "GRAY_ELEM_ARRAY" }
     if elements[0]^.kind == ast.NodeKind.MAP_VALUE { element_kind = "GRAY_ELEM_MAP" }
+    if declared_size > count {
+        return padded_array_text(generator, element_type, pieces, zero_value_text(generator, element_written), declared_size, element_kind)
+    }
     return "gray_array_from(gray_default_arena, (${element_type}[${count}]){${strings.join(pieces, ", ")}}, sizeof(${element_type}), ${count}, ${element_kind})"
 }
 
@@ -2208,6 +2209,21 @@ fn value_deep_copy(generator ^CodeGen, written_type string, source string) -> st
     if !maps.contains_key(generator^.structs, type_name) && is_tagged_enum(generator, type_name) { return enum_deep_copy(generator, type_name, source) }
     if !maps.contains_key(generator^.structs, type_name) && is_http_response_type(type_name) { return http_response_deep_copy(generator, source) }
     return struct_deep_copy(generator, type_name, source)
+}
+
+// threads.spawn_arg(fn, argument): the argument is copied at spawn. A value holding strings,
+// arrays or maps is deep-copied into a fresh arena that the new thread adopts as its own, so
+// the spawner's scope can end before the thread reads it.
+fn gen_spawn_arg(generator ^CodeGen, function_node ^ast.AstNode, argument_node ^ast.AstNode) -> string {
+    argument_type = expr_type(generator, argument_node)
+    argument_c_type = ctype(generator, argument_type)
+    id = next_id(generator)
+    arrays.append(generator^.spawn_thunks, "static void gray_spawn_call${id}(void *entry, void *argument) { ((void (*)(${argument_c_type}))entry)(*(${argument_c_type} *)argument); }\n")
+    mut copy_text = "GrayArena *_sn${id} = NULL; ${argument_c_type} _sc${id} = _sa${id}; "
+    if needs_copy_walk(generator, argument_type, true) {
+        copy_text = "GrayArena *_sn${id} = gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE); GrayArena *_so${id} = gray_default_arena; gray_default_arena = _sn${id}; ${argument_c_type} _sc${id} = ${value_deep_copy(generator, argument_type, "_sa${id}")}; gray_default_arena = _so${id}; "
+    }
+    return "({ void *_sf${id} = (void *)${gen_expr(generator, function_node)}; ${argument_c_type} _sa${id} = ${gen_expr(generator, argument_node)}; ${copy_text}gray_threads_spawn_arg(gray_spawn_call${id}, _sf${id}, &_sc${id}, sizeof(_sc${id}), _sn${id}); })"
 }
 
 fn array_deep_copy(generator ^CodeGen, type_name string, source string) -> string {
@@ -3702,7 +3718,7 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
         return "gray_binary_${decode_name}(${address_of_arg(generator, arguments[0])}, ${location_args(generator, node)})"
     }
     if module_name == "threads" && function_name == "spawn" && len(arguments) == 1 { return "gray_threads_spawn(${gen_expr(generator, arguments[0])})" }
-    if module_name == "threads" && function_name == "spawn_arg" && len(arguments) == 2 { return "gray_threads_spawn_arg(${gen_expr(generator, arguments[0])}, ${gen_expr(generator, arguments[1])})" }
+    if module_name == "threads" && function_name == "spawn_arg" && len(arguments) == 2 { return gen_spawn_arg(generator, arguments[0], arguments[1]) }
     if module_name == "threads" && (function_name == "join" || function_name == "detach") && len(arguments) == 1 {
         return "gray_threads_${function_name}(${handle_address(generator, arguments[0], "GrayThread")})"
     }
@@ -6157,6 +6173,7 @@ fn generate_program(program ^ast.AstNode, file string) -> string {
     }
     emit(generator, "\n")
     gen_global_declarations(generator, program)
+    bodies_index = len(generator^.out)
     for_each statement in program^.program^.stmts {
         if statement^.kind != ast.NodeKind.FUNC_DECL { continue }
         if !ast.func_has_generic_params(statement^.func_decl) {
@@ -6225,6 +6242,8 @@ fn generate_program(program ^ast.AstNode, file string) -> string {
     }
     generator^.out[collection_include_index] = "${generator^.out[collection_include_index]}${collection_includes}"
     generator^.out[undefine_index] = "${generator^.out[undefine_index]}${undefines}"
+    // The spawn_arg helpers need the argument types and come before the bodies that call them
+    generator^.out[bodies_index] = "${strings.join(generator^.spawn_thunks, "")}${generator^.out[bodies_index]}"
     return strings.join(generator^.out, "")
 }
 
@@ -6284,6 +6303,20 @@ fn fixed_array_size(generator ^CodeGen, type_name string) -> i64 {
     return declared_size
 }
 
+// A `[T, N]` array on the default arena: the written pieces first, then `size - len(pieces)` zero
+// slots. Only the written pieces go through a C literal, so a large N never lands on the stack.
+// A zero that is not C's zero (`slot_zero` is not empty) is stored slot by slot, so each slot
+// gets its own map or array.
+fn padded_array_text(generator ^CodeGen, element_c string, pieces [string], slot_zero string, size i64, element_kind string) -> string {
+    written = len(pieces)
+    mut literal = "NULL"
+    if written > 0 { literal = "(${element_c}[${written}]){${strings.join(pieces, ", ")}}" }
+    built = "gray_array_from_padded(gray_default_arena, ${literal}, sizeof(${element_c}), ${written}, ${size}, ${element_kind})"
+    if slot_zero == "" { return built }
+    id = next_id(generator)
+    return "({ GrayArray _fa${id} = ${built}; for (int32_t _fi${id} = ${written}; _fi${id} < ${size}; _fi${id}++) ((${element_c} *)_fa${id}.data)[_fi${id}] = ${slot_zero}; _fa${id}; })"
+}
+
 // An array with no elements written: empty, or N zero slots for a `[T, N]` type.
 fn empty_array_text(generator ^CodeGen, type_name string) -> string {
     element_c = ctype(generator, array_element_type(type_name))
@@ -6292,13 +6325,7 @@ fn empty_array_text(generator ^CodeGen, type_name string) -> string {
         // the slots of a fixed-size array are typed the way a map's are: a plain enum is an int64, a string enum its string
         if maps.contains_key(generator^.enums, eff(generator, array_element_type(type_name))) { element_c = map_slot_c(generator, array_element_type(type_name)) }
         if is_string_enum(generator, array_element_type(type_name)) { element_c = "GrayString" }
-        slot_zero = zero_value_text(generator, array_element_type(type_name))
-        if slot_zero != "" {
-            mut slots [string] = {}
-            for slot in range(0, size) { arrays.append(slots, slot_zero) }
-            return "gray_array_from(gray_default_arena, (${element_c}[${size}]){${strings.join(slots, ", ")}}, sizeof(${element_c}), ${size}, GRAY_ELEM_KIND_OF(${element_c}))"
-        }
-        return "gray_array_from(gray_default_arena, (${element_c}[${size}]){}, sizeof(${element_c}), ${size}, GRAY_ELEM_KIND_OF(${element_c}))"
+        return padded_array_text(generator, element_c, {}, zero_value_text(generator, array_element_type(type_name)), size, "GRAY_ELEM_KIND_OF(${element_c})")
     }
     return "GRAY_ARRAY_NEW_OF(gray_default_arena, ${element_c}, 4)"
 }

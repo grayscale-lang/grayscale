@@ -1,0 +1,22 @@
+/*
+ * Error Test: E5074 - threads.spawn_arg cannot pass a struct holding a pointer
+ */
+// expect-error: E5074
+// expect-error-count: 1
+
+import @threads
+
+const Holder struct {
+    target ^i64
+}
+
+do worker(holder Holder) {
+    println("worker")
+}
+
+unsafe do main() {
+    mut value i64 = 5
+    mut holder Holder = Holder{target: addr(value)}
+    mut t Thread = threads.spawn_arg(()worker, holder)
+    threads.join(t)
+}

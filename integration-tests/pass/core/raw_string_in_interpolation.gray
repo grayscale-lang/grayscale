@@ -1,0 +1,25 @@
+/*
+ * raw_string_in_interpolation.gray
+ * A raw string inside a ${...} interpolation is skipped as a unit: its
+ * braces and double quotes are text, not interpolation syntax (#3607).
+ */
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    if "a${`}`}b" == "a}b" && "a${`{`}b" == "a{b" && "a${`"`}b" == "a\"b" && "a${`${`}b" == "a\${b" {
+        println("  [PASS] raw string with braces and quotes in interpolation")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] raw string with braces and quotes in interpolation")
+        failed += 1
+    }
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

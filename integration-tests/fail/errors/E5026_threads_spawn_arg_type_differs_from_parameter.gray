@@ -1,0 +1,17 @@
+/*
+ * Error Test: E5026 - threads.spawn_arg argument type must equal the function's parameter type
+ */
+// expect-error: E5026
+// expect-error-count: 1
+
+import @threads
+
+do worker(count i32) {
+    println("${count}")
+}
+
+unsafe do main() {
+    mut count i64 = 3
+    mut t Thread = threads.spawn_arg(()worker, count)
+    threads.join(t)
+}
