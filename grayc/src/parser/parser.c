@@ -821,6 +821,13 @@ static AstNode *parse_interpolated_string(Parser *parser, const char *raw) {
                     if (*cursor == '\'') cursor++; /* skip closing ' */
                     continue;
                 }
+                /* A raw string likewise: its braces and quotes are text. */
+                if (*cursor == '`') {
+                    cursor++; /* skip opening ` */
+                    while (*cursor && *cursor != '`') cursor++;
+                    if (*cursor == '`') cursor++; /* skip closing ` */
+                    continue;
+                }
                 if (*cursor == '{') brace_depth++;
                 else if (*cursor == '}') brace_depth--;
                 if (brace_depth > 0) cursor++;

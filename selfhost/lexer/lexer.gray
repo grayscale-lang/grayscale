@@ -527,6 +527,17 @@ fn read_string(lexer ^Lexer) -> string {
             }
             continue
         }
+        // A raw string is skipped whole too: its braces and quotes are text.
+        if lexer^.ch == '`' && brace_depth > 0 {
+            read_char(lexer)
+            as_long_as lexer^.ch != '\0' && lexer^.ch != '`' {
+                read_char(lexer)
+            }
+            if lexer^.ch == '`' {
+                read_char(lexer)
+            }
+            continue
+        }
         if lexer^.ch == '{' && brace_depth > 0 {
             brace_depth = brace_depth + 1
             read_char(lexer)

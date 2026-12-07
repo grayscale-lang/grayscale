@@ -375,6 +375,15 @@ static const char *read_string(Lexer *lexer) {
             if (lexer->current_character == '\'') read_character(lexer); /* skip closing ' */
             continue;
         }
+        /* A raw string is skipped whole too: its braces and quotes are text. */
+        if (lexer->current_character == '`' && brace_depth > 0) {
+            read_character(lexer); /* skip opening ` */
+            while (lexer->current_character != 0 && lexer->current_character != '`') {
+                read_character(lexer);
+            }
+            if (lexer->current_character == '`') read_character(lexer); /* skip closing ` */
+            continue;
+        }
         if (lexer->current_character == '{' && brace_depth > 0) {
             brace_depth++;
             read_character(lexer);

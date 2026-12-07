@@ -686,6 +686,13 @@ fn parse_interpolated_string(parser ^Parser, raw_text string) -> ^ast.AstNode {
                     if i < slen { i = i + 1 }
                     continue
                 }
+                // nested raw strings: their braces and quotes are text
+                if inner_character == '`' {
+                    i = i + 1
+                    as_long_as i < slen && strings.char_at(raw_text, i) != '`' { i = i + 1 }
+                    if i < slen { i = i + 1 }
+                    continue
+                }
                 if inner_character == '{' { brace_depth = brace_depth + 1 }
                 or inner_character == '}' { brace_depth = brace_depth - 1 }
                 if brace_depth > 0 { i = i + 1 }
