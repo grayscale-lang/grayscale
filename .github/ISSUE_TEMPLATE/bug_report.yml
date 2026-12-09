@@ -1,7 +1,7 @@
 name: Bug Report
 description: Report a bug in the Grayscale compiler, runtime, stdlib, or tooling
 title: "bug: "
-labels: ["bug", "needs-triage"]
+labels: ["bug"]
 body:
   - type: markdown
     attributes:

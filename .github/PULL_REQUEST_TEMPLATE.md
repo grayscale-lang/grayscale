@@ -27,7 +27,8 @@ Closes #
 ### If adding user-facing stdlib/builtin/type
 
 - [ ] C implementation in `grayc/src/stdlib/<module>.h` and `.c` (with `@man` block)
-- [ ] Typechecker wired in `selfhost/typechecker/`: signature, argument types, fallibility
-- [ ] Codegen wired in `selfhost/codegen/`: emits the C call
+- [ ] Typechecker wired in `grayc/src/typechecker/typechecker.c`: signature, argument types, fallibility
+- [ ] Codegen wired in `grayc/src/codegen/codegen.c`: emits the C call
+- [ ] `./gray selfhost/tools/gen_stdlib_sigs.gray` run and `selfhost/typechecker/stdlib_sigs.gray` committed
 - [ ] `STANDARD.md` updated
-- [ ] `./grayc/grayc scripts/generate_man_data.gray && ./generate_man_data` run and `cli/man_data.gray` committed
+- [ ] `./grayc/grayc scripts/generate_man_data.gray -o generate_man_data.bin && ./generate_man_data.bin && rm generate_man_data.bin` run and `cli/man_data.gray` committed

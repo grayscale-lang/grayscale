@@ -3,6 +3,8 @@
 > **Notice**
 >
 > This specification is a living document and subject to change as the language evolves.
+>
+> Every compile-time error, warning, and runtime panic has a code, a category, and a message listed in [ERRORS.md](ERRORS.md).
 
 ---
 
@@ -47,7 +49,7 @@ Grayscale is a programming language for software that's simple to write and safe
 
 Grayscale source files must be encoded in UTF-8. However, identifiers are restricted to ASCII characters.
 
-A leading UTF-8 byte order mark (BOM) is skipped. Malformed UTF-8 inside a string literal is a compile-time error (`E1018`).
+A leading UTF-8 byte order mark (BOM) is skipped. Malformed UTF-8 inside a string literal is a compile-time error.
 
 ### 2.2 Line Terminators
 
@@ -382,7 +384,7 @@ No explicit cast is needed. The promotion is lossless for values within the floa
 
 #### 3.1.3 String Type (`string`)
 
-The `string` type represents a UTF-8 encoded byte sequence. A string literal must be well-formed UTF-8 (`E1018` otherwise). Every stdlib function that decodes UTF-8 uses one strict decoder: overlong forms, surrogates (U+D800–U+DFFF) and values above U+10FFFF are invalid, and each invalid byte decodes as one U+FFFD and consumes exactly one byte. String indexing (`str[i]`) returns the byte at byte position `i`, not a Unicode codepoint; the byte is typed `char` and holds the raw byte value. `len()` returns the byte length, not the character count.
+The `string` type represents a UTF-8 encoded byte sequence. A string literal must be well-formed UTF-8 (a compile-time error otherwise). Every stdlib function that decodes UTF-8 uses one strict decoder: overlong forms, surrogates (U+D800–U+DFFF) and values above U+10FFFF are invalid, and each invalid byte decodes as one U+FFFD and consumes exactly one byte. String indexing (`str[i]`) returns the byte at byte position `i`, not a Unicode codepoint; the byte is typed `char` and holds the raw byte value. `len()` returns the byte length, not the character count.
 
 For ASCII strings, one byte equals one character, so indexing works as expected:
 
@@ -423,7 +425,7 @@ mut eacute char = '\u{E9}'     // U+00E9  é
 mut cjk    char = char(26085)  // U+65E5  日
 ```
 
-- `cast(c, i64)` yields the numeric codepoint; `char(n)` converts an integer codepoint to a `char`. A value of `n` outside U+0000–U+10FFFF, or a surrogate U+D800–U+DFFF, is a compile-time error (`E7014`) for a constant argument and a runtime panic (`P0019`) otherwise. `cast(n, char)` follows the same rule.
+- `cast(c, i64)` yields the numeric codepoint; `char(n)` converts an integer codepoint to a `char`. A value of `n` outside U+0000–U+10FFFF, or a surrogate U+D800–U+DFFF, is a compile-time error for a constant argument and a runtime panic otherwise. `cast(n, char)` follows the same rule.
 - Byte-indexing a string (`s[i]`) yields the raw byte as a `char` in 0–255. Use `to_char(s, i)` for the codepoint at codepoint index `i`.
 - `char` values compare and order by codepoint. Arithmetic on `char` is evaluated as `i64`.
 - `char` is a primitive, hashable type: valid as a map key, in `when`, and for `mut` array/map literal inference.
@@ -820,7 +822,7 @@ const Foobar enum {
 }
 ```
 
-Enum values are `i64`. An explicit value outside the `i64` range is rejected with `E3036`, and a variant that follows `9223372036854775807` is rejected with `E3213` instead of wrapping.
+Enum values are `i64`. An explicit value outside the `i64` range is a compile-time error, and a variant that follows `9223372036854775807` is a compile-time error instead of wrapping.
 
 > 💡 **Tip:** Enum variants go on separate lines or, on one line, are separated by `;`, as in `const Color enum { RED; GREEN; BLUE }`.
 
@@ -1205,7 +1207,7 @@ do main() {
 
 **Rules:**
 
-- **Primitive targets only** — `i8`..`i256`, `u8`..`u256`, `f32`, `f64`, `bool`, `char`, and `string`, or a plain alias of one. A `distinct alias` of a struct, enum, array, map, pointer, or other type is `E3215`; `generic` is `E3135`, as for any alias.
+- **Primitive targets only** — `i8`..`i256`, `u8`..`u256`, `f32`, `f64`, `bool`, `char`, and `string`, or a plain alias of one. A `distinct alias` of a struct, enum, array, map, pointer, or other type is a compile-time error; so is `generic`, as for any alias.
 - **Prefix order** — `private distinct alias InternalId = i64`. `distinct` comes directly before `alias`.
 - **No implicit conversion** — a distinct type is not assignable to or from its target, or any other distinct type, including another `distinct alias` of the same target. Assigning, passing, returning, or storing the wrong type is the ordinary type mismatch error.
 - **Literals** — a literal of a compatible kind is accepted: `mut user UserId = 5`, `mut label Name = "ada"`. The literal is range-checked against the underlying type.
@@ -1267,7 +1269,7 @@ const origin = Point{x: 0, y: 0}
 const LOW, HIGH i64 = 1, 99     // several constants on one line
 ```
 
-> ⚠️ At file scope, `const` declarations of primitive types (integer and float types, `string`, `bool`, `char`) and arrays require explicit type annotations. Struct literals and enum values can still be inferred. Inside function bodies, type inference works for all `const` declarations. A `const` initializer must be a compile-time value and may not contain a function call (E5013 at file scope, E5040 inside a function body). A file-scope `mut` may not contain a function call either (E5013); to initialize from a function's return value, declare a `mut` inside a function body.
+> ⚠️ At file scope, `const` declarations of primitive types (integer and float types, `string`, `bool`, `char`) and arrays require explicit type annotations. Struct literals and enum values can still be inferred. Inside function bodies, type inference works for all `const` declarations. A `const` initializer must be a compile-time value and may not contain a function call (a compile-time error, at file scope or inside a function body). A file-scope `mut` may not contain a function call either; to initialize from a function's return value, declare a `mut` inside a function body.
 
 ### 4.3 Mutability
 
@@ -1438,7 +1440,7 @@ Comparison operators only work on primitive types (numeric kinds, `bool`, `char`
 
 Logical AND and OR use short-circuit evaluation: the right operand is not evaluated if the result can be determined from the left operand alone.
 
-All three operators require `bool` operands. There is no truthiness: integers, floats, chars, pointers, strings, arrays and structs are rejected (`E3212` for `&&` and `||`, `E3090` for `!`). Write the comparison explicitly, such as `count != 0` or `ptr != nil`.
+All three operators require `bool` operands. There is no truthiness: integers, floats, chars, pointers, strings, arrays and structs are rejected as operands of `&&`, `||` and `!`. Write the comparison explicitly, such as `count != 0` or `ptr != nil`.
 
 #### 5.2.4 Membership Operators
 
@@ -1825,7 +1827,7 @@ outer: for y in range(0, height) {
 }
 ```
 
-A label can go on `for`, `for_each`, `as_long_as` (or `while`) and `loop`; it is a compile error on any other statement (E2103). The label must be written on the same line as the `break`. It must name a loop that encloses the statement, in the same function (E4043), and it can't repeat the label of an enclosing loop (E4042). Labels are not values and live in their own namespace, so a label can share a name with a variable. A `when` is never a target: `break outer` inside a `when` inside the labeled loop leaves the labeled loop.
+A label can go on `for`, `for_each`, `as_long_as` (or `while`) and `loop`; it is a compile error on any other statement. The label must be written on the same line as the `break`. It must name a loop that encloses the statement, in the same function, and it can't repeat the label of an enclosing loop. Labels are not values and live in their own namespace, so a label can share a name with a variable. A `when` is never a target: `break outer` inside a `when` inside the labeled loop leaves the labeled loop.
 
 #### 6.4.2 Continue
 
@@ -1892,7 +1894,7 @@ switch x {
 
 **Allowed condition types:** integer and float types, `string`, `char`, `bool`, and enum types. Float conditions emit a warning about imprecision. Collection types (arrays, maps) are not allowed.
 
-A value matched by more than one branch, including through overlapping `range(...)` patterns, is error E2043.
+A value matched by more than one branch, including through overlapping `range(...)` patterns, is a compile-time error.
 
 **Strict mode** requires all possible values to be handled:
 
@@ -2063,7 +2065,7 @@ do swap(&a, &b i64) {
 
 #### 7.2.4 Default Parameters
 
-Parameters can have default values. A default may be any value assignable to the parameter's type: a primitive (integer and float types, `string`, `bool`, `char`), a struct literal, an array literal, or an enum member. A default whose type is not assignable to the parameter's type is error E5062:
+Parameters can have default values. A default may be any value assignable to the parameter's type: a primitive (integer and float types, `string`, `bool`, `char`), a struct literal, an array literal, or an enum member. A default whose type is not assignable to the parameter's type is a compile-time error:
 
 ```gray
 do greet(name string = "World") -> string {
@@ -2659,12 +2661,12 @@ gray build main.gray -define:ROSTER_PATH=./my/path     # ROSTER_PATH is "./my/pa
 
 **Rules:**
 
-- `#define` applies only to a top-level `const` of type `i8`..`i256`, `u8`..`u256`, `f32`, `f64`, `bool`, `char`, or `string`. On a local `const`, a `mut` declaration, or any other type it is rejected with `E2094`.
+- `#define` applies only to a top-level `const` of type `i8`..`i256`, `u8`..`u256`, `f32`, `f64`, `bool`, `char`, or `string`. On a local `const`, a `mut` declaration, or any other type it is a compile-time error.
 - The declaration still requires a value. It is the default, used when no flag names the constant.
 - The flag value replaces the constant's initializer before anything else is evaluated, so a constant initialized from an overridden constant sees the new value. If `BAR` is initialized from `FOO` and both are `#define`, `-define:FOO=...` changes both, and `-define:BAR=...` replaces `BAR` alone.
 - The flag value is the bare value text, with no quotes of its own (the shell strips them): an integer is base-10 with an optional sign, a float is decimal or exponent notation, a `bool` is `true` or `false`, a `char` is one Unicode codepoint, and a `string` is taken verbatim.
 - `-define:NAME=VALUE` overrides every `#define` constant named `NAME` in the program, whether it is declared in the entry file or in an imported module. When several modules declare a `#define` constant with the same name, all of them take the value. There is no module-qualified form.
-- `-define:` naming a constant that no module of the program declares is `E4040`. Naming a constant that has no `#define` is `E5066`. A value that does not parse as the constant's type, or is out of range for it, is `E3214`.
+- `-define:` naming a constant that no module of the program declares is a compile-time error. So is naming a constant that has no `#define`. A value that does not parse as the constant's type, or is out of range for it, is also a compile-time error.
 - A `-define:` argument without `=`, or the same name given twice, is a usage error from the `gray` command.
 - Accepted by `gray <file>`, `build`, `check`, `test`, `watch`, and `cross build`. Every other command compiles nothing, and `-define:` on it is a usage error. Arguments after a bare `--` belong to the program and are not read as flags.
 
@@ -2857,8 +2859,8 @@ Rules:
 - Called as `StructName.func_name(args...)`
 - Cross-module: `module.StructName.func_name(args...)`
 - Module-qualified types can be used in variable declarations, parameters, and return types: `mut p module.Point`
-- A struct cannot declare two functions with the same name (E2037). Only the name is compared, so functions with different parameters or return types still collide; Grayscale has no overloading
-- A struct function cannot share a name with a field of the same struct (E2064)
+- A struct cannot declare two functions with the same name. Only the name is compared, so functions with different parameters or return types still collide; Grayscale has no overloading
+- A struct function cannot share a name with a field of the same struct
 
 #### Calling a Sibling Function
 
@@ -3139,7 +3141,7 @@ When a directory is imported, all `.gray/.grayscale` files within it are merged 
 - Files within the directory may import each other via relative paths (e.g., `import "./types.gray"`). These sibling cross-references are resolved internally and do not create separate namespaces; all symbols remain under the directory's namespace.
 - Transitive imports inside directory files follow the same rule as everywhere else: they resolve relative to the importing file's location.
 - If a file inside a directory imports its own parent directory (self-referential import), it is rejected.
-- If a directory import is followed by a direct import of a file already in that directory, the compiler warns that the import is redundant (W2015): `import of '<path>' is redundant; already included by directory import`. A file inside a directory that imports a sibling gets no warning.
+- If a directory import is followed by a direct import of a file already in that directory, the compiler warns that the import is redundant: `import of '<path>' is redundant; already included by directory import`. A file inside a directory that imports a sibling gets no warning.
 - If two files in a directory declare the same symbol name, it is a collision error.
 
 **Deduplication:** If the same file is imported multiple times (e.g., directly by main and transitively through another import), it is only processed once. No error is emitted.
@@ -3329,9 +3331,9 @@ do main() {
 
 The pointer addresses a NUL-terminated copy that lives for the rest of the program, so it stays valid after the string, loop iteration, or function that created it is gone; writing through it does not change the string.
 
-**Pointer arguments:** an argument for a C pointer parameter is checked against what the parameter points at (E5054). A `string` fits a `char *` or a `const void *`; a `^T` fits a pointer to the same kind of value (integer, floating-point, pointer, or struct). `nil`, `^void`, and `^u8` — the way an opaque handle such as a `FILE *` is held — fit any pointer. A number is never a pointer.
+**Pointer arguments:** an argument for a C pointer parameter is checked against what the parameter points at. A `string` fits a `char *` or a `const void *`; a `^T` fits a pointer to the same kind of value (integer, floating-point, pointer, or struct). `nil`, `^void`, and `^u8` — the way an opaque handle such as a `FILE *` is held — fit any pointer. A number is never a pointer.
 
-**Callbacks:** a Grayscale function can be passed to a C function as a callback with a func-ref (`()cmp`). Its parameters and return type must have a C layout: numbers, `bool`, `char`, `u8`, and pointers (`^T` is `T*`, so `^void` or `^i64` fits a `void *` parameter). A `string`, array, map, or struct parameter or return type is rejected. The callback must also match the function pointer type the header declares (E5067): the same number of parameters, and a parameter and return of the same kind and width — an integer of the same bit width, a floating-point of the same width, or a pointer — with no return value when the C type returns `void`. A `qsort` comparator is `do cmp(a ^T, b ^T) -> i32`. A callback can run on a thread the C library created (a `pthread_create` start routine, a timer or thread-pool callback): it gets its own arenas for the life of that thread, so it may allocate. Strings, arrays, and maps are released when that thread exits; `new()` memory lives for the rest of the program.
+**Callbacks:** a Grayscale function can be passed to a C function as a callback with a func-ref (`()cmp`). Its parameters and return type must have a C layout: numbers, `bool`, `char`, `u8`, and pointers (`^T` is `T*`, so `^void` or `^i64` fits a `void *` parameter). A `string`, array, map, or struct parameter or return type is rejected. The callback must also match the function pointer type the header declares: the same number of parameters, and a parameter and return of the same kind and width — an integer of the same bit width, a floating-point of the same width, or a pointer — with no return value when the C type returns `void`. A `qsort` comparator is `do cmp(a ^T, b ^T) -> i32`. A callback can run on a thread the C library created (a `pthread_create` start routine, a timer or thread-pool callback): it gets its own arenas for the life of that thread, so it may allocate. Strings, arrays, and maps are released when that thread exits; `new()` memory lives for the rest of the program.
 
 **Return types:** a C function's return type is known only to the C compiler. Grayscale gives the result of an `extern.` call — and the value of an `extern.` constant or macro — no type of its own, so it may only be used where the type is supplied or where the raw C value is handled directly:
 
@@ -3362,8 +3364,8 @@ Using an `extern.` call result or constant anywhere else — interpolating it, r
 `extern import` is an opt-in to unsafe operations outside Grayscale's memory safety. ASBAM, the pointer escape checks (11.7), and bounds checking reason only about Grayscale code — they cannot analyze a C function, so their guarantees stop at the `extern.` call. Once a program calls into C, "memory safe by default" no longer holds for anything that crosses the boundary.
 
 - **Pointers returned from C are unmanaged.** ASBAM does not track them, their lifetime is whatever the C library defines, and dereferencing one carries no nil-check unless you first route it through normal `^T` handling.
-- **The address of a local cannot be passed to C (E3154).** A C function may retain the pointer past the enclosing Grayscale scope, leaving it dangling once the pointee is freed. The compiler rejects `addr(local)`, `raw(local)`, and `ref(local)` as an `extern.` argument, as well as a pointer to a local that was copied to another variable, stored in a struct field or array element, or passed through a helper function or struct function on its way to an `extern.` call. Allocate with `new()` or take the address of a file-scope variable instead; both are accepted. This includes out-parameters such as `modf`, `frexp`, and the end-pointer of `strtol`. The check does not cover pointers that C itself returns, or strings that C retains (see below).
-- **A string passed to a C function that keeps the pointer dangles.** A string's storage is reclaimed with its scope. `putenv`, `setbuf`, `setvbuf` (buffer argument), and `strtok` (first argument) keep the pointer, so passing them a string other than a literal or a file-scope string is a compile error (E3216); pass `to_c_string(...)` instead. A C function outside this list that keeps a `char*` is the programmer's responsibility.
+- **The address of a local cannot be passed to C.** A C function may retain the pointer past the enclosing Grayscale scope, leaving it dangling once the pointee is freed. The compiler rejects `addr(local)`, `raw(local)`, and `ref(local)` as an `extern.` argument, as well as a pointer to a local that was copied to another variable, stored in a struct field or array element, or passed through a helper function or struct function on its way to an `extern.` call. Allocate with `new()` or take the address of a file-scope variable instead; both are accepted. This includes out-parameters such as `modf`, `frexp`, and the end-pointer of `strtol`. The check does not cover pointers that C itself returns, or strings that C retains (see below).
+- **A string passed to a C function that keeps the pointer dangles.** A string's storage is reclaimed with its scope. `putenv`, `setbuf`, `setvbuf` (buffer argument), and `strtok` (first argument) keep the pointer, so passing them a string other than a literal or a file-scope string is a compile error; pass `to_c_string(...)` instead. A C function outside this list that keeps a `char*` is the programmer's responsibility.
 - **A C header cannot weaken Grayscale's own checks.** The generated code saves every runtime name (`gray_*`, `GRAY_*`, `Gray*`) before the `extern import` headers and restores it after them, so a header that `#undef`s or redefines a runtime macro, or turns a runtime function into a macro, has no effect on the bounds, nil, overflow, and arena checks. C library functions the generated code calls are not protected this way.
 - **Lifetime, bounds, and freeing across the boundary are the programmer's responsibility.** A C function can free memory Grayscale still references, or write past the end of a buffer passed from Grayscale; neither is checked.
 - **Numeric arguments narrow silently.** Integer and float literals are `i64` and `f64`. When a C function's parameter is narrower, the argument is passed unchanged and C's implicit conversion truncates the integer or narrows the float — no diagnostic, no overflow panic, and for most functions no C warning either. The overflow panics and range-checked casts that guard a type-annotated extern *return* value do not apply to an extern *argument*. `extern.srand(4294967299)` seeds with `3`; `extern.abs(3000000001)` returns `1294967295`. Pass `i32` / `u32` / `f32` (or the matching sized type) explicitly when the C parameter is narrower than 64-bit.
@@ -3433,7 +3435,7 @@ running the child so output is not reordered.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `len` | `(collection T) -> i64` | Length of a string (byte length, not character count), array, map, Channel (values buffered), Builder (bytes written), or range (iteration count); panics (P0155) if a range has more than `i64.MAX` elements, e.g. `len(range(i64.MIN, i64.MAX))`, including a `u64` or wide-integer range whose count does not fit an `i64` |
+| `len` | `(collection T) -> i64` | Length of a string (byte length, not character count), array, map, Channel (values buffered), Builder (bytes written), or range (iteration count); panics if a range has more than `i64.MAX` elements, e.g. `len(range(i64.MIN, i64.MAX))`, including a `u64` or wide-integer range whose count does not fit an `i64` |
 | `type_of` | `(value T) -> string` | Returns the Grayscale type name as a string (e.g. `"i64"`, `"u64"`, `"f64"`, `"string"`, `"i128"`, `"u256"`). Accepts any type. |
 | `size_of` | `(Type) -> i64` | Size of type in bytes |
 | `fields` | `(instance T) -> [string]` | Returns the field names of a struct as an array of strings in declaration order. Accepts struct instances and pointers to structs. |
@@ -3445,7 +3447,7 @@ running the child so output is not reordered.
 | `wrap_add` | `(a T, b T) -> T` | Wrapping addition on any integer type: the true sum modulo 2^N, in two's complement for signed types. Never panics. Operands type as for a binary operator. Unsafe: requires an `unsafe` block or an unsafe function (see 11.7) |
 | `wrap_sub` | `(a T, b T) -> T` | Wrapping subtraction on any integer type. Wrapping negation is `wrap_sub(0, x)`. Unsafe, like `wrap_add` |
 | `wrap_mult` | `(a T, b T) -> T` | Wrapping multiplication on any integer type. Unsafe, like `wrap_add` |
-| `wrap_div` | `(a T, b T) -> T` | Division on any integer type that returns `MIN` for `MIN / -1` instead of panicking (P0079). Division by zero still panics (P0078). Unsafe, like `wrap_add` |
+| `wrap_div` | `(a T, b T) -> T` | Division on any integer type that returns `MIN` for `MIN / -1` instead of panicking. Division by zero still panics. Unsafe, like `wrap_add` |
 | `error` | `(code ErrorCode, message string = "") -> Error` | Create error value |
 | `assert` | `(condition bool, message string = "")` | Terminate if condition is false. Message is optional. |
 | `panic` | `(message string)` | Terminate with error message |
@@ -3952,7 +3954,7 @@ Unless noted otherwise, all math functions accept any integer or float type (`i8
 | `start_of_month` | `(timestamp i64) -> i64` | Unix timestamp of `00:00:00` UTC on the first day of the same month |
 | `end_of_month` | `(timestamp i64) -> i64` | Unix timestamp of `23:59:59` UTC on the last day of the same month; leap-year aware |
 
-These functions panic (P0157) when an intermediate or final result leaves the `i64` range: `diff`, `since`, `add_days`, `add_hours`, `add_minutes`, `add_months`, `add_seconds`, `start_of_day` and `end_of_day`. `add_months`, `start_of_month` and `end_of_month` panic with P0140 instead when the timestamp is outside the range of dates that can be broken into parts.
+These functions panic when an intermediate or final result leaves the `i64` range: `diff`, `since`, `add_days`, `add_hours`, `add_minutes`, `add_months`, `add_seconds`, `start_of_day` and `end_of_day`. `add_months`, `start_of_month` and `end_of_month` panic instead when the timestamp is outside the range of dates that can be broken into parts.
 
 #### Performance Timing
 
@@ -3974,7 +3976,7 @@ These functions panic (P0157) when an intermediate or final result leaves the `i
 | `rand_char` | `(min char, max char) -> char` | Random char [min, max), never a surrogate (U+D800–U+DFFF); panics if `min` is not less than `max` or the range holds only surrogates |
 | `rand_string` | `(length i64, alphabet string) -> string` | String of `length` characters drawn uniformly from `alphabet`; `length` 0 returns `""`; panics if `alphabet` is empty and `length > 0` |
 | `rand_bytes` | `(n i64) -> [u8]` | `n` random bytes from the module's RNG (reproducible with `seed`, not cryptographically secure); `n` 0 returns an empty array; panics if `n` is negative |
-| `roll_dice` | `(count i64, sides i64) -> i64` | Sum of `count` rolls of a `sides`-sided die, each uniform in `1..sides`; panics if `count` or `sides` is less than 1, or if the sum of the rolls exceeds `i64.MAX` (P0156) |
+| `roll_dice` | `(count i64, sides i64) -> i64` | Sum of `count` rolls of a `sides`-sided die, each uniform in `1..sides`; panics if `count` or `sides` is less than 1, or if the sum of the rolls exceeds `i64.MAX` |
 | `choice` | `(arr [T]) -> T` | Random element from array |
 | `shuffle` | `(arr [T]) -> [T]` | Return shuffled copy |
 | `sample` | `(arr [T], n i64) -> [T]` | Return n unique random elements |
@@ -4424,7 +4426,7 @@ An HTTP server module with dynamic handlers and path parameters.
 |----------|-----------|-------------|
 | `add_router` | `() -> Router` | Create a new router |
 | `add_route` | `(router Router, method string, path string, handler func(HttpRequest) -> HttpResponse)` | Add a route with handler function |
-| `listen` | `(router Router, port i64, host string = "0.0.0.0")` | Start HTTP server on port, bound to host (default `"0.0.0.0"`), which takes the same forms as in `net.listen`; blocks until killed. If it cannot listen (the port is in use or outside 0 to 65535, permission is denied, or the host does not resolve) it panics with P0183, naming the system's reason |
+| `listen` | `(router Router, port i64, host string = "0.0.0.0")` | Start HTTP server on port, bound to host (default `"0.0.0.0"`), which takes the same forms as in `net.listen`; blocks until killed. If it cannot listen (the port is in use or outside 0 to 65535, permission is denied, or the host does not resolve) it panics, naming the system's reason |
 | `cors` | `(router Router, origin string)` | Enable CORS with the given origin |
 | `add_middleware` | `(router Router, middleware func(^HttpRequest, ^HttpResponse))` | Register a middleware function |
 
@@ -4515,7 +4517,7 @@ Reading and writing CSV (Comma-Separated Values) data.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `parse` | `(csv_string string) -> [[string]]` | Parse CSV string to 2D array; panics (P0148) on malformed quoting: an unterminated quote, text after a closing quote, or a quote inside an unquoted field |
+| `parse` | `(csv_string string) -> [[string]]` | Parse CSV string to 2D array; panics on malformed quoting: an unterminated quote, text after a closing quote, or a quote inside an unquoted field |
 | `parse_delimited` | `(csv_string string, delimiter char) -> [[string]]` | Like `parse`, but fields split on `delimiter` (e.g. `'\t'`, `';'`; a multi-byte delimiter splits on the whole codepoint); RFC 4180 quoting still applies |
 | `detect_delimiter` | `(sample string) -> char` | Most frequent of `,` `;` `\t` `\|` on the first line of `sample`, defaulting to `,` |
 | `encode` | `(data [[string]]) -> string` | Encode 2D array to CSV string; a field containing `,`, `"`, CR, or LF is quoted per RFC 4180 with embedded `"` doubled |
@@ -4554,7 +4556,7 @@ Thread lifecycle management. Compiler-only feature; requires POSIX threads.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `spawn` | `(fn func()) -> Thread` | Spawn a new thread running `fn`, any `func()` value |
-| `spawn_arg` | `(fn func(T), arg T) -> Thread` | Spawn a new thread running `fn`, any `func(T)` value, passing it a copy of `arg`. `T` is the type of `arg` and must equal `fn`'s parameter type exactly (E5026 otherwise; any other function signature is E3066). A `T` that holds a pointer or a function value is rejected (E5074). Strings, arrays and maps in `arg`, including those inside a struct, are copied into the new thread, so the spawner's scope may exit before the thread reads it. A `Channel`, `Mutex` or `SpinLock` handle is allowed and refers to the same object |
+| `spawn_arg` | `(fn func(T), arg T) -> Thread` | Spawn a new thread running `fn`, any `func(T)` value, passing it a copy of `arg`. `T` is the type of `arg` and must equal `fn`'s parameter type exactly (a compile-time error otherwise; so is any other function signature). A `T` that holds a pointer or a function value is rejected. Strings, arrays and maps in `arg`, including those inside a struct, are copied into the new thread, so the spawner's scope may exit before the thread reads it. A `Channel`, `Mutex` or `SpinLock` handle is allowed and refers to the same object |
 | `join` | `(t Thread)` | Wait for a thread to finish |
 | `detach` | `(t Thread)` | Release ownership; the thread runs independently. After detach the handle must not be joined or queried |
 | `is_alive` | `(t Thread) -> bool` | True while the thread's body has not returned. Not valid after `detach` or `join` |
@@ -4562,7 +4564,7 @@ Thread lifecycle management. Compiler-only feature; requires POSIX threads.
 | `yield` | `()` | Hint the scheduler to run another runnable thread |
 | `thread_count` | `() -> i64` | Number of live threads spawned through this module (excludes main and non-Grayscale threads) |
 
-A `Thread` that `spawn` did not return (a zero-value one), or one already passed to `join` or `detach`, is a runtime panic (P0170) in `join`, `detach`, and `is_alive`. `join` and `detach` clear the handle they are given, and a copy of that handle made earlier is rejected the same way.
+A `Thread` that `spawn` did not return (a zero-value one), or one already passed to `join` or `detach`, is a runtime panic in `join`, `detach`, and `is_alive`. `join` and `detach` clear the handle they are given, and a copy of that handle made earlier is rejected the same way.
 
 ### 9.22 Sync Module (`@sync`)
 
@@ -4576,7 +4578,7 @@ Synchronization primitives for thread-safe access to shared data. Compiler-only 
 | `try_lock` | `(m Mutex) -> bool` | Try to acquire a mutex (non-blocking); true if acquired, false if already locked |
 | `destroy` | `(m Mutex)` | Destroy a mutex |
 
-A `Mutex` that `mutex()` did not create (a zero-value one, such as a `Mutex` field of a struct made with `new()`), or one already destroyed, is a runtime panic (P0168) in every function above, rather than a lock that excludes nothing. `destroy` clears the handle it is given, and a copy of that handle made earlier is rejected the same way.
+A `Mutex` that `mutex()` did not create (a zero-value one, such as a `Mutex` field of a struct made with `new()`), or one already destroyed, is a runtime panic in every function above, rather than a lock that excludes nothing. `destroy` clears the handle it is given, and a copy of that handle made earlier is rejected the same way.
 
 ### 9.23 Channels Module (`@channels`)
 
@@ -4591,11 +4593,11 @@ Message passing between threads. Compiler-only feature; requires POSIX threads.
 | `try_send` | `(ch Channel, value i64) -> bool` | Non-blocking send; returns false if full |
 | `try_receive` | `(ch Channel) -> (i64, bool)` | Non-blocking receive; returns value and success |
 
-A capacity below 1 is a runtime panic (P0173), as is a capacity whose buffer cannot be allocated or exceeds `--arena-limit`. `send` on a closed channel is a runtime panic (P0172), including a `send` that was blocked on a full channel when it closed; `try_send` returns false instead.
+A capacity below 1 is a runtime panic, as is a capacity whose buffer cannot be allocated or exceeds `--arena-limit`. `send` on a closed channel is a runtime panic, including a `send` that was blocked on a full channel when it closed; `try_send` returns false instead.
 
 Channels are **i64-only**. Sending non-i64 types (`string`, `f64`, `bool`, etc.) is a compile-time error.
 
-A `Channel` that `open` did not create (a zero-value one) is a runtime panic (P0169) in every function above.
+A `Channel` that `open` did not create (a zero-value one) is a runtime panic in every function above.
 
 ### 9.24 Memory Module (`@mem`)
 
@@ -4613,7 +4615,7 @@ Arena-based memory allocation. Compiler-only feature.
 | `zero` | `(p ptr, n i64)` | Zero out `n` bytes at `p` |
 | `fill` | `(p ptr, value i64, n i64)` | Set `n` bytes at `p` to `value` |
 
-An `Arena` that `arena` did not create (a zero-value one), or one already destroyed, is a runtime panic (P0171) in `destroy`, `reset`, `usage`, `init`, and `alloc`. `destroy` clears the handle it is given, and a copy of that handle made earlier is rejected the same way.
+An `Arena` that `arena` did not create (a zero-value one), or one already destroyed, is a runtime panic in `destroy`, `reset`, `usage`, `init`, and `alloc`. `destroy` clears the handle it is given, and a copy of that handle made earlier is rejected the same way.
 
 ### 9.25 Atomic Module (`@atomic`)
 
@@ -5159,7 +5161,7 @@ mut duplicate = copy(original)
 duplicate.age = 31  // original.age is still 30
 ```
 
-**Handle types are rejected.** `copy()` cannot be applied to a `Builder`, `Channel`, `Mutex`, `SpinLock`, `Thread`, `Database`, `Router`, `Socket`, `Listener`, or `Arena`, or to a value that holds one in a struct field, array element, or map value: a handle shares its state with every copy (E5070).
+**Handle types are rejected.** `copy()` cannot be applied to a `Builder`, `Channel`, `Mutex`, `SpinLock`, `Thread`, `Database`, `Router`, `Socket`, `Listener`, or `Arena`, or to a value that holds one in a struct field, array element, or map value: a handle shares its state with every copy (a compile-time error).
 
 **Pointer fields alias, not copy.** A pointer-typed field is deliberately left pointing at its original referent — `copy()` does not follow it and duplicate the pointee. If a struct holds a pointer into itself (a self-referential field), the copy's field still points at the *original* value, not the copy's own:
 
@@ -5229,12 +5231,12 @@ Grayscale is **memory safe by default**. ASBAM prevents common memory errors aut
 | Hazard | Grayscale Behavior |
 |--------|-------------|
 | Returning a pointer to a local variable | `return addr(local)` is rejected, however the address is laundered — through an intermediate variable, a struct field, an array/map literal, a function call that forwards it, or a returned `new()` object's pointer field |
-| Storing a pointer where the destination outlives its referent | Assigning `addr()` of a shorter-lived value into a longer-lived variable, struct field, or array element is rejected; so is passing it to `arrays.append`/`prepend`/`insert_at`/`fill`, and writing it through a pointer or `&mut` parameter (which hands the caller a dangling pointer once the callee returns) |
+| Storing a pointer where the destination outlives its referent | Assigning `addr()` of a shorter-lived value into a longer-lived variable, struct field, or array element is rejected; so is storing it in a file-scope variable, passing it to `arrays.append`/`prepend`/`insert_at`/`fill`, and writing it through a pointer or `&mut` parameter (which hands the caller a dangling pointer once the callee returns). The check follows the address through a helper that stores its parameter, and through a call made via a function value or a struct field of function type |
 | Writing through a pointer to a const-declared variable | `addr()` on a const-declared variable produces a read-only pointer; assignment through it is rejected |
 | Dangling pointer into a relocated container | `addr()`, `raw()`, or `ref()` on a dynamic `[T]` array element or a map value is rejected; the backing store relocates when the array grows or the map rehashes. Fixed-size `[T,N]` array elements are allowed — their storage never moves |
 | Pointer-type reinterpretation | `cast()` between two pointer types is rejected; `cast()` converts values, not pointer identity |
 | Double-`destroy`/`reset` of a `@mem` arena | A second `mem.destroy()` or `mem.reset()` on an arena already destroyed is rejected. Flow-sensitive within the function: a destroy on only one branch of an `if`/`when`, or on an earlier loop iteration, is still seen. Also traced across a function call: a helper that destroys or resets its own arena parameter (directly, or by forwarding it to another helper that does) is treated as destroying/resetting the caller's arena at the call site |
-| Use of a `@mem` pointer after `mem.destroy()` or `mem.reset()` | Dereferencing a pointer into an arena that has been destroyed, or reset past the point the pointer was taken, is rejected — including when the destroy/reset happened on only one branch, on a prior iteration of an enclosing loop, or inside a helper the arena was passed to |
+| Use of a `@mem` pointer after `mem.destroy()` or `mem.reset()` | Dereferencing a pointer into an arena that has been destroyed, or reset past the point the pointer was taken, is rejected — including when the destroy/reset happened on only one branch, on a prior iteration of an enclosing loop, or inside a helper the arena was passed to. The pointer stays tracked when it is copied into another variable, a struct field, an array or map element, or `arrays.append`/`prepend`/`insert_at`, so dereferencing it from there is rejected too |
 | A pointer allocated inside a called function and handed back to the caller | Traced the same way as a destroy/reset: a helper that allocates on its own arena parameter and returns the pointer is followed at the call site, so `do make(a Arena) -> ^i64 { return mem.alloc(a, 1) }` followed by `mem.destroy(a); use(p)` in the caller is a compile error, not a runtime fallback |
 | An arena reached through a struct field | An arena stored in a field and destroyed/reset by reading it back through that same field — including across a function call that takes the struct (or a pointer to it) and destroys the field itself — is traced |
 
@@ -5259,14 +5261,14 @@ Grayscale is **memory safe by default**. ASBAM prevents common memory errors aut
 | Stack overflow (deep recursion) | Runtime panic past 10,000 calls deep, or sooner when the thread's stack runs out |
 | Double-`destroy` on a `@mem` arena the checker can't trace to a named arena parameter | Runtime panic |
 | Allocating (`mem.init()`/`mem.alloc()`) from a `@mem` arena the checker can't trace as already destroyed | Runtime panic |
-| Dereferencing a `@mem` pointer after its arena was `destroy()`ed, when the checker can't trace the arena at compile time | Runtime panic whenever the variable holding the pointer was itself directly assigned from `mem.init()`/`mem.alloc()` — the same arena expression used at that call is re-checked at every dereference of that variable, however the arena is reached (global, struct field, chained pointer deref). Not caught this way if the pointer is copied into another variable, struct field, or container before being dereferenced there instead — see "Not checked" below |
+| Dereferencing a `@mem` pointer after its arena was `destroy()`ed, when the checker can't trace the destroy at compile time (for example a helper with no arena parameter that destroys a file-scope arena) | Runtime panic whenever the variable holding the pointer was itself directly assigned from `mem.init()`/`mem.alloc()` — the same arena expression used at that call is re-checked at every dereference of that variable, when the arena is a variable, a struct field, or a chained pointer deref. Not caught this way if the pointer is copied into another variable, struct field, or container before being dereferenced there instead — see "Not checked" below |
 
 **Not checked (programmer responsibility):**
 
 | Hazard | When It Can Happen |
 |--------|-------------------|
-| An arena reached through an array/map element, or through a global whose value came from a call result | The compile-time trace follows a plain parameter, a struct field, and a pointer-dereference chain of those; an arena reached by indexing a container, or produced by a function call, is not traced. Falls back to the runtime checks below rather than a compile error |
-| A `@mem` pointer copied into another variable, struct field, or container before being dereferenced | Both the compile-time trace and the runtime dereference check follow the variable a `mem.init()`/`mem.alloc()` result was directly assigned to. Assign that pointer to a second variable, store it in a struct field or container, and dereference it from there instead, and neither catches a subsequent use after the arena is destroyed |
+| Dereferencing a `@mem` pointer whose arena was reached through an array/map element or a function call result | The compile-time trace follows a variable, a global, a struct field, and a pointer-dereference chain of those; an arena named by indexing a container (`arenas[0]`) or produced by a function call is not traced, and the runtime dereference check does not cover it either. `mem.destroy()`, `mem.reset()`, `mem.init()` and `mem.alloc()` on a destroyed arena still panic, but a pointer dereferenced after `mem.destroy(arenas[0])` reads freed memory without a diagnostic |
+| A `@mem` pointer copied before it is dereferenced, when the destroy is hidden from the compile-time trace | The compile-time trace follows a copy into another variable, a struct field or a container, but the runtime dereference check follows only the variable a `mem.init()`/`mem.alloc()` result was directly assigned to. When the destroy happens where the trace cannot see it (for example a helper with no arena parameter that destroys a file-scope arena), a dereference through the copy is not caught |
 | Use of a `@mem` pointer after `mem.reset()` (as opposed to `mem.destroy()`) on a path the compile-time checker can't trace | The runtime dereference check only inspects an arena's `destroyed` flag, which `mem.reset()` does not set. A pointer taken before a reset the checker couldn't trace, then dereferenced after it, is not caught at compile time or at runtime — the memory may already have been handed out again by a later allocation |
 | Data races | Multiple threads accessing shared data without `sync.lock()` |
 | Aliased pointer mutation | Two or more pointers to the same variable created via `addr()` or `raw()`. Changes through one are visible through all others. Safe in single-threaded code; requires `sync.lock()` in threaded code. |
@@ -5279,7 +5281,7 @@ Grayscale is **memory safe by default**. ASBAM prevents common memory errors aut
 
 For programs that stay in the safe subset — no `@mem`, no `raw()`, no threading, no wrapping arithmetic, no C interop — the pointer checker makes use-after-free a compile error, not a runtime hazard. `@mem`, `raw()`, threading, wrapping arithmetic, and `extern import` are Grayscale's explicit unsafe opt-ins; reaching for one of them is what puts memory safety back in the programmer's hands.
 
-**The `unsafe` marker.** The five opt-ins are lexically marked. `raw()`, `wrap_add()`, `wrap_sub()`, `wrap_mult()`, `wrap_div()`, every function of the `@mem` and `@threads` modules, and every `extern.` call is a compile error (E5065) unless it sits inside an `unsafe { ... }` block or an unsafe function:
+**The `unsafe` marker.** The five opt-ins are lexically marked. `raw()`, `wrap_add()`, `wrap_sub()`, `wrap_mult()`, `wrap_div()`, every function of the `@mem` and `@threads` modules, and every `extern.` call is a compile error unless it sits inside an `unsafe { ... }` block or an unsafe function:
 
 ```gray
 import @mem
@@ -5886,5 +5888,7 @@ Once loaded, Tab completes:
 - names for `gray man`, such as `gray man os.exec`
 
 ---
+
+For every error, warning, and panic code, see [ERRORS.md](ERRORS.md). `gray man <code>` prints the entry for a single code.
 
 *This document is the authoritative specification for the Grayscale programming language.*

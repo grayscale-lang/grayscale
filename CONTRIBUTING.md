@@ -252,7 +252,8 @@ type, all of the following are **required** before your PR is ready:
       signature: return type, argument count and types, and fallibility
 - [ ] **Codegen** — `grayc/src/codegen/codegen.c` emits the C call
 - [ ] **`STANDARD.md`** — add it to the module's table in the language spec
-- [ ] Run `./grayc/grayc scripts/generate_man_data.gray && ./generate_man_data` and commit the regenerated `cli/man_data.gray`
+- [ ] Run `./gray selfhost/tools/gen_stdlib_sigs.gray` to regenerate `selfhost/typechecker/stdlib_sigs.gray` from the typechecker's table, and commit it
+- [ ] Run `./grayc/grayc scripts/generate_man_data.gray -o generate_man_data.bin && ./generate_man_data.bin && rm generate_man_data.bin` and commit the regenerated `cli/man_data.gray`
 - [ ] `make selfhost build` compiles clean with zero warnings
 
 The typechecker and codegen internals move around; don't work from a list of
@@ -306,7 +307,7 @@ To bump a vendored dependency:
    `archive_sha256`, `source_id` (if the upstream records one), `license` if it
    changed, `modifications`, and every hash in the `[dependencies.<name>.files]`
    table.
-3. Run `./grayc/grayc scripts/check_vendor.gray && ./check_vendor`. Every file must report `ok`. Triage the
+3. Run `./grayc/grayc scripts/check_vendor.gray -o check_vendor.bin && ./check_vendor.bin && rm check_vendor.bin`. Every file must report `ok`. Triage the
    advisory list, then set `advisories_reviewed_through` to today's date.
 4. Commit the source and manifest change together: `chore(vendor): bump sqlite
    to <version>`.
@@ -358,7 +359,7 @@ grayscale/
 │   ├── src/vendor/           # Vendored third-party C (sqlite3)
 │   └── tests/                # C unit and e2e test suites
 ├── integration-tests/        # End-to-end test suite (.gray programs: pass/ + fail/)
-├── scripts/                  # Code-gen and test-runner scripts (.sh + .ps1 for Windows)
+├── scripts/                  # Code-gen and test-runner scripts (.gray, plus .ps1 for Windows)
 ├── .github/                  # CI workflows, issue templates, PR template
 ├── README.md                 # Project overview
 ├── STANDARD.md               # Language specification
@@ -374,10 +375,10 @@ grayscale/
 | Task | Where to Look |
 |------|---------------|
 | Add a stdlib function | `grayc/src/stdlib/` + wire in `grayc/src/codegen/codegen.c` |
-| Change syntax/grammar | `grayc/src/parser/parser.c` + `grayc/src/parser/ast.h` |
-| Add a new keyword/token | `grayc/src/lexer/lexer.c` + `grayc/src/lexer/token.h` |
-| Modify type checking | `grayc/src/typechecker/typechecker.c` |
-| Change code generation | `grayc/src/codegen/codegen.c` |
+| Change syntax/grammar | `selfhost/parser/parser.gray` + `selfhost/ast/ast.gray` (the `grayc` copies are `grayc/src/parser/parser.c` + `ast.h`) |
+| Add a new keyword/token | `selfhost/lexer/lexer.gray` + `selfhost/lexer/token.gray` (`grayc/src/lexer/`) |
+| Modify type checking | `selfhost/typechecker/typechecker.gray` (`grayc/src/typechecker/typechecker.c`) |
+| Change code generation | `selfhost/codegen/codegen.gray` (`grayc/src/codegen/codegen.c`) |
 | Add/modify error codes | `grayc/src/util/error_codes.h` + run `scripts/generate_errors.gray` |
 | Add/modify stdlib docs | `@man` block in header + run `scripts/generate_man_data.gray` |
 | Add/modify builtin docs | `@man` block in header + run `scripts/generate_man_data.gray` |
@@ -386,7 +387,7 @@ grayscale/
 | Scaffold a new project type | `cli/new.gray` + `cli/templates.gray` + `cli/templates/` |
 | Improve CLI tooling | `cli/*.gray` |
 | Change CI / release workflows | `.github/workflows/` |
-| Add a new language feature | Parser → Typechecker → Codegen (all in `grayc/src/`) |
+| Add a new language feature | Lexer → Parser → Typechecker → Codegen (all in `selfhost/`); `grayc/` only gets bug and security fixes |
 
 ---
 

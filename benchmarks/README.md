@@ -22,7 +22,7 @@ With no saved `results.json`, only the Latest Run table prints, followed by
 `No run prior to Latest`. All three tables use medians.
 
 These are **Grayscale-only absolute numbers** — how fast the compiled binaries
-run, how long `grayc` takes to compile them, and how big the binaries are.
+run, how long `gray build` takes to compile them, and how big the binaries are.
 There is no C/Go/Rust baseline, no ratio, no regression gate, and no CI job.
 POSIX only; the `make` target prints a notice and exits 0 on Windows.
 
@@ -37,7 +37,7 @@ POSIX only; the `make` target prints a notice and exits 0 on Windows.
 | `kvstore` | stdlib | Replay a generated SET/GET/DEL log against a map | `map[string:string]`, string splitting |
 | `sha256` | stdlib | Hash a large generated blob in chunks, many times | crypto, io, string slicing |
 | `vm` | language | Run the dillo64 stack VM on three cores through a multiply-accumulate loop split across three modules, then fault a fourth | distinct aliases, `when` dispatch, `(T, Error)` returns, multi-module calls, struct functions, maps, `u128` math, generics |
-| `compile_stress` | language | Time `gray build` on a large generated `.gray` file | full `grayc` pipeline (compile phase only) |
+| `compile_stress` | language | Time `gray build` on a large generated `.gray` file | full compiler pipeline (compile phase only) |
 
 ## Layout
 
@@ -70,7 +70,7 @@ gray build benchmarks/workloads/lexer.gray -o /tmp/lexer && /tmp/lexer
 
 If `BENCH_GEN` is not set, a workload looks for fixtures in `benchmarks/.gen/`
 relative to its own location, so generate them once first with
-`gray build benchmarks/gen.gray -o /tmp/gen && /tmp/gen` from the repo root (or any prior `make benchmark`).
+`gray build benchmarks/gen.gray -o /tmp/gen && /tmp/gen` from the repo root (or any prior `make selfhost benchmark`).
 
 ## Knobs
 

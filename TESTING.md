@@ -5,10 +5,10 @@
 To run the full test suite, use:
 
 ```bash
-make grayc test
+make selfhost test
 ```
 
-Every `make` target takes the compiler first. `make grayc <target>` tests the C compiler (`grayc/`); `make selfhost <target>` tests the compiler written in Grayscale (`selfhost/`). `test-unit`, `test-e2e`, `test-ubsan` and `test-asan` exercise the C compiler only, so they work only with `grayc`. Run `make help` for the full list.
+Every `make` target takes the compiler first. `make selfhost <target>` tests the compiler written in Grayscale (`selfhost/`), which is the one to use; `make grayc <target>` tests the C compiler (`grayc/`), which exists to build `selfhost`. `test-unit`, `test-e2e`, `test-ubsan` and `test-asan` exercise the C compiler only, so they work only with `grayc`. Run `make help` for the full list.
 
 ---
 
@@ -66,6 +66,8 @@ Integration tests compile and run `.gray/.grayscale` programs end-to-end through
 - `integration-tests/pass/stress/` — Stress tests (core and stdlib).
 - `integration-tests/fail/errors/` — Error detection tests covering compiler error codes (E1xxx–E9xxx) and runtime panics.
 - `integration-tests/fail/multi-file/` — Multi-file error detection tests covering cross-module type errors, private access violations, circular imports, and module-level visibility.
+- `integration-tests/pass/test-command/` and `integration-tests/fail/test-command/` — Tests for `gray test` and its `#test` functions.
+- `integration-tests/pass/check-directory/` and `integration-tests/fail/check-directory/` — Tests for `gray check` on a directory.
 
 **Running:**
 
@@ -74,7 +76,7 @@ make grayc test-integration
 make selfhost test-integration
 
 # Run the runner directly
-./grayc/grayc scripts/run_tests.gray && ./run_tests
+./grayc/grayc scripts/run_tests.gray -o run_tests.bin && ./run_tests.bin && rm run_tests.bin
 ```
 
 ### Sanitizer Tests
@@ -118,7 +120,7 @@ hash mismatch, a missing file, or a tracked-directory file the manifest does not
 list; advisories are informational and do not fail it.
 
 ```bash
-./grayc/grayc scripts/check_vendor.gray && ./check_vendor
+./grayc/grayc scripts/check_vendor.gray -o check_vendor.bin && ./check_vendor.bin && rm check_vendor.bin
 ```
 
 ---
@@ -126,22 +128,24 @@ list; advisories are informational and do not fail it.
 ## Running Everything
 
 ```bash
-make grayc test
+make selfhost test
 ```
 
-This builds the compiler, then runs unit tests, e2e tests, and integration tests in sequence.
+This builds the compiler, then runs the integration tests with it. `make grayc test` builds the C compiler and runs its unit tests, e2e tests, and integration tests in sequence.
 
 ---
 
 ## CI
 
-All tests run automatically on push to `main` via GitHub Actions:
+Tests run automatically on every pull request to `main` via GitHub Actions:
 
-| Platform | Compiler | Sanitizers |
-|----------|:--------:|:----------:|
-| Ubuntu   | unit + e2e + integration | UBSan + ASan |
-| macOS    | unit + e2e + integration | UBSan |
-| Windows  | unit + e2e + integration | — |
+| Job | Platform | What runs |
+|-----|----------|-----------|
+| `selfhost` | Ubuntu, macOS | build, `check-error-codes`, `gray verify`, `gray fmt --check`, integration tests, stray-binary check |
+| TinyCC | Ubuntu | `selfhost` integration tests with `GRAY_CC=tcc` |
+| Clang | Ubuntu | `selfhost` build and integration tests with `CC=clang` |
+| `grayc` | Ubuntu, macOS | unit, e2e and integration tests, plus UBSan (and ASan on Ubuntu) |
+| Windows | Windows | disabled until MinGW is replaced by TinyCC |
 
 CI workflow: `.github/workflows/ci.yml`
 
