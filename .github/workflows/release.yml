@@ -4,7 +4,10 @@ name: Release
 # is the UTC date and # counts up across every release, never resetting with
 # the date. A pull request adds each release's notes to CHANGELOG.md, and
 # merging a change to only that file does not cut another release. Run it by
-# hand on any branch to build the binaries without publishing.
+# hand on any branch to build the binaries without publishing. A binary whose
+# build fails is reused from the newest earlier release that has it, and the
+# run then ends red so the failure is reported. scripts/upload_local_binary.gray
+# replaces a reused binary with one built on your machine.
 
 on:
   push:
@@ -102,7 +105,9 @@ jobs:
   publish:
     name: Publish release
     needs: [prepare, build]
-    if: github.ref == 'refs/heads/main'
+    # Runs even when a build job failed or was cancelled (a runner that GitHub
+    # never allocated, for one); a missing binary is filled in below.
+    if: ${{ always() && needs.prepare.result == 'success' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -119,6 +124,34 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      # A binary whose build failed is taken from the newest earlier release
+      # that has it, with its .sha256, so every release carries all four
+      # binaries. The reused binary reports the older version.
+      - name: Reuse missing binaries from earlier releases
+        run: |
+          mkdir -p dist
+          : > fallback.txt
+          earlier_tags=$(git tag --list 'experimental-*' \
+            | sed -E 's/.*-build([0-9]+)$/\1 &/' | sort -rn | cut -d' ' -f2)
+          for asset in linux-amd64 linux-arm64 darwin-arm64 darwin-amd64; do
+            archive="gray-$asset.tar.gz"
+            if [ -f "dist/$archive" ] && [ -f "dist/$archive.sha256" ]; then continue; fi
+            rm -f "dist/$archive" "dist/$archive.sha256"
+            found=""
+            for tag in $earlier_tags; do
+              gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir dist \
+                --pattern "$archive" --pattern "$archive.sha256" 2>/dev/null || true
+              if [ -f "dist/$archive" ] && [ -f "dist/$archive.sha256" ]; then found="$tag"; break; fi
+              rm -f "dist/$archive" "dist/$archive.sha256"
+            done
+            if [ -z "$found" ]; then
+              echo "::error::$asset failed to build and no earlier release has it"
+              exit 1
+            fi
+            echo "$asset $found" >> fallback.txt
+            echo "::warning::$asset failed to build; reusing it from $found"
+          done
 
       # Lists every commit since the previous experimental release, grouped by
       # its conventional-commit type. GitHub's generated notes list only PR
@@ -154,13 +187,24 @@ jobs:
           fi
           cat notes.md
 
+      # notes.md feeds the changelog, so the reuse warning goes only into the
+      # release's own notes.
       - name: Create release
         run: |
+          cp notes.md release-notes.md
+          if [ -s fallback.txt ]; then
+            {
+              printf '### Reused binaries\n'
+              printf 'These binaries failed to build for this release and are copied unchanged from an earlier one, so they report that release'"'"'s version:\n\n'
+              while read -r asset tag; do printf -- '- %s, from %s\n' "$asset" "$tag"; done < fallback.txt
+              printf '\n'
+            } >> release-notes.md
+          fi
           gh release create "$RELEASE_TAG" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "$RELEASE_TAG" \
-            --notes-file notes.md
+            --notes-file release-notes.md
 
       # Puts this release's notes at the top of CHANGELOG.md on a branch and
       # opens a pull request for it. A release with no listed changes adds
@@ -184,3 +228,13 @@ jobs:
           gh pr create --base main --head "$branch" \
             --title "docs(changelog): add $RELEASE_TAG" \
             --body "Adds the notes for $RELEASE_TAG to the changelog."
+
+      # The release is already published; failing here turns the run red so
+      # GitHub emails the person who triggered it.
+      - name: Report reused binaries
+        run: |
+          [ -s fallback.txt ] || exit 0
+          while read -r asset tag; do
+            echo "::error::$RELEASE_TAG reuses $asset from $tag because its build failed"
+          done < fallback.txt
+          exit 1
