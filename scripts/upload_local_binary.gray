@@ -1,0 +1,119 @@
+/*
+ * upload_local_binary.gray:  Build the gray binary for this machine and
+ * attach it to an existing release, replacing the asset that is already
+ * there (for instance one the release workflow reused from an earlier build).
+ *
+ * Usage (run from the repo root):
+ *   grayc scripts/upload_local_binary.gray -o upload_local_binary.bin && ./upload_local_binary.bin <release-tag> [--dry-run]
+ *
+ * The asset is chosen from this machine: darwin-arm64, darwin-amd64,
+ * linux-amd64 or linux-arm64. It is built with `make selfhost build`, checked
+ * to embed a compiler for this machine's architecture, packaged exactly as the
+ * release workflow packages it, and uploaded with `gh release upload --clobber`.
+ *
+ * With --dry-run, every step runs except the release lookup and the upload; the
+ * archive and its .sha256 stay in a temporary directory whose path is printed.
+ *
+ * Exit codes:
+ *   0  The asset and its .sha256 were uploaded (or packaged, with --dry-run)
+ *   1  A step failed, or the arguments were wrong
+ *
+ * Author:  Marshall A Burns <marshallbcodes@gmail.com>
+ * GitHub: @SchoolyB
+ * Copyright (c) 2026-Present Marshall A Burns
+ * Licensed under the MIT License. See LICENSE for details.
+ */
+
+import @os, @strings
+
+// fail prints the message to stderr and exits 1.
+fn fail(message string) {
+    eprintln("upload_local_binary: ${message}")
+    exit(1)
+}
+
+// run executes the command and exits 1, showing its output, if it fails.
+#[discard]
+fn run(command string, arguments [string]) -> string {
+    mut result, exec_err = os.exec(command, arguments)
+    if exec_err != nil {fail("cannot run ${command}")}
+    if result.exit_code != 0 {
+        print(result.stdout)
+        print(result.stderr)
+        fail("${command} failed with exit code ${result.exit_code}")
+    }
+
+    return strings.trim(result.stdout)
+}
+
+// pick_asset returns the release asset name and the architecture word `file`
+// prints for the compiler embedded in it, for the machine running this script.
+fn pick_asset() -> (string, string) {
+    mut kernelName string = run("uname", {"-s"})
+    mut architecture string = run("uname", {"-m"})
+
+    if kernelName == "Darwin" && architecture == "arm64" {
+        return "darwin-arm64", "arm64"
+    }
+    if kernelName == "Darwin" && architecture == "x86_64" {
+        return "darwin-amd64", "x86_64"
+    }
+    if kernelName == "Linux" && architecture == "x86_64" {
+        return "linux-amd64", "x86-64"
+    }
+    if kernelName == "Linux" && (architecture == "aarch64" || architecture == "arm64") {
+        return "linux-arm64", "aarch64"
+    }
+    fail("No release asset for ${kernelName} ${architecture}")
+    return "", ""
+}
+
+fn main() {
+    mut arguments [string] = os.args()
+    mut dryRun bool = false
+    mut releaseTag string = ""
+    for position in range(1, len(arguments)) {
+        if arguments[position] == "--dry-run" {
+            dryRun = true
+        } otherwise {
+            releaseTag = arguments[position]
+        }
+    }
+    if releaseTag == "" {fail("usage: upload_local_binary <release-tag> [--dry-run]")}
+
+    if !strings.starts_with(releaseTag, "experimental-") {
+        fail("${releaseTag} is not an experimental-* release tag")
+    }
+
+    if !dryRun {
+        run("gh", {"release", "view", releaseTag, "--json", "tagName"})
+    }
+
+    mut asset, wanted_architecture = pick_asset()
+    println("Building ${asset} for ${releaseTag}")
+    run("make", {"selfhost", "build", "VERSION=${releaseTag}"})
+
+    // A wrong-architecture compiler still packages cleanly and only fails as
+    // an exec-format error on a user's machine.
+    mut embedded string = run("file", {"-b", "cli/runtime/grayc"})
+    println("embedded compiler: ${embedded}")
+    if !strings.contains(embedded, wanted_architecture) {
+        fail("embedded compiler is not ${wanted_architecture}: ${embedded}")
+    }
+
+    mut stagingDir string = run("mktemp", {"-d"})
+    mut archive_name string = "gray-${asset}.tar.gz"
+    run("cp", {"gray", "${stagingDir}/gray"})
+    run("tar", {"czf", "${stagingDir}/${archive_name}", "-C", stagingDir, "gray"})
+
+    // gray update refuses an archive without a matching .sha256 asset.
+    run("sh", {"-c", "cd \"$1\" && if command -v sha256sum >/dev/null; then sha256sum \"$2\"; else shasum -a 256 \"$2\"; fi > \"$2.sha256\"", "sh", stagingDir, archive_name})
+    if dryRun {
+        println("Dry run: packaged ${archive_name} and ${archive_name}.sha256 in ${stagingDir}; nothing uploaded")
+        exit(0)
+    }
+    run("gh", {"release", "upload", releaseTag, "${stagingDir}/${archive_name}", "${stagingDir}/${archive_name}.sha256", "--clobber"})
+    run("rm", {"-rf", stagingDir})
+
+    println("Uploaded ${archive_name} and ${archive_name}.sha256 to ${releaseTag}")
+}
