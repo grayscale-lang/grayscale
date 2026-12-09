@@ -1,5 +1,20 @@
 # Changelog
 
+## experimental-20261209-build10 (2026-12-09)
+
+### Bug Fixes
+
+* fix(lexer): skip a raw string inside string interpolation (#3607)
+
+### Security
+
+* security(codegen): count a raw string's bytes as written, not as escapes (#3606)
+* security(codegen): allocate fixed-size arrays in the arena without a stack temporary (#3602)
+
+### Refactors
+
+* refactor(threads): spawn_arg accepts an argument of any type, not only i64 (#3605)
+
 ## experimental-20261130-build9 (2026-11-30)
 
 ### Features
