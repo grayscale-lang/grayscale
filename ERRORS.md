@@ -3,7 +3,7 @@
 > Auto-generated from `grayc/src/util/error_codes.h`. Do not edit manually.
 > Run `make grayc generate-errors` to regenerate.
 
-**Total: 593 codes** (410 errors, 17 warnings, 166 panics)
+**Total: 594 codes** (411 errors, 17 warnings, 166 panics)
 
 ---
 
@@ -390,6 +390,7 @@
 | `E5071` | arguments | missing required parameter '%s' in call to '%s' |
 | `E5072` | usage | enum variant '%s' requires a compile-time constant; '%s' is not a const whose value is known at compile time |
 | `E5073` | usage | enum variant '%s' must be an integer or string constant |
+| `E5074` | usage | 'threads.spawn_arg' cannot pass a value of type '%s'; it holds a pointer or a function value that the new thread could not own |
 | `E6001` | imports | unknown module '@%s' |
 | `E6002` | imports | cannot find file or directory '%s' |
 | `E6003` | imports | directory '%s' contains no source files |
@@ -644,4 +645,4 @@ Runtime panics are fatal errors that terminate the program immediately. They are
 
 ---
 
-*Generated on 2026-11-28 19:57:20 UTC*
+*Generated on 2026-12-09 11:22:13 UTC*
