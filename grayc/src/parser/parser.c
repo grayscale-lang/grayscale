@@ -197,6 +197,7 @@ static void apply_named_attribute(Parser *parser, AstNode *statement,
 }
 
 static void next_token(Parser *parser) {
+    parser->previous_token = parser->current_token;
     parser->current_token = parser->peek_token;
     parser->peek_token = lexer_next_token(parser->lexer);
     /* Surface lexer errors (E1xxx). The lexer does not call diagnostic_error_message()
@@ -308,7 +309,7 @@ typedef struct {
     int position, read_position;
     char current_character;
     int line, column;
-    Token current_token, peek_token;
+    Token current_token, peek_token, previous_token;
 } ParserSnapshot;
 
 static void parser_snapshot_save(Parser *parser, ParserSnapshot *snapshot) {
@@ -319,6 +320,7 @@ static void parser_snapshot_save(Parser *parser, ParserSnapshot *snapshot) {
     snapshot->column = parser->lexer->column;
     snapshot->current_token = parser->current_token;
     snapshot->peek_token = parser->peek_token;
+    snapshot->previous_token = parser->previous_token;
 }
 
 static void parser_snapshot_restore(Parser *parser, const ParserSnapshot *snapshot) {
@@ -329,6 +331,7 @@ static void parser_snapshot_restore(Parser *parser, const ParserSnapshot *snapsh
     parser->lexer->column = snapshot->column;
     parser->current_token = snapshot->current_token;
     parser->peek_token = snapshot->peek_token;
+    parser->previous_token = snapshot->previous_token;
 }
 
 static Precedence get_token_precedence(TokenType type) {
@@ -374,14 +377,37 @@ static const char *reject_generic_type(Parser *parser) {
     return "generic";
 }
 
+/* E2105: a type is expected and there is none. It is reported at the current
+ * token, or just after the previous one when the current token is on a later
+ * line. */
+static const char *report_missing_type(Parser *parser) {
+    int line = parser->current_token.line;
+    int column = parser->current_token.column;
+    if (line != parser->previous_token.line) {
+        line = parser->previous_token.line;
+        column = parser->previous_token.column + (int)strlen(parser->previous_token.literal);
+    }
+    diagnostic_error_code(parser->diagnostics, "E2105", parser->file, line, column, 0);
+    return NULL;
+}
+
+/* True when the current token is a word, or one the lexer already reported. */
+static bool current_can_name_type(Parser *parser) {
+    return current_token_is(parser, TOKEN_IDENTIFIER) || current_token_is(parser, TOKEN_ILLEGAL) ||
+        is_keyword_token(parser->current_token.type);
+}
+
 /* Read a type name: simple (i64, Person) or qualified (models.Task).
- * Assumes current token is the first identifier. Returns arena-allocated string. */
+ * Assumes current token is the first identifier. Returns arena-allocated string,
+ * or NULL after reporting that no type is there. */
 static const char *read_type_name(Parser *parser) {
     if (current_token_is(parser, TOKEN_GENERIC)) return reject_generic_type(parser);
+    if (!current_can_name_type(parser)) return report_missing_type(parser);
     const char *name = parser->current_token.literal;
     if (peek_token_is(parser, TOKEN_DOT)) {
         next_token(parser); /* skip . */
         next_token(parser); /* qualified part */
+        if (!current_can_name_type(parser)) return report_missing_type(parser);
         size_t qualifier_length = strlen(name), member_length = strlen(parser->current_token.literal);
         size_t qualified_length = qualifier_length + member_length + 2;
         char *qualified = arena_allocate(parser->arena, qualified_length);
@@ -450,6 +476,7 @@ static const char *parse_bracketed_type(Parser *parser) {
         /* The size may be a const of another module, written module.NAME. */
         const char *size_text = current_token_is(parser, TOKEN_IDENTIFIER)
             ? read_type_name(parser) : parser->current_token.literal;
+        if (!size_text) return NULL;
         if (!expect_peek_token(parser, TOKEN_RIGHT_BRACKET)) return NULL;
         size_t element_length = strlen(element_type), size_length = strlen(size_text);
         size_t type_name_length = element_length + size_length + 4;
@@ -527,6 +554,7 @@ static const char *parse_complex_type_unbounded(Parser *parser) {
         /* read_type_name consumes a module-qualified key (mod.Type), matching
          * the [K:V] shorthand path; a bare token would stop at the '.'. */
         const char *key_type = read_type_name(parser);
+        if (!key_type) return NULL;
         if (!expect_peek_token(parser, TOKEN_COLON)) return NULL;
         next_token(parser); /* value type */
         if (reject_typed_func_element(parser)) return NULL;
@@ -2415,6 +2443,10 @@ static AstNode *parse_function_declaration(Parser *parser) {
                     parameter->type_name = "generic";
                     parameter->is_type_parameter = true;
                 } else {
+                    if (parser->current_token.line != parser->previous_token.line) {
+                        report_missing_type(parser);
+                        return NULL;
+                    }
                     parameter->type_name = parse_complex_type(parser);
                     if (!parameter->type_name) return NULL;
                 }
@@ -2571,6 +2603,7 @@ static AstNode *parse_function_declaration(Parser *parser) {
                     if (return_index < 0) return NULL;
                     node->data.function_declaration.return_names[return_index] = return_name;
                     node->data.function_declaration.return_types[return_index] = parse_complex_type(parser);
+                    if (!node->data.function_declaration.return_types[return_index]) return NULL;
                 } else if (current_token_is(parser, TOKEN_IDENTIFIER) && peek_token_is(parser, TOKEN_COMMA) && !is_type) {
                     /* Shared type: (x, y i64); collect names, assign same type */
                     const char *names[MAX_SHARED_RETURNS];
@@ -2606,6 +2639,7 @@ static AstNode *parse_function_declaration(Parser *parser) {
                             int return_index = reserve_return_slot(parser, node, return_capacity);
                             if (return_index < 0) return NULL;
                             node->data.function_declaration.return_types[return_index] = parse_complex_type(parser);
+                            if (!node->data.function_declaration.return_types[return_index]) return NULL;
                         }
                     } else if (peek_token_is(parser, TOKEN_IDENTIFIER)) {
                         /* the current token is the last name, peek is the shared type */
@@ -2615,6 +2649,7 @@ static AstNode *parse_function_declaration(Parser *parser) {
                             if (return_index < 0) return NULL;
                             node->data.function_declaration.return_names[return_index] = names[shared_index];
                             node->data.function_declaration.return_types[return_index] = read_type_name(parser);
+                            if (!node->data.function_declaration.return_types[return_index]) return NULL;
                         }
                     }
                 } else {
@@ -2625,6 +2660,7 @@ static AstNode *parse_function_declaration(Parser *parser) {
                     if (return_index < 0) return NULL;
                     node->data.function_declaration.return_names[return_index] = NULL;
                     node->data.function_declaration.return_types[return_index] = parse_complex_type(parser);
+                    if (!node->data.function_declaration.return_types[return_index]) return NULL;
                 }
                 if (peek_token_is(parser, TOKEN_COMMA)) {
                     next_token(parser);
@@ -3190,9 +3226,20 @@ static AstNode *parse_struct_declaration(Parser *parser) {
          * its type keyword. */
         if (was_field_name_rejected) continue;
 
-        /* Current token is now the type; parse it and backfill all names in this group */
-        const char *type_name = parse_complex_type(parser);
-        if (!type_name) return NULL;
+        /* Current token is now the type, on the line of the last name; parse it
+         * and backfill all names in this group. */
+        const char *type_name = parser->current_token.line == parser->previous_token.line
+            ? parse_complex_type(parser) : report_missing_type(parser);
+        if (!type_name) {
+            /* Drop the group and the rest of its line, stopping at the '}' */
+            int failed_line = parser->previous_token.line;
+            while (!current_token_is(parser, TOKEN_RIGHT_BRACE) && !current_token_is(parser, TOKEN_END_OF_FILE) &&
+                   parser->current_token.line == failed_line) {
+                next_token(parser);
+            }
+            node->data.struct_declaration.field_count = group_start;
+            continue;
+        }
         member_end_line = current_token_end_line(parser);
         for (int i = group_start; i < node->data.struct_declaration.field_count; i++) {
             node->data.struct_declaration.fields[i].type_name = type_name;

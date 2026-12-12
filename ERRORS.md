@@ -3,7 +3,7 @@
 > Auto-generated from `grayc/src/util/error_codes.h`. Do not edit manually.
 > Run `make grayc generate-errors` to regenerate.
 
-**Total: 596 codes** (413 errors, 17 warnings, 166 panics)
+**Total: 597 codes** (414 errors, 17 warnings, 166 panics)
 
 ---
 
@@ -96,6 +96,7 @@
 | `E2102` | syntax | 'or_default' needs a binding to substitute into; write 'mut value = call() or_default fallback' |
 | `E2103` | syntax | a label can only be placed before a loop; '%s' is followed by something that is not 'for', 'for_each', 'as_long_as' or 'loop' |
 | `E2104` | syntax | statements on the same line must be separated by ';'; add ';' between them or start the next statement on a new line |
+| `E2105` | syntax | expected a type; write it on the same line, after the name, and separate names that share a type with ',' |
 | `E3001` | types | type mismatch: cannot assign %s to %s |
 | `E3002` | types | invalid operands: cannot use '%s' with %s and %s |
 | `E3003` | types | %s index must be an integer, got %s |
@@ -647,4 +648,4 @@ Runtime panics are fatal errors that terminate the program immediately. They are
 
 ---
 
-*Generated on 2026-12-12 13:06:43 UTC*
+*Generated on 2026-12-12 14:29:00 UTC*

@@ -115,6 +115,9 @@ const Parser struct {
     lex ^lexer.Lexer
     cur_token token.Token
     peek_token token.Token
+    // Where the token before cur_token was, and the column just past it
+    prev_line i64
+    prev_end_col i64
     file string
     depth i64
     no_struct_literal bool
@@ -133,6 +136,8 @@ const ParserSnapshot struct {
     lex_col i64
     cur_tok token.Token
     peek_tok token.Token
+    prev_line i64
+    prev_end_col i64
 }
 
 // --- Constructor ---
@@ -158,6 +163,8 @@ fn parser_create(source_lexer ^lexer.Lexer, file string) -> ^Parser {
 fn advance(parser ^Parser) {
     // Force deep-copy literals when moving between pointer-accessed fields
     // to work around an arena inheritance bug
+    parser^.prev_line = parser^.cur_token.line
+    parser^.prev_end_col = parser^.cur_token.col + len(parser^.cur_token.literal)
     prev token.Token = parser^.peek_token
     prev.literal = fmt.sprintf("%s", {prev.literal})
     parser^.cur_token = prev
@@ -307,7 +314,9 @@ fn save_snapshot(parser ^Parser) -> ParserSnapshot {
         lex_line: parser^.lex^.line,
         lex_col: parser^.lex^.col,
         cur_tok: parser^.cur_token,
-        peek_tok: parser^.peek_token
+        peek_tok: parser^.peek_token,
+        prev_line: parser^.prev_line,
+        prev_end_col: parser^.prev_end_col
     }
 }
 
@@ -319,6 +328,8 @@ fn restore_snapshot(parser ^Parser, snap ParserSnapshot) {
     parser^.lex^.col = snap.lex_col
     parser^.cur_token = snap.cur_tok
     parser^.peek_token = snap.peek_tok
+    parser^.prev_line = snap.prev_line
+    parser^.prev_end_col = snap.prev_end_col
 }
 
 // --- Type parsing ---
@@ -342,16 +353,37 @@ fn reject_generic_type(parser ^Parser) -> string {
     return "generic"
 }
 
+// A type is expected and there is none. It is reported at the current token, or
+// just after the previous one when the current token is on a later line.
+#[discard]
+fn report_missing_type(parser ^Parser) -> string {
+    mut line i64 = parser^.cur_token.line
+    mut col i64 = parser^.cur_token.col
+    if line != parser^.prev_line {
+        line = parser^.prev_line
+        col = parser^.prev_end_col
+    }
+    report_at(parser, "E2105", line, col)
+    return TYPE_FAILED
+}
+
+// Whether the current token is a word, or one the lexer already reported.
+fn current_can_name_type(parser ^Parser) -> bool {
+    return cur_is(parser, token.TokenKind.IDENT) || cur_is(parser, token.TokenKind.ILLEGAL) || is_keyword_token(parser^.cur_token.kind)
+}
+
 // A type name: simple (i64, Person) or qualified (models.Task). The qualifier
 // stays attached as written; it is resolved against the symbol table later.
 fn read_type_name(parser ^Parser) -> string {
     if cur_is(parser, token.TokenKind.GENERIC) {
         return reject_generic_type(parser)
     }
+    if !current_can_name_type(parser) { return report_missing_type(parser) }
     name string = parser^.cur_token.literal
     if peek_is(parser, token.TokenKind.DOT) {
         advance(parser)
         advance(parser)
+        if !current_can_name_type(parser) { return report_missing_type(parser) }
         return fmt.sprintf("%s.%s", {name, parser^.cur_token.literal})
     }
     return name
@@ -389,6 +421,7 @@ fn parse_bracketed_type(parser ^Parser) -> string {
         // The size may be a const of another module, written module.NAME
         mut size_text string = parser^.cur_token.literal
         if cur_is(parser, token.TokenKind.IDENT) { size_text = read_type_name(parser) }
+        if size_text == TYPE_FAILED { return TYPE_FAILED }
         if !expect_peek(parser, token.TokenKind.RBRACKET) { return TYPE_FAILED }
         return fmt.sprintf("[%s,%s]", {element_type, size_text})
     }
@@ -443,6 +476,7 @@ fn parse_complex_type_unbounded(parser ^Parser) -> string {
         advance(parser)
         advance(parser)
         key_type string = read_type_name(parser)
+        if key_type == TYPE_FAILED { return TYPE_FAILED }
         if !expect_peek(parser, token.TokenKind.COLON) { return TYPE_FAILED }
         advance(parser)
         if reject_typed_func_element(parser) { return TYPE_FAILED }
@@ -2462,6 +2496,10 @@ fn parse_func_declaration(parser ^Parser) -> ^ast.AstNode {
                     param.type_name = "generic"
                     param.is_type_param = true
                 } otherwise {
+                    if parser^.cur_token.line != parser^.prev_line {
+                        report_missing_type(parser)
+                        return nil
+                    }
                     param.type_name = parse_complex_type(parser)
                     if param.type_name == TYPE_FAILED { return nil }
                 }
@@ -2587,7 +2625,9 @@ fn parse_func_declaration(parser ^Parser) -> ^ast.AstNode {
                         return nil
                     }
                     arrays.append(return_names, return_name)
-                    arrays.append(return_types, type_or_empty(parse_complex_type(parser)))
+                    listed_type string = parse_complex_type(parser)
+                    if listed_type == TYPE_FAILED { return nil }
+                    arrays.append(return_types, listed_type)
                 } or cur_is(parser, token.TokenKind.IDENT) && peek_is(parser, token.TokenKind.COMMA) && !is_type {
                     // Shared type: (x, y i64); collect the names, assign one type
                     mut shared_names [string] = {parser^.cur_token.literal}
@@ -2625,7 +2665,9 @@ fn parse_func_declaration(parser ^Parser) -> ^ast.AstNode {
                                 return nil
                             }
                             arrays.append(return_names, "")
-                            arrays.append(return_types, type_or_empty(parse_complex_type(parser)))
+                            listed_type string = parse_complex_type(parser)
+                            if listed_type == TYPE_FAILED { return nil }
+                            arrays.append(return_types, listed_type)
                         }
                     } or peek_is(parser, token.TokenKind.IDENT) {
                         // the current token is the last name, peek is the shared type
@@ -2636,7 +2678,9 @@ fn parse_func_declaration(parser ^Parser) -> ^ast.AstNode {
                                 return nil
                             }
                             arrays.append(return_names, shared_name)
-                            arrays.append(return_types, read_type_name(parser))
+                            listed_type string = read_type_name(parser)
+                            if listed_type == TYPE_FAILED { return nil }
+                            arrays.append(return_types, listed_type)
                         }
                     }
                 } otherwise {
@@ -2647,7 +2691,9 @@ fn parse_func_declaration(parser ^Parser) -> ^ast.AstNode {
                         return nil
                     }
                     arrays.append(return_names, "")
-                    arrays.append(return_types, type_or_empty(parse_complex_type(parser)))
+                    listed_type string = parse_complex_type(parser)
+                    if listed_type == TYPE_FAILED { return nil }
+                    arrays.append(return_types, listed_type)
                 }
                 if peek_is(parser, token.TokenKind.COMMA) {
                     advance(parser)
@@ -3134,9 +3180,23 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
         // name and cascade a false error.
         if was_field_name_rejected { continue }
 
-        // The current token is the type; parse it and backfill the group
-        type_name string = parse_complex_type(parser)
-        if type_name == TYPE_FAILED { return nil }
+        // The current token is the type, on the line of the last name; parse it
+        // and backfill the group
+        mut type_name string = TYPE_FAILED
+        if parser^.cur_token.line == parser^.prev_line {
+            type_name = parse_complex_type(parser)
+        } otherwise {
+            report_missing_type(parser)
+        }
+        if type_name == TYPE_FAILED {
+            // Drop the group and the rest of its line, stopping at the '}'
+            failed_line i64 = parser^.prev_line
+            as_long_as !cur_is(parser, token.TokenKind.RBRACE) && !cur_is(parser, token.TokenKind.EOF) && parser^.cur_token.line == failed_line {
+                advance(parser)
+            }
+            sfields = sfields_prefix(sfields, group_start)
+            continue
+        }
         member_end_line = current_token_end_line(parser)
         for i in range(group_start, len(sfields)) {
             sfields[i].type_name = type_name

@@ -23,6 +23,7 @@ typedef struct {
     Arena *arena;
     Token current_token;
     Token peek_token;
+    Token previous_token; /* the token before current_token */
     const char *file;
     DiagnosticList *diagnostics;
     int depth;
