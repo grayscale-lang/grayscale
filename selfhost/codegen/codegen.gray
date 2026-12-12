@@ -2300,7 +2300,7 @@ fn gen_stored(generator ^CodeGen, written_type string, node ^ast.AstNode) -> str
 fn is_composite_print_type(generator ^CodeGen, type_name string) -> bool {
     if type_name == "UUID" { return false }
     if is_array_type(type_name) || is_map_type(type_name) || strings.starts_with(type_name, "^") { return true }
-    return maps.contains_key(generator^.structs, type_name) || type_name == "SourceLocation" || is_handle_type(type_name)
+    return maps.contains_key(generator^.structs, type_name) || compiler_struct_name(type_name) != "" || is_handle_type(type_name)
 }
 
 // True for the stdlib HttpResponse, written bare or through a module (`server.HttpResponse`).
@@ -2308,6 +2308,47 @@ fn is_composite_print_type(generator ^CodeGen, type_name string) -> bool {
 fn is_http_response_type(type_name string) -> bool {
     if type_name == "HttpResponse" { return true }
     return strings.ends_with(type_name, ".HttpResponse") && !strings.contains(type_name, "(")
+}
+
+// The name of a struct with visible fields that the compiler registers itself, written bare
+// or through its module (`io.FileInfo`); "" for any other type. A program's own struct of
+// the same name is found in generator^.structs first.
+fn compiler_struct_name(type_name string) -> string {
+    if strings.contains(type_name, "[") || strings.contains(type_name, "(") || strings.starts_with(type_name, "^") { return "" }
+    mut bare_name = type_name
+    if strings.contains(bare_name, ".") { bare_name = strings.slice(bare_name, strings.last_index_of(bare_name, ".") + 1, len(bare_name)) }
+    if arrays.contains({"SourceLocation", "ExecResult", "FileInfo", "HttpRequest", "HttpResponse"}, bare_name) { return bare_name }
+    return ""
+}
+
+// The C field names and types of a compiler_struct_name, in declaration order.
+fn compiler_struct_fields(struct_name string) -> ([string], [string]) {
+    mut names [string] = {}
+    mut field_types [string] = {}
+    when struct_name {
+        is "SourceLocation" {
+            names = {"file", "line", "column"}
+            field_types = {"string", "i64", "i64"}
+        }
+        is "ExecResult" {
+            names = {"exit_code", "_gray_stdout", "_gray_stderr", "signal"}
+            field_types = {"i64", "string", "string", "i64"}
+        }
+        is "FileInfo" {
+            names = {"size", "mode", "mod_time", "is_dir", "is_file", "is_symlink"}
+            field_types = {"i64", "i64", "i64", "bool", "bool", "bool"}
+        }
+        is "HttpRequest" {
+            names = {"method", "path", "body", "query", "headers", "params"}
+            field_types = {"string", "string", "string", "map[string:string]", "map[string:string]", "map[string:string]"}
+        }
+        is "HttpResponse" {
+            names = {"status", "body", "headers"}
+            field_types = {"i64", "string", "map[string:string]"}
+        }
+        default {}
+    }
+    return names, field_types
 }
 
 // The runtime handle types, which print as an empty struct.
@@ -2353,7 +2394,7 @@ fn value_print(generator ^CodeGen, value string, written_name string, stream str
     if strings.starts_with(type_name, "^") {
         return "if ((${value}) == NULL) {\ngray_out_printf(${stream}, \"nil\");\n} else {\ngray_out_printf(${stream}, \"0x%\" PRIxPTR, (uintptr_t)(${value}));\n}\n"
     }
-    if maps.contains_key(generator^.structs, type_name) || type_name == "SourceLocation" || type_name == "UUID" || is_handle_type(type_name) { return struct_print(generator, value, type_name, stream) }
+    if maps.contains_key(generator^.structs, type_name) || compiler_struct_name(type_name) != "" || type_name == "UUID" || is_handle_type(type_name) { return struct_print(generator, value, type_name, stream) }
     return "gray_out_printf(${stream}, \"%lld\", (long long)(${value}));\n"
 }
 
@@ -2390,14 +2431,17 @@ fn struct_print(generator ^CodeGen, value string, type_name string, stream strin
             arrays.append(names, declared.name)
             arrays.append(field_types, declared.type_name)
         }
-    } or type_name == "SourceLocation" {
-        names = {"file", "line", "column"}
-        field_types = {"string", "i64", "i64"}
+    } or compiler_struct_name(type_name) != "" {
+        builtin_names, builtin_types = compiler_struct_fields(compiler_struct_name(type_name))
+        names = builtin_names
+        field_types = builtin_types
     } or type_name == "Builder" {
         _ = arrays.remove_last(generator^.printing)
         return "gray_out_printf(${stream}, \"Builder{\\\"%.*s\\\"}\", (${value}) ? (int)(${value})->len : 0, (${value}) ? (${value})->data : \"\");\n"
     }
-    mut text = "gray_out_printf(${stream}, \"${display_type_name(generator, type_name)}{\");\n"
+    mut shown_type = display_type_name(generator, type_name)
+    if !maps.contains_key(generator^.structs, type_name) && compiler_struct_name(type_name) != "" { shown_type = compiler_struct_name(type_name) }
+    mut text = "gray_out_printf(${stream}, \"${shown_type}{\");\n"
     for i in range(0, len(names)) {
         if i > 0 { text = "${text}gray_out_printf(${stream}, \", \");\n" }
         // a field named like a C keyword is spelled `_gray_NAME` in C and printed by its own name

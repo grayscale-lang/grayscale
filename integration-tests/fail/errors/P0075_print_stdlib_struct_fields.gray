@@ -1,0 +1,31 @@
+/*
+ * Output Test: println writes every field of the structs the compiler provides.
+ * The assert fails the run so the printed line can be matched.
+ */
+// expect-contains: {All{result: ExecResult{exit_code: 0, stdout: "", stderr: "", signal: 0}, info: FileInfo{size: 0, mode: 0, mod_time: 0, is_dir: false, is_file: false, is_symlink: false}, request: HttpRequest{method: "", path: "", body: "", query: {:}, headers: {:}, params: {:}}, response: HttpResponse{status: 0, body: "", headers: {:}}}}
+
+import @os, @io, @server
+
+const All struct {
+    result os.ExecResult
+    info io.FileInfo
+    request server.HttpRequest
+    response server.HttpResponse
+}
+
+do main() {
+    mut all All
+    mut list [All] = {all}
+    println(list)
+
+    mut result os.ExecResult
+    println(result)
+    mut info io.FileInfo
+    println(info)
+    mut request server.HttpRequest
+    println(request)
+    mut response server.HttpResponse
+    println(response)
+
+    assert(false, "printed")
+}

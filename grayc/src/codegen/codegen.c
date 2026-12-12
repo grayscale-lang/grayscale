@@ -6012,6 +6012,32 @@ static AstNode *find_struct_declaration(CodeGen *codegen, const char *name) {
     return NULL;
 }
 
+/* Structs with visible fields that the compiler registers itself; the
+ * typechecker registers the same fields in the same order. */
+#define COMPILER_STRUCT_MAX_FIELDS 6
+typedef struct {
+    const char *name;
+    const char *field_names[COMPILER_STRUCT_MAX_FIELDS];
+    const char *field_types[COMPILER_STRUCT_MAX_FIELDS];
+} CompilerStruct;
+
+static const CompilerStruct compiler_structs[] = {
+    {"SourceLocation", {"file", "line", "column"}, {"string", "i64", "i64"}},
+    {"ExecResult", {"exit_code", "stdout", "stderr", "signal"}, {"i64", "string", "string", "i64"}},
+    {"FileInfo", {"size", "mode", "mod_time", "is_dir", "is_file", "is_symlink"},
+                 {"i64", "i64", "i64", "bool", "bool", "bool"}},
+    {"HttpRequest", {"method", "path", "body", "query", "headers", "params"},
+                    {"string", "string", "string", "map[string:string]", "map[string:string]", "map[string:string]"}},
+    {"HttpResponse", {"status", "body", "headers"}, {"i64", "string", "map[string:string]"}},
+};
+
+static const CompilerStruct *find_compiler_struct(const char *name) {
+    for (size_t i = 0; i < sizeof(compiler_structs) / sizeof(compiler_structs[0]); i++) {
+        if (strcmp(compiler_structs[i].name, name) == 0) return &compiler_structs[i];
+    }
+    return NULL;
+}
+
 /* Emit C statements that print the value of c_expr (of type t) to stream.
  * stream is "stdout", "stderr", or the address of a GrayFmtOut, which
  * collects the text for string interpolation. Handles all types recursively. */
@@ -6269,22 +6295,27 @@ static void emit_value_print(CodeGen *codegen, const char *c_expression, GrayTyp
                 }
                 emit_value_print(codegen, field_expression, field_graytype, stream, true);
             }
-        } else if (struct_name && strcmp(struct_name, "SourceLocation") == 0) {
-            /* Compiler-registered struct with no AST declaration: its fields
-             * are known but find_struct_declaration() returns NULL, so walk
-             * them explicitly instead of emitting an empty SourceLocation{}. */
-            const char *source_location_names[3] = { "file", "line", "column" };
-            const char *source_location_types[3] = { "string", "i64", "i64" };
-            for (int i = 0; i < 3; i++) {
+        } else if (struct_name && find_compiler_struct(struct_name)) {
+            /* No AST declaration to walk, so the fields come from the table. */
+            const CompilerStruct *compiler_struct = find_compiler_struct(struct_name);
+            for (int i = 0; i < COMPILER_STRUCT_MAX_FIELDS && compiler_struct->field_names[i]; i++) {
                 if (i > 0) {
                     emit_indent(codegen);
                     emit_formatted(codegen, "gray_out_printf(%s, \", \");\n", stream);
                 }
                 emit_indent(codegen);
-                emit_formatted(codegen, "gray_out_printf(%s, \"%s: \");\n", stream, source_location_names[i]);
+                emit_formatted(codegen, "gray_out_printf(%s, \"%s: \");\n", stream, compiler_struct->field_names[i]);
                 char field_expression[MESSAGE_BUFFER_SIZE];
-                snprintf(field_expression, sizeof(field_expression), "(%s).%s", c_expression, source_location_names[i]);
-                emit_value_print(codegen, field_expression, type_from_name(source_location_types[i]), stream, true);
+                snprintf(field_expression, sizeof(field_expression), "(%s).%s", c_expression,
+                         sanitize_name(compiler_struct->field_names[i]));
+                GrayType *field_type = type_from_name(compiler_struct->field_types[i]);
+                if (print_operand_is_composite(field_type)) {
+                    int field_unique_id = gray_print_unique_id++;
+                    emit_indent(codegen);
+                    emit_formatted(codegen, "__auto_type _gray_pv%d = %s;\n", field_unique_id, field_expression);
+                    snprintf(field_expression, sizeof(field_expression), "_gray_pv%d", field_unique_id);
+                }
+                emit_value_print(codegen, field_expression, field_type, stream, true);
             }
         } else if (struct_name && strcmp(struct_name, "Builder") == 0) {
             /* A builder handle has no declared fields; show what it holds. */
