@@ -5766,21 +5766,12 @@ Output includes Grayscale version, commit hash, OS, CPU, RAM, C compiler version
 Check for updates and upgrade to a newer version.
 
 ```
-gray update [flags]
-```
-
-| Flag | Description |
-|------|-------------|
-| `--pre` | Install the latest pre-release (alpha/beta/rc) instead of latest stable. |
-
-```bash
 gray update
-gray update --pre
 ```
 
 ### 13.12 `gray install`
 
-Install a specific Grayscale version by exact semver, replacing the current installation. Supports downgrades and pre-release tags.
+Install a specific Grayscale version by exact semver, replacing the current installation. Supports downgrades.
 
 ```
 gray install <version>

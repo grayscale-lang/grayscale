@@ -238,7 +238,7 @@ do build_commands() -> [CommandSpec] {
     mut update CommandSpec = new_command("update", "", "Check for updates and upgrade Grayscale", args_text.LONG_UPDATE, .NO_ARGS_UNLESS_CONFIRM)
     mut confirm_flag FlagSpec = bool_flag("confirm", "", "")
     confirm_flag.hidden = true
-    update.flags = {confirm_flag, bool_flag("pre", "", "Install the latest pre-release (alpha/beta/rc) instead of the latest stable")}
+    update.flags = {confirm_flag}
     arrays.append(commands, update)
 
     arrays.append(commands, new_command("verify", "", "Run the built-in language verification test suite", args_text.LONG_VERIFY, .NO_ARGS))

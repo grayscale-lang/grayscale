@@ -32,7 +32,6 @@ const ReleaseAsset struct {
 const Release struct {
     tag_name string
     body string
-    prerelease bool
     assets [ReleaseAsset]
 }
 
@@ -134,7 +133,7 @@ do http_get(url string, timeout_seconds i64) -> (string, Error) {
 // fetch_latest_release fetches the latest release and rejects legacy
 // (pre-Grayscale) releases that lack the expected tag prefix.
 do fetch_latest_release(timeout_seconds i64) -> (Release, Error) {
-    none Release = Release{tag_name: "", body: "", prerelease: false, assets: {}}
+    none Release = Release{tag_name: "", body: "", assets: {}}
     body, get_err = http_get(LATEST_RELEASE_URL, timeout_seconds)
     if get_err != nil {
         return none, get_err
@@ -174,33 +173,17 @@ do fetch_all_releases(timeout_seconds i64) -> ([Release], Error) {
 // releases newest first, so it is the first one.
 do pick_newest(releases [Release]) -> (Release, bool) {
     if len(releases) == 0 {
-        return Release{tag_name: "", body: "", prerelease: false, assets: {}}, false
+        return Release{tag_name: "", body: "", assets: {}}, false
     }
     return releases[0], true
 }
 
-// pick_latest_stable is the highest-versioned release that is not a pre-release.
+// pick_latest_stable is the highest-versioned numbered release.
 do pick_latest_stable(releases [Release]) -> (Release, bool) {
-    mut best Release = Release{tag_name: "", body: "", prerelease: false, assets: {}}
+    mut best Release = Release{tag_name: "", body: "", assets: {}}
     mut found bool = false
     for_each release in releases {
-        if release.prerelease || !strings.starts_with(release.tag_name, versions.RELEASE_TAG_PREFIX) {
-            continue
-        }
-        if !found || versions.compare_semver(release.tag_name, best.tag_name) > 0 {
-            best = release
-            found = true
-        }
-    }
-    return best, found
-}
-
-// pick_latest_prerelease is the highest-versioned pre-release.
-do pick_latest_prerelease(releases [Release]) -> (Release, bool) {
-    mut best Release = Release{tag_name: "", body: "", prerelease: false, assets: {}}
-    mut found bool = false
-    for_each release in releases {
-        if !release.prerelease {
+        if !strings.starts_with(release.tag_name, versions.RELEASE_TAG_PREFIX) {
             continue
         }
         if !found || versions.compare_semver(release.tag_name, best.tag_name) > 0 {

@@ -24,11 +24,7 @@ Examples:
   gray check ./...           Check every directory under the current one
   gray check src --json      Report diagnostics as JSON`
 
-const LONG_UPDATE string = `Check for updates and upgrade Grayscale.
-
-Without flags, installs the latest stable release and prints a note if a newer pre-release is available.
-
-With --pre, installs the latest pre-release (alpha, beta, or rc).`
+const LONG_UPDATE string = `Check for updates and upgrade Grayscale to the latest release.`
 
 const LONG_NEW string = `Scaffold a new Grayscale project with templates.
 
@@ -156,7 +152,7 @@ const LONG_VERSION string = `Print the installed Grayscale version, commit, and 
 Example:
   gray version`
 
-const LONG_INSTALL string = `Install a specific Grayscale version by exact semver, replacing the current install. Downgrades and pre-release versions are supported.
+const LONG_INSTALL string = `Install a specific Grayscale version by exact semver, replacing the current install. Downgrades are supported.
 
 Examples:
   gray install "grayscale: v0.11.5"

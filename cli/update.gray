@@ -313,14 +313,12 @@ do platform_asset_url(release releases.Release) -> (string, string) {
 }
 
 // print_update_status prints the Installed, Latest release (when it is an
-// experimental build), Latest stable and Latest pre-release block (the last
-// two only on non-experimental builds) in the column
-// layout of gray version, with a yellow arrow on whichever channel line is newer than the installed build.
-do print_update_status(version_info versions.VersionInfo, latest_stable string, latest_pre string, latest_newest string) {
+// experimental build) and Latest stable (only on non-experimental builds)
+// block in the column layout of gray version, with a yellow arrow on whichever
+// line is newer than the installed build.
+do print_update_status(version_info versions.VersionInfo, latest_stable string, latest_newest string) {
     mut channel_note string = ""
-    if version_info.channel == "pre-release" {
-        channel_note = "  (pre-release)"
-    } or version_info.channel == "dev" {
+    if version_info.channel == "dev" {
         channel_note = "  (dev build)"
     } or version_info.channel == "stable" {
         channel_note = "  (stable)"
@@ -351,16 +349,6 @@ do print_update_status(version_info versions.VersionInfo, latest_stable string, 
         }
         println("Latest stable:       ${latest_stable}${note}")
     }
-    if latest_pre != "" {
-        comparison i64 = versions.compare_semver(latest_pre, version.VERSION)
-        mut note string = ""
-        if comparison > 0 {
-            note = "  ${YELLOW}← run 'gray update --pre'${RESET}"
-        } or comparison == 0 {
-            note = "  ${YELLOW}← up to date${RESET}"
-        }
-        println("Latest pre-release:  ${latest_pre}${note}")
-    }
 }
 
 // confirmed asks a yes/no question and reads the answer from stdin.
@@ -385,10 +373,9 @@ do prompt_and_verify() {
     }
 }
 
-// run_update is gray update. pre opts into the latest pre-release (alpha, beta
-// or rc) rather than the latest stable. confirm with a URL is the sudo re-exec
-// path and skips all discovery.
-do run_update(confirm bool, url string, pre bool) -> i64 {
+// run_update is gray update. confirm with a URL is the sudo re-exec path and
+// skips all discovery.
+do run_update(confirm bool, url string) -> i64 {
     if confirm {
         println("Installing update...")
         install_err Error = download_and_install(url)
@@ -411,73 +398,36 @@ do run_update(confirm bool, url string, pre bool) -> i64 {
     }
 
     latest_stable, has_stable = releases.pick_latest_stable(all_releases)
-    latest_pre, has_pre = releases.pick_latest_prerelease(all_releases)
-    latest_newest, has_newest = releases.pick_newest(all_releases)
+    target, has_newest = releases.pick_newest(all_releases)
     mut latest_stable_tag string = ""
-    mut latest_pre_tag string = ""
     if has_stable {
         latest_stable_tag = latest_stable.tag_name
     }
-    if has_pre {
-        latest_pre_tag = latest_pre.tag_name
-    }
 
     version_info versions.VersionInfo = versions.version_info(version.VERSION)
-    print_update_status(version_info, latest_stable_tag, latest_pre_tag, latest_newest.tag_name)
+    print_update_status(version_info, latest_stable_tag, target.tag_name)
 
     // Cache the latest stable so the startup check can skip a network hop.
     if latest_stable_tag != "" {
         releases.remember_latest_stable(latest_stable_tag)
     }
 
-    // Pre-release installs require --pre to advance. A bare update refuses
-    // rather than silently downgrading to stable or auto-tracking the
-    // pre-release channel: either would surprise the user.
-    if version_info.channel == "pre-release" && !pre {
-        println("\nYou're on a pre-release. 'gray update' only advances stable installs.")
-        println("  • Newer pre-release:   gray update --pre")
-        if latest_stable_tag != "" {
-            println("  • Switch to stable:    gray install ${strings.remove_prefix(latest_stable_tag, "v")}")
-        }
+    if !has_newest {
+        println("\nNo releases are currently published.")
         return 0
-    }
-
-    // Resolve the target for the channel being advanced.
-    mut target releases.Release = latest_newest
-    if pre {
-        target = latest_pre
-        if !has_pre {
-            println("\nNo pre-releases are currently published.")
-            return 0
-        }
-    } otherwise {
-        if !has_newest {
-            println("\nNo releases are currently published.")
-            return 0
-        }
     }
 
     comparison i64 = versions.compare_release_versions(target.tag_name, version.VERSION)
     if comparison == 0 {
-        if pre {
-            println("\nYou're on the latest pre-release.")
-        } otherwise {
-            println("\nYou're on the latest release.")
-        }
+        println("\nYou're on the latest release.")
         return 0
     }
     if comparison < 0 {
-        mut label string = "release"
-        if pre {
-            label = "pre-release"
-        }
-        println("\nYour version (${version.VERSION}) is already newer than the latest ${label}.")
+        println("\nYour version (${version.VERSION}) is already newer than the latest release.")
         return 0
     }
 
-    if pre {
-        println("\n${YELLOW}Installing pre-release ${target.tag_name} — may contain breaking changes, not recommended for production.${RESET}")
-    } or strings.starts_with(target.tag_name, versions.EXPERIMENTAL_TAG_PREFIX) {
+    if strings.starts_with(target.tag_name, versions.EXPERIMENTAL_TAG_PREFIX) {
         println("\nUpdating from ${version.VERSION} -> ${target.tag_name}")
     } otherwise {
         in_range [releases.Release] = releases.releases_in_range(all_releases, version.VERSION, target.tag_name)
@@ -511,11 +461,7 @@ do run_update(confirm bool, url string, pre bool) -> i64 {
     }
 
     println("\n${BOLD}${target.tag_name}${RESET}")
-    if pre {
-        println("\nSuccessfully installed pre-release!")
-    } otherwise {
-        println("\nSuccessfully updated!")
-    }
+    println("\nSuccessfully updated!")
     println("Restart your terminal or run `gray version` to verify.")
     prompt_and_verify()
     return 0
@@ -531,7 +477,7 @@ do is_alphanumeric_char(c char) -> bool {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
-// skip_label returns the index after a '-' or '+' suffix that starts at from:
+// skip_label returns the index after a '+' suffix that starts at from:
 // an alphanumeric, then alphanumerics, dots and hyphens. It returns -1 when the
 // suffix is malformed.
 do skip_label(text string, from i64) -> i64 {
@@ -546,8 +492,8 @@ do skip_label(text string, from i64) -> i64 {
 }
 
 // is_exact_semver reports whether text is a fully qualified semver such as
-// "v0.11.5" or "0.12.0-beta.1+build": three numbers, an optional pre-release
-// and optional build metadata. Partial versions like "2.5" are not.
+// "v0.11.5" or "0.12.0+build": three numbers and optional build metadata.
+// Partial versions like "2.5" are not.
 do is_exact_semver(text string) -> bool {
     mut index i64 = 0
     if strings.starts_with(text, "v") {
@@ -566,12 +512,6 @@ do is_exact_semver(text string) -> bool {
             index = index + 1
         }
     }
-    if index < len(text) && text[index] == '-' {
-        index = skip_label(text, index + 1)
-        if index < 0 {
-            return false
-        }
-    }
     if index < len(text) && text[index] == '+' {
         index = skip_label(text, index + 1)
         if index < 0 {
@@ -579,12 +519,6 @@ do is_exact_semver(text string) -> bool {
         }
     }
     return index == len(text)
-}
-
-// NearbyVersion is a release tag for the "not found" suggestions.
-const NearbyVersion struct {
-    tag string
-    pre bool
 }
 
 // run_install is gray install: it installs an exact version, replacing the
@@ -597,7 +531,7 @@ do run_install(requested string) -> i64 {
         return 1
     }
     if !is_exact_semver(version_text) {
-        eprintln("error: '${version_text}' is not a fully-qualified semver\ngray install requires an exact version like \"grayscale: v0.11.5\" or \"grayscale: v0.12.0-beta.1\"\npartial versions, ranges, and shorthand are not accepted")
+        eprintln("error: '${version_text}' is not a fully-qualified semver\ngray install requires an exact version like \"grayscale: v0.11.5\"\npartial versions, ranges, and shorthand are not accepted")
         return 1
     }
 
@@ -611,7 +545,7 @@ do run_install(requested string) -> i64 {
     }
 
     wanted string = normalize_tag(version_text)
-    mut target releases.Release = releases.Release{tag_name: "", body: "", prerelease: false, assets: {}}
+    mut target releases.Release = releases.Release{tag_name: "", body: "", assets: {}}
     mut found bool = false
     for_each release in all_releases {
         if !found && normalize_tag(release.tag_name) == wanted {
@@ -631,10 +565,6 @@ do run_install(requested string) -> i64 {
     } or comparison == 0 {
         println("\nYou're already on ${target.tag_name}.")
         return 0
-    }
-
-    if target.prerelease {
-        println("\n${YELLOW}Installing pre-release ${target.tag_name} — may contain breaking changes, not recommended for production.${RESET}")
     }
 
     name, download_url = platform_asset_url(target)
@@ -661,15 +591,15 @@ do run_install(requested string) -> i64 {
 // highest releases to retry with.
 do not_found_message(requested string, all_releases [releases.Release]) -> string {
     mut message string = "error: version '${requested}' was not found in the release list"
-    mut all [NearbyVersion] = {}
+    mut all [string] = {}
     for_each release in all_releases {
-        arrays.append(all, NearbyVersion{tag: release.tag_name, pre: release.prerelease})
+        arrays.append(all, release.tag_name)
     }
     // Sort descending by semver.
     for first in range(0, len(all)) {
         for second in range(first + 1, len(all)) {
-            if versions.compare_semver(all[second].tag, all[first].tag) > 0 {
-                swapped NearbyVersion = all[first]
+            if versions.compare_semver(all[second], all[first]) > 0 {
+                swapped string = all[first]
                 all[first] = all[second]
                 all[second] = swapped
             }
@@ -682,11 +612,7 @@ do not_found_message(requested string, all_releases [releases.Release]) -> strin
     if shown > 0 {
         message = message + "\n\nNearby available versions:"
         for index in range(0, shown) {
-            mut label string = ""
-            if all[index].pre {
-                label = " (pre-release)"
-            }
-            message = message + "\n  ${all[index].tag}${label}"
+            message = message + "\n  ${all[index]}"
         }
     }
     return message

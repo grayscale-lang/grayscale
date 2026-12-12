@@ -75,7 +75,7 @@ do run_command(invocation args.Invocation, defines [string]) -> i64 {
             return man.run_man(invocation)
         }
         is "update" {
-            return update.run_update(commands.flag_is_set(invocation, "confirm"), first_positional(invocation), commands.flag_is_set(invocation, "pre"))
+            return update.run_update(commands.flag_is_set(invocation, "confirm"), first_positional(invocation))
         }
         is "install" {
             return update.run_install(invocation.positional[0])

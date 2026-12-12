@@ -37,9 +37,6 @@ do architecture_name() -> string {
 
 // channel_tag is the note after the installed version.
 do channel_tag(channel string) -> string {
-    if channel == "pre-release" {
-        return "  (pre-release)"
-    }
     if channel == "dev" {
         return "  (dev build)"
     }
@@ -68,8 +65,7 @@ do experimental_release_text() -> string {
 }
 
 // version_text is the output of gray version: the installed version, then the
-// newest stable and pre-release when GitHub can be reached or a cached stable
-// is known.
+// newest stable when GitHub can be reached or a cached one is known.
 do version_text() -> string {
     info versions.VersionInfo = versions.version_info(version.VERSION)
     mut text string = "\x1b[1mInstalled:\x1b[0m           ${info.display}${channel_tag(info.channel)}\n"
@@ -83,21 +79,11 @@ do version_text() -> string {
     }
 
     mut latest_stable string = ""
-    mut latest_pre string = ""
     all, fetch_err = releases.fetch_all_releases(releases.CHECK_TIMEOUT_SECONDS)
     if fetch_err == nil {
         stable, has_stable = releases.pick_latest_stable(all)
         if has_stable {
             latest_stable = stable.tag_name
-        }
-        for_each release in all {
-            // Unlike pick_latest_prerelease, legacy (pre-Grayscale) tags are skipped.
-            if !release.prerelease || !strings.starts_with(release.tag_name, versions.RELEASE_TAG_PREFIX) {
-                continue
-            }
-            if latest_pre == "" || versions.compare_semver(release.tag_name, latest_pre) > 0 {
-                latest_pre = release.tag_name
-            }
         }
         if latest_stable != "" {
             releases.remember_latest_stable(latest_stable)
@@ -112,13 +98,6 @@ do version_text() -> string {
         text = text + "Latest stable:       ${latest_stable}"
         if versions.compare_semver(latest_stable, version.VERSION) > 0 {
             text = text + "  \x1b[33m← run 'gray update'\x1b[0m"
-        }
-        text = text + "\n"
-    }
-    if latest_pre != "" {
-        text = text + "Latest pre-release:  ${latest_pre}"
-        if versions.compare_semver(latest_pre, version.VERSION) > 0 {
-            text = text + "  \x1b[33m← run 'gray update --pre'\x1b[0m"
         }
         text = text + "\n"
     }
