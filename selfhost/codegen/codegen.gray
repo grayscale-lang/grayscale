@@ -2310,13 +2310,18 @@ fn is_http_response_type(type_name string) -> bool {
     return strings.ends_with(type_name, ".HttpResponse") && !strings.contains(type_name, "(")
 }
 
+// A type written through its module (`sync.Mutex`) as its bare name. A container or pointer
+// spelling is returned unchanged.
+fn unqualified_type_name(type_name string) -> string {
+    if !strings.contains(type_name, ".") || strings.contains(type_name, "[") || strings.contains(type_name, "(") || strings.starts_with(type_name, "^") { return type_name }
+    return strings.slice(type_name, strings.last_index_of(type_name, ".") + 1, len(type_name))
+}
+
 // The name of a struct with visible fields that the compiler registers itself, written bare
 // or through its module (`io.FileInfo`); "" for any other type. A program's own struct of
 // the same name is found in generator^.structs first.
 fn compiler_struct_name(type_name string) -> string {
-    if strings.contains(type_name, "[") || strings.contains(type_name, "(") || strings.starts_with(type_name, "^") { return "" }
-    mut bare_name = type_name
-    if strings.contains(bare_name, ".") { bare_name = strings.slice(bare_name, strings.last_index_of(bare_name, ".") + 1, len(bare_name)) }
+    bare_name = unqualified_type_name(type_name)
     if arrays.contains({"SourceLocation", "ExecResult", "FileInfo", "HttpRequest", "HttpResponse"}, bare_name) { return bare_name }
     return ""
 }
@@ -2359,7 +2364,10 @@ fn is_handle_type(type_name string) -> bool {
 // C statements writing `value` (a C expression of Grayscale type `type_name`)
 // to `stream`.
 fn value_print(generator ^CodeGen, value string, written_name string, stream string, in_container bool) -> string {
-    type_name = eff(generator, written_name)
+    mut type_name = eff(generator, written_name)
+    // A struct field keeps the spelling it was declared with, so `sync.Mutex` arrives qualified
+    bare_name = unqualified_type_name(type_name)
+    if !maps.contains_key(generator^.structs, type_name) && (bare_name == "UUID" || is_handle_type(bare_name)) { type_name = bare_name }
     if type_name == "" || type_name == "unknown" { return "gray_out_printf(${stream}, \"%lld\", (long long)(${value}));\n" }
     if is_wide_name(type_name) {
         return "{ GrayString _bs = ${wide_prefix(type_name)}_to_string(gray_default_arena, ${value}); gray_out_printf(${stream}, \"%.*s\", (int)_bs.len, _bs.data); }\n"

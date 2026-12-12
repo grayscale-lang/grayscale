@@ -1,16 +1,29 @@
 /*
- * Output Test: println writes every field of the structs the compiler provides.
+ * Output Test: println writes every field of the structs the compiler provides,
+ * and every other provided type nested in a struct.
  * The assert fails the run so the printed line can be matched.
  */
-// expect-contains: {All{result: ExecResult{exit_code: 0, stdout: "", stderr: "", signal: 0}, info: FileInfo{size: 0, mode: 0, mod_time: 0, is_dir: false, is_file: false, is_symlink: false}, request: HttpRequest{method: "", path: "", body: "", query: {:}, headers: {:}, params: {:}}, response: HttpResponse{status: 0, body: "", headers: {:}}}}
+// expect-contains: {All{result: ExecResult{exit_code: 0, stdout: "", stderr: "", signal: 0}, info: FileInfo{size: 0, mode: 0, mod_time: 0, is_dir: false, is_file: false, is_symlink: false}, request: HttpRequest{method: "", path: "", body: "", query: {:}, headers: {:}, params: {:}}, response: HttpResponse{status: 0, body: "", headers: {:}}, id: UUID{}, socket: Socket{}, listener: Listener{}, thread: Thread{}, mutex: Mutex{}, spin_lock: SpinLock{}, channel: Channel{}, arena: Arena{}, database: Database{}, router: Router{}, builder: Builder{""}, mutexes: {}}}
 
-import @os, @io, @server
+import @os, @io, @server, @uuid, @net, @threads, @sync, @atomic, @channels, @mem, @sqlite, @strings
 
 const All struct {
     result os.ExecResult
     info io.FileInfo
     request server.HttpRequest
     response server.HttpResponse
+    id uuid.UUID
+    socket net.Socket
+    listener net.Listener
+    thread threads.Thread
+    mutex sync.Mutex
+    spin_lock atomic.SpinLock
+    channel channels.Channel
+    arena mem.Arena
+    database sqlite.Database
+    router server.Router
+    builder strings.Builder
+    mutexes [sync.Mutex]
 }
 
 do main() {
