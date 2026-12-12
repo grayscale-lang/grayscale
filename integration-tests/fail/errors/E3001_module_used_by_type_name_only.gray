@@ -1,0 +1,22 @@
+/*
+ * Error Test: E3001 - naming a module's type counts as using the module
+ */
+// expect-error: E3001
+// expect-not: W1002
+
+import @os, @io, @server, @uuid
+
+const Holder struct {
+    info io.FileInfo
+}
+
+do show(request server.HttpRequest) {
+    println(request.path)
+}
+
+do main() {
+    mut results [os.ExecResult] = {}
+    mut id uuid.UUID
+    mut wrong i64 = "not a number"
+    println("${len(results)} ${wrong}")
+}

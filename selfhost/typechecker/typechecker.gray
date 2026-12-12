@@ -14384,7 +14384,7 @@ fn mark_written_type_module_used(checker ^TypeChecker, type_name string) {
         for_each component_name in components.names { mark_written_type_module_used(checker, component_name) }
         return
     }
-    mark_type_module_used(checker, type_name)
+    mark_type_module_used(checker, strip_stdlib_qualifiers(checker, type_name))
 }
 
 // The type a call through a func-typed struct field produces: the first return type of the field's
