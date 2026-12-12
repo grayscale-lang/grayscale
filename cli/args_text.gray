@@ -147,7 +147,7 @@ const LONG_VERIFY string = `Compile and run the built-in language verification p
 Example:
   gray verify`
 
-const LONG_VERSION string = `Print the installed Grayscale version, commit, and build time, and the latest stable release.
+const LONG_VERSION string = `Print the installed Grayscale version, commit, and build time, and the latest release.
 
 Example:
   gray version`

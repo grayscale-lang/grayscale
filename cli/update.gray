@@ -312,11 +312,9 @@ do platform_asset_url(release releases.Release) -> (string, string) {
     return name, ""
 }
 
-// print_update_status prints the Installed, Latest release (when it is an
-// experimental build) and Latest stable (only on non-experimental builds)
-// block in the column layout of gray version, with a yellow arrow on whichever
-// line is newer than the installed build.
-do print_update_status(version_info versions.VersionInfo, latest_stable string, latest_newest string) {
+// print_update_status prints the Installed and Latest block in the column
+// layout of gray version.
+do print_update_status(version_info versions.VersionInfo, latest string) {
     mut channel_note string = ""
     if version_info.channel == "dev" {
         channel_note = "  (dev build)"
@@ -327,27 +325,8 @@ do print_update_status(version_info versions.VersionInfo, latest_stable string, 
     }
     println("${BOLD}Installed:${RESET}           ${version_info.display}${channel_note}")
 
-    if strings.starts_with(latest_newest, versions.EXPERIMENTAL_TAG_PREFIX) {
-        mut note string = ""
-        if versions.compare_release_versions(latest_newest, version.VERSION) > 0 {
-            note = "  ${YELLOW}← update available${RESET}"
-        } otherwise {
-            note = "  ${YELLOW}← up to date${RESET}"
-        }
-        println("Latest release:      ${latest_newest}${note}")
-    }
-    if version_info.channel == "experimental" {
-        return
-    }
-    if latest_stable != "" {
-        comparison i64 = versions.compare_semver(latest_stable, version.VERSION)
-        mut note string = ""
-        if comparison > 0 {
-            note = "  ${YELLOW}← update available${RESET}"
-        } or comparison == 0 {
-            note = "  ${YELLOW}← up to date${RESET}"
-        }
-        println("Latest stable:       ${latest_stable}${note}")
+    if latest != "" {
+        println(info.latest_release_line(latest, version_info.display, "update available"))
     }
 }
 
@@ -397,19 +376,14 @@ do run_update(confirm bool, url string) -> i64 {
         return 1
     }
 
-    latest_stable, has_stable = releases.pick_latest_stable(all_releases)
     target, has_newest = releases.pick_newest(all_releases)
-    mut latest_stable_tag string = ""
-    if has_stable {
-        latest_stable_tag = latest_stable.tag_name
-    }
 
     version_info versions.VersionInfo = versions.version_info(version.VERSION)
-    print_update_status(version_info, latest_stable_tag, target.tag_name)
+    print_update_status(version_info, target.tag_name)
 
-    // Cache the latest stable so the startup check can skip a network hop.
-    if latest_stable_tag != "" {
-        releases.remember_latest_stable(latest_stable_tag)
+    // Cache the latest release so the startup check can skip a network hop.
+    if has_newest {
+        releases.remember_latest_release(target.tag_name)
     }
 
     if !has_newest {
@@ -417,7 +391,7 @@ do run_update(confirm bool, url string) -> i64 {
         return 0
     }
 
-    comparison i64 = versions.compare_release_versions(target.tag_name, version.VERSION)
+    comparison i64 = versions.compare_release_versions(target.tag_name, version_info.display)
     if comparison == 0 {
         println("\nYou're on the latest release.")
         return 0

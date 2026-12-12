@@ -94,8 +94,8 @@ do write_update_state(state UpdateState) {
     }
 }
 
-// remember_latest_stable records tag as the latest stable release, checked today.
-do remember_latest_stable(tag string) {
+// remember_latest_release records tag as the latest release, checked today.
+do remember_latest_release(tag string) {
     write_update_state(UpdateState{last_check: time.date(time.now()), latest_version: tag})
 }
 
@@ -176,22 +176,6 @@ do pick_newest(releases [Release]) -> (Release, bool) {
         return Release{tag_name: "", body: "", assets: {}}, false
     }
     return releases[0], true
-}
-
-// pick_latest_stable is the highest-versioned numbered release.
-do pick_latest_stable(releases [Release]) -> (Release, bool) {
-    mut best Release = Release{tag_name: "", body: "", assets: {}}
-    mut found bool = false
-    for_each release in releases {
-        if !strings.starts_with(release.tag_name, versions.RELEASE_TAG_PREFIX) {
-            continue
-        }
-        if !found || versions.compare_semver(release.tag_name, best.tag_name) > 0 {
-            best = release
-            found = true
-        }
-    }
-    return best, found
 }
 
 // releases_in_range keeps the releases after current_version and up to
@@ -305,7 +289,7 @@ do check_for_update(version string) {
         }
         return
     }
-    remember_latest_stable(release.tag_name)
+    remember_latest_release(release.tag_name)
     announce_update(version, release.tag_name)
 }
 

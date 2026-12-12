@@ -134,10 +134,13 @@ do version_info(version string) -> VersionInfo {
         info.commit = describe.commit
         info.dirty = describe.dirty
         info.display = strings.slice(version, 0, describe.start)
+    } or strings.ends_with(version, "-dirty") {
+        info.dirty = true
+        info.display = strings.remove_suffix(version, "-dirty")
     }
     if version == "dev" {
         info.channel = "dev"
-    } or info.commit != "" {
+    } or info.commit != "" || info.dirty {
         info.channel = "dev"
     } or strings.starts_with(info.display, EXPERIMENTAL_TAG_PREFIX) {
         info.channel = "experimental"
