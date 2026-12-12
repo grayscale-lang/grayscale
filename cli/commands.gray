@@ -1,7 +1,7 @@
 /*
  * commands.gray:  The commands that compile or check a program: gray <file>,
  * build, check and cross, with the flag handling they share. Each returns the
- * exit status; error text goes to stderr in the form the Go CLI printed it.
+ * exit status; error text goes to stderr.
  *
  * Author:  Marshall A Burns <marshallbcodes@gmail.com>
  * GitHub: @SchoolyB

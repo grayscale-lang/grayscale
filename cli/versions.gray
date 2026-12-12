@@ -100,9 +100,8 @@ do find_git_describe(text string) -> (GitDescribe, bool) {
     return GitDescribe{start: start, commits_ahead: commits_ahead, commit: commit, dirty: dirty}, true
 }
 
-// scan_integer reads the integer a text starts with, as fmt.Sscanf("%d")
-// does: an optional sign and digits, stopping at the first other character.
-// ok is false when the text does not start with an integer.
+// scan_integer reads the integer a text starts with: an optional sign and
+// digits, stopping at the first other character. ok is false when the text does not start with an integer.
 do scan_integer(text string) -> (i64, bool) {
     mut index i64 = 0
     mut negative bool = false

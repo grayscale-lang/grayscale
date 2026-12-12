@@ -41,10 +41,9 @@ do find_test_markers(src string) -> [TestMarker] {
 }
 
 // is_test_marker reports whether a trimmed line is a #test attribute or a
-// #[...] list with a test item. Like the prescan it replaces, an item counts
-// when it starts with the word test, so a malformed one such as test(5) or
-// #test reaches the compiler, and a list that does not close on the line
-// counts too.
+// #[...] list with a test item. An item counts when it starts with the word
+// test, so a malformed one such as test(5) or #test reaches the compiler, and a
+// list that does not close on the line counts too.
 do is_test_marker(trimmed string) -> bool {
     if strings.starts_with(trimmed, "#test") {
         rest string = strings.slice(trimmed, 5, len(trimmed))

@@ -13,7 +13,7 @@ import "./releases"
 import "./versions"
 import "./version"
 
-// platform_name is the operating system's name as Go spells it.
+// platform_name is the operating system's name as release asset names spell it.
 do platform_name() -> string {
     when os.current_os() {
         is .MAC_OS { return "darwin" }
@@ -23,7 +23,7 @@ do platform_name() -> string {
     }
 }
 
-// architecture_name is the CPU architecture as Go spells it.
+// architecture_name is the CPU architecture as release asset names spell it.
 do architecture_name() -> string {
     architecture string = os.arch()
     if architecture == "x86_64" {
