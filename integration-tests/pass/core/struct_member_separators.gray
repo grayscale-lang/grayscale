@@ -1,0 +1,23 @@
+/*
+ * Pass Test: ';' separates struct fields and struct functions on one line
+ */
+
+const P struct {
+    x i64; do f() -> i64 { return 1 }; do g() -> i64 { return 2 }; y i64
+    do h() -> i64 { return 3 };
+}
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    p P = P{x: 5, y: 6}
+
+    if P.f() + P.g() + P.h() == 6 && p.x + p.y == 11 {
+        println("  [PASS] ';' between struct members"); passed += 1
+    } otherwise {
+        println("  [FAIL] ';' between struct members"); failed += 1
+    }
+
+    println("Passed: ${passed}")
+    println("Failed: ${failed}")
+}

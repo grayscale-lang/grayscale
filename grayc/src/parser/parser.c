@@ -2246,17 +2246,23 @@ static AstNode *parse_return_statement(Parser *parser) {
     return node;
 }
 
+/* The line the current token ends on: a raw string can span several. */
+static int current_token_end_line(const Parser *parser) {
+    int end_line = parser->current_token.line;
+    if (parser->current_token.type == TOKEN_RAW_STRING) {
+        for (const char *cursor = parser->current_token.literal; *cursor; cursor++) {
+            if (*cursor == '\n') end_line++;
+        }
+    }
+    return end_line;
+}
+
 /* Step past the last token of a statement. The next one may not start on the
  * same line without a ';' between them. A statement that reported an error
  * may have stopped early, so it is not checked. */
 static void advance_past_statement(Parser *parser, const AstNode *statement, int errors_before) {
     Token last_token = parser->current_token;
-    int end_line = last_token.line;
-    if (last_token.type == TOKEN_RAW_STRING) {
-        for (const char *cursor = last_token.literal; *cursor; cursor++) {
-            if (*cursor == '\n') end_line++;
-        }
-    }
+    int end_line = current_token_end_line(parser);
     next_token(parser);
     if (parser->diagnostics->error_count != errors_before || last_token.type == TOKEN_SEMICOLON) return;
     if (current_token_is(parser, TOKEN_SEMICOLON) || current_token_is(parser, TOKEN_RIGHT_BRACE) ||
@@ -2972,10 +2978,9 @@ static AstNode *parse_struct_declaration(Parser *parser) {
     next_token(parser); /* skip 'struct' keyword */
     if (!expect_peek_token(parser, TOKEN_LEFT_BRACE)) return NULL;
     next_token(parser); /* skip { */
-    while (current_token_is(parser, TOKEN_SEMICOLON)) next_token(parser);
 
-    int previous_field_line = -1;
-    bool field_separated = false;
+    /* Line the last member ended on; -1 once a ';' or its E2069 accounts for it. */
+    int member_end_line = -1;
     int field_capacity = GROW_ARRAY_INITIAL_CAPACITY;
     int function_capacity = GROW_ARRAY_INITIAL_CAPACITY;
     node->data.struct_declaration.field_count = 0;
@@ -2987,6 +2992,19 @@ static AstNode *parse_struct_declaration(Parser *parser) {
     bool has_pending_deprecated = false;
     const char *pending_deprecated_message = NULL;
     while (!current_token_is(parser, TOKEN_RIGHT_BRACE) && !current_token_is(parser, TOKEN_END_OF_FILE)) {
+        /* ';' separates members on one line */
+        if (current_token_is(parser, TOKEN_SEMICOLON)) {
+            member_end_line = -1;
+            next_token(parser);
+            continue;
+        }
+        /* E2069: members on the same line must be separated by ';' */
+        if (parser->current_token.line == member_end_line) {
+            diagnostic_error_code(parser->diagnostics, "E2069",
+                parser->file, parser->current_token.line, parser->current_token.column, 0);
+        }
+        member_end_line = -1;
+
         /* A non-attribute token starts the next struct member; clear the
          * per-declaration attribute set so duplicates are scoped to one member
          * ('private' and '#test' are not real starts, so they don't reset). */
@@ -3065,6 +3083,7 @@ static AstNode *parse_struct_declaration(Parser *parser) {
                     node->data.struct_declaration.function_count, function_capacity);
                 node->data.struct_declaration.functions[node->data.struct_declaration.function_count++].function_declaration = function_declaration;
             }
+            member_end_line = current_token_end_line(parser);
             next_token(parser);
             continue;
         }
@@ -3092,6 +3111,7 @@ static AstNode *parse_struct_declaration(Parser *parser) {
                 node->data.struct_declaration.functions[function_index].function_declaration = function_declaration;
                 node->data.struct_declaration.functions[function_index].is_private = true;
             }
+            member_end_line = current_token_end_line(parser);
             next_token(parser);
             continue;
         }
@@ -3119,15 +3139,6 @@ static AstNode *parse_struct_declaration(Parser *parser) {
             has_pending_deprecated = false;
             pending_deprecated_message = NULL;
         }
-
-        /* E2069: fields on the same line must be separated by ';' */
-        if (previous_field_line >= 0 && parser->current_token.line == previous_field_line && !field_separated) {
-            diagnostic_error_message(parser->diagnostics, "E2069",
-                arena_copy_string(parser->arena,"struct fields on the same line must be separated by ';'; add ';' between them or start the next field on a new line"),
-                parser->file, parser->current_token.line, parser->current_token.column, 0);
-        }
-        field_separated = false;
-        previous_field_line = parser->current_token.line;
 
         /* Collect one or more comma-separated field names, then read the
          * shared type and backfill (mirrors the parameter grouping logic).
@@ -3177,6 +3188,7 @@ static AstNode *parse_struct_declaration(Parser *parser) {
         /* Current token is now the type; parse it and backfill all names in this group */
         const char *type_name = parse_complex_type(parser);
         if (!type_name) return NULL;
+        member_end_line = current_token_end_line(parser);
         for (int i = group_start; i < node->data.struct_declaration.field_count; i++) {
             node->data.struct_declaration.fields[i].type_name = type_name;
             node->data.struct_declaration.fields[i].default_value = NULL;
@@ -3200,6 +3212,7 @@ static AstNode *parse_struct_declaration(Parser *parser) {
                 const char *tag = parser->current_token.literal;
                 node->data.struct_declaration.fields[group_start].json_tag = tag;
             }
+            member_end_line = current_token_end_line(parser);
             next_token(parser);
         }
 
@@ -3210,17 +3223,12 @@ static AstNode *parse_struct_declaration(Parser *parser) {
             for (int i = group_start; i < node->data.struct_declaration.field_count; i++) {
                 node->data.struct_declaration.fields[i].default_value = default_value;
             }
+            member_end_line = current_token_end_line(parser);
             next_token(parser);
         }
 
         /* Skip optional trailing comma after a field type */
         if (current_token_is(parser, TOKEN_COMMA)) next_token(parser);
-
-        /* ';' separates fields on one line */
-        while (current_token_is(parser, TOKEN_SEMICOLON)) {
-            field_separated = true;
-            next_token(parser);
-        }
     }
 
     return node;
@@ -3239,8 +3247,7 @@ static AstNode *parse_enum_declaration(Parser *parser) {
     next_token(parser); /* skip { */
     while (current_token_is(parser, TOKEN_SEMICOLON)) next_token(parser);
 
-    int previous_variant_line = -1;
-    bool variant_separated = false;
+    int variant_end_line = -1;
     int value_capacity = GROW_ARRAY_INITIAL_CAPACITY;
     node->data.enum_declaration.value_count = 0;
     node->data.enum_declaration.values = arena_allocate(parser->arena, sizeof(EnumValue) * value_capacity);
@@ -3298,14 +3305,11 @@ static AstNode *parse_enum_declaration(Parser *parser) {
         }
 
         /* E2069: variants on the same line must be separated by ';' */
-        if (previous_variant_line >= 0 && parser->current_token.line == previous_variant_line && !variant_separated) {
+        if (parser->current_token.line == variant_end_line) {
             diagnostic_error_message(parser->diagnostics, "E2069",
                 arena_copy_string(parser->arena,"enum variants on the same line must be separated by ';'; add ';' between them or start the next variant on a new line"),
                 parser->file, parser->current_token.line, parser->current_token.column, 0);
         }
-        variant_separated = false;
-        previous_variant_line = parser->current_token.line;
-
         EnumValue *variant = &node->data.enum_declaration.values[node->data.enum_declaration.value_count];
         variant->name = parser->current_token.literal;
         variant->value = NULL;
@@ -3347,11 +3351,12 @@ static AstNode *parse_enum_declaration(Parser *parser) {
         if (peek_token_is(parser, TOKEN_COMMA)) {
             next_token(parser);
         }
+        variant_end_line = current_token_end_line(parser);
         next_token(parser);
 
         /* ';' separates variants on one line */
         while (current_token_is(parser, TOKEN_SEMICOLON)) {
-            variant_separated = true;
+            variant_end_line = -1;
             next_token(parser);
         }
     }

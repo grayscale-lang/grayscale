@@ -1398,15 +1398,21 @@ fn parse_expression(parser ^Parser, prec i64) -> ^ast.AstNode {
 
 // --- Statement parsing: block ---
 
+// The line the current token ends on: a raw string can span several.
+fn current_token_end_line(parser ^Parser) -> i64 {
+    mut end_line i64 = parser^.cur_token.line
+    if parser^.cur_token.kind == token.TokenKind.RAW_STRING {
+        end_line = end_line + strings.count(parser^.cur_token.literal, "\n")
+    }
+    return end_line
+}
+
 // Steps past the last token of a statement. The next one may not start on the
 // same line without a ';' between them. A statement that reported an error may
 // have stopped early, so it is not checked.
 fn advance_past_statement(parser ^Parser, statement ^ast.AstNode, errors_before i64) {
     last_token token.Token = parser^.cur_token
-    mut end_line i64 = last_token.line
-    if last_token.kind == token.TokenKind.RAW_STRING {
-        end_line = end_line + strings.count(last_token.literal, "\n")
-    }
+    end_line i64 = current_token_end_line(parser)
     advance(parser)
     if len(parser^.errors) != errors_before || last_token.kind == token.TokenKind.SEMICOLON { return }
     if cur_is(parser, token.TokenKind.SEMICOLON) || cur_is(parser, token.TokenKind.RBRACE) ||
@@ -2954,17 +2960,26 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
     advance(parser)
     if !expect_peek(parser, token.TokenKind.LBRACE) { return nil }
     advance(parser)
-    as_long_as cur_is(parser, token.TokenKind.SEMICOLON) { advance(parser) }
 
     mut sfields [ast.StructField] = {}
     mut funcs [ast.StructFunc] = {}
     mut has_pending_discard bool = false
     mut has_pending_deprecated bool = false
     mut pending_deprecated_message = ""
-    mut previous_field_line i64 = -1
-    mut field_separated bool = false
+    // Line the last member ended on; -1 once a ';' or its E2069 accounts for it
+    mut member_end_line i64 = -1
 
     as_long_as !cur_is(parser, token.TokenKind.RBRACE) && !cur_is(parser, token.TokenKind.EOF) {
+        // ';' separates members on one line
+        if cur_is(parser, token.TokenKind.SEMICOLON) {
+            member_end_line = -1
+            advance(parser)
+            continue
+        }
+        // Members on the same line must be separated by ';'
+        if parser^.cur_token.line == member_end_line { report(parser, "E2069") }
+        member_end_line = -1
+
         // A non-attribute token starts the next struct member; clear the
         // per-declaration attribute set so duplicates are scoped to one member
         // ('private' and '#test' are not real starts, so they don't reset).
@@ -3035,6 +3050,7 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
                 }
                 arrays.append(funcs, ast.StructFunc{func_decl: fdecl, is_private: false})
             }
+            member_end_line = current_token_end_line(parser)
             advance(parser)
             continue
         }
@@ -3057,6 +3073,7 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
                 }
                 arrays.append(funcs, ast.StructFunc{func_decl: fdecl, is_private: true})
             }
+            member_end_line = current_token_end_line(parser)
             advance(parser)
             continue
         }
@@ -3080,13 +3097,6 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
             has_pending_deprecated = false
             pending_deprecated_message = ""
         }
-
-        // Fields on the same line must be separated by ';'
-        if previous_field_line >= 0 && parser^.cur_token.line == previous_field_line && !field_separated {
-            add_error(parser, "E2069", "struct fields on the same line must be separated by ';'; add ';' between them or start the next field on a new line", parser^.cur_token.line, parser^.cur_token.col)
-        }
-        field_separated = false
-        previous_field_line = parser^.cur_token.line
 
         // One or more comma-separated field names, then the shared type,
         // backfilled (mirrors the parameter grouping): `x, y, z f64` is three
@@ -3125,6 +3135,7 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
         // The current token is the type; parse it and backfill the group
         type_name string = parse_complex_type(parser)
         if type_name == TYPE_FAILED { return nil }
+        member_end_line = current_token_end_line(parser)
         for i in range(group_start, len(sfields)) {
             sfields[i].type_name = type_name
         }
@@ -3141,6 +3152,7 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
             } otherwise {
                 sfields[group_start].json_tag = parser^.cur_token.literal
             }
+            member_end_line = current_token_end_line(parser)
             advance(parser)
         }
 
@@ -3151,16 +3163,12 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
             for i in range(group_start, len(sfields)) {
                 sfields[i].default_value = default_value
             }
+            member_end_line = current_token_end_line(parser)
             advance(parser)
         }
 
         // Skip an optional trailing comma after a field type
         if cur_is(parser, token.TokenKind.COMMA) { advance(parser) }
-        // ';' separates fields on one line
-        as_long_as cur_is(parser, token.TokenKind.SEMICOLON) {
-            field_separated = true
-            advance(parser)
-        }
     }
 
     data^.struct_fields = sfields
@@ -3193,8 +3201,7 @@ fn parse_enum_declaration(parser ^Parser) -> ^ast.AstNode {
     as_long_as cur_is(parser, token.TokenKind.SEMICOLON) { advance(parser) }
 
     mut values [ast.EnumVal] = {}
-    mut previous_variant_line i64 = -1
-    mut variant_separated bool = false
+    mut variant_end_line i64 = -1
 
     as_long_as !cur_is(parser, token.TokenKind.RBRACE) && !cur_is(parser, token.TokenKind.EOF) {
         // None of these attributes is meaningful on a variant; each used to be
@@ -3236,11 +3243,9 @@ fn parse_enum_declaration(parser ^Parser) -> ^ast.AstNode {
         }
 
         // Variants on the same line must be separated by ';'
-        if previous_variant_line >= 0 && parser^.cur_token.line == previous_variant_line && !variant_separated {
+        if parser^.cur_token.line == variant_end_line {
             add_error(parser, "E2069", "enum variants on the same line must be separated by ';'; add ';' between them or start the next variant on a new line", parser^.cur_token.line, parser^.cur_token.col)
         }
-        variant_separated = false
-        previous_variant_line = parser^.cur_token.line
 
         ev = ast.EnumVal{name: parser^.cur_token.literal}
 
@@ -3275,11 +3280,12 @@ fn parse_enum_declaration(parser ^Parser) -> ^ast.AstNode {
 
         // Skip an optional trailing comma
         if peek_is(parser, token.TokenKind.COMMA) { advance(parser) }
+        variant_end_line = current_token_end_line(parser)
         advance(parser)
 
         // ';' separates variants on one line
         as_long_as cur_is(parser, token.TokenKind.SEMICOLON) {
-            variant_separated = true
+            variant_end_line = -1
             advance(parser)
         }
     }

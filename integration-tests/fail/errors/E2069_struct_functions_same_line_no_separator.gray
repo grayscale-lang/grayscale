@@ -1,0 +1,15 @@
+/*
+ * Error Test: E2069 - struct functions need a ';' to share a line
+ */
+// expect-error: E2069
+// expect-error-count: 3
+
+const P struct {
+    x i64 do f() -> i64 { return 1 }
+    do g() -> i64 { return 2 } do h() -> i64 { return 3 }
+    do i() -> i64 { return 4 } y i64
+}
+
+do main() {
+    println("${P.f()}")
+}
