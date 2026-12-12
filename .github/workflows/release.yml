@@ -97,7 +97,7 @@ jobs:
           (cd dist && if command -v sha256sum >/dev/null; then sha256sum "gray-${{ matrix.asset }}.tar.gz"; else shasum -a 256 "gray-${{ matrix.asset }}.tar.gz"; fi) > "dist/gray-${{ matrix.asset }}.tar.gz.sha256"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gray-${{ matrix.asset }}
           path: dist/*
