@@ -5134,7 +5134,8 @@ fn resolve_builtin_call(checker ^TypeChecker, node ^ast.AstNode, name string) ->
             return checker^.pool^.type_unknown
         }
         return copied_type
-    }    if is_scalar_argument_builtin(name) { return resolve_scalar_argument_builtin(checker, node, name) }
+    }
+    if is_scalar_argument_builtin(name) { return resolve_scalar_argument_builtin(checker, node, name) }
     if name == "from_c_string" { return resolve_from_c_string(checker, node) }
     if name == "flush" {
         if len(node^.call^.args) != 0 {
@@ -8610,7 +8611,8 @@ fn check_for_statement(checker ^TypeChecker, node ^ast.AstNode) {
     set_binding_line(loop_scope, node^.for_stmt^.var_name, node^.tok.line)
     check_range_bounds(checker, node)
     enter_loop(checker, node)
-    premark_loop_body(checker, node^.for_stmt^.body, node^.for_stmt^.body)    check_block(checker, node^.for_stmt^.body)
+    premark_loop_body(checker, node^.for_stmt^.body, node^.for_stmt^.body)
+    check_block(checker, node^.for_stmt^.body)
     leave_loop(checker)
     report_unused_in_scope(checker, loop_scope)
     checker^.current_scope = outer
@@ -12098,7 +12100,8 @@ fn check_for_each_statement(checker ^TypeChecker, node ^ast.AstNode) {
     if fe^.var_name != "" { propagate_const_source(checker, scope.scope_lookup_local(loop_scope, fe^.var_name), fe^.collection) }
 
     enter_loop(checker, node)
-    premark_loop_body(checker, fe^.body, fe^.body)    check_block(checker, fe^.body)
+    premark_loop_body(checker, fe^.body, fe^.body)
+    check_block(checker, fe^.body)
     leave_loop(checker)
     report_unused_in_scope(checker, loop_scope)
     checker^.current_scope = outer
@@ -12119,7 +12122,8 @@ fn check_while_statement(checker ^TypeChecker, node ^ast.AstNode) {
     while_scope = scope.scope_create(outer)
     checker^.current_scope = while_scope
     enter_loop(checker, node)
-    premark_loop_body(checker, wd^.body, wd^.body)    check_block(checker, wd^.body)
+    premark_loop_body(checker, wd^.body, wd^.body)
+    check_block(checker, wd^.body)
     leave_loop(checker)
     report_unused_in_scope(checker, while_scope)
     checker^.current_scope = outer

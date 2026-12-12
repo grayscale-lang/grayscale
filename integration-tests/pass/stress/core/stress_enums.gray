@@ -36,27 +36,27 @@ do main() {
     if c == Color.RED {
         println("  [PASS] i64 enum access")
         passed += 1
-    } otherwise { println("  [FAIL] i64 enum") failed += 1 }
+    } otherwise { println("  [FAIL] i64 enum"); failed += 1 }
 
     // Enum comparison
     if Color.RED != Color.BLUE {
         println("  [PASS] enum comparison !=")
         passed += 1
-    } otherwise { println("  [FAIL] enum comparison") failed += 1 }
+    } otherwise { println("  [FAIL] enum comparison"); failed += 1 }
 
     // String enum
     mut s = Status.DONE
     if s == Status.DONE {
         println("  [PASS] string enum access")
         passed += 1
-    } otherwise { println("  [FAIL] string enum") failed += 1 }
+    } otherwise { println("  [FAIL] string enum"); failed += 1 }
 
     // Enum from function return
     mut ret = get_color()
     if ret == Color.GREEN {
         println("  [PASS] enum from function return")
         passed += 1
-    } otherwise { println("  [FAIL] enum return") failed += 1 }
+    } otherwise { println("  [FAIL] enum return"); failed += 1 }
 
     // Enum in when statement
     mut label string = ""
@@ -70,14 +70,14 @@ do main() {
     if label == "blue" {
         println("  [PASS] enum in when statement")
         passed += 1
-    } otherwise { println("  [FAIL] enum in when — got ${label}") failed += 1 }
+    } otherwise { println("  [FAIL] enum in when — got ${label}"); failed += 1 }
 
     // Enum values in array
     mut colors [Color] = {Color.RED, Color.GREEN, Color.BLUE}
     if len(colors) == 3 && colors[0] == Color.RED && colors[2] == Color.BLUE {
         println("  [PASS] enum values in array")
         passed += 1
-    } otherwise { println("  [FAIL] enum values in array") failed += 1 }
+    } otherwise { println("  [FAIL] enum values in array"); failed += 1 }
 
     // Summary
     println("")

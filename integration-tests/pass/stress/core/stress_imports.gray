@@ -15,21 +15,21 @@ do main() {
     if arr[0] == 1 {
         println("  [PASS] @arrays import and use")
         passed += 1
-    } otherwise { println("  [FAIL] @arrays") failed += 1 }
+    } otherwise { println("  [FAIL] @arrays"); failed += 1 }
 
     // @strings
     mut upper string = strings.to_upper("hello")
     if upper == "HELLO" {
         println("  [PASS] @strings import and use")
         passed += 1
-    } otherwise { println("  [FAIL] @strings") failed += 1 }
+    } otherwise { println("  [FAIL] @strings"); failed += 1 }
 
     // @math
     mut abs_val = math.abs(-5.0)
     if abs_val > 4.9 && abs_val < 5.1 {
         println("  [PASS] @math import and use")
         passed += 1
-    } otherwise { println("  [FAIL] @math") failed += 1 }
+    } otherwise { println("  [FAIL] @math"); failed += 1 }
 
     println("  [PASS] using std — unqualified access")
     passed += 1

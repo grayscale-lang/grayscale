@@ -16,7 +16,7 @@ do main() {
     if p > 0 {
         println("  [PASS] pid() positive")
         passed += 1
-    } otherwise { println("  [FAIL] pid()") failed += 1 }
+    } otherwise { println("  [FAIL] pid()"); failed += 1 }
 
     // current_os
     mut cur_os = os.current_os()
@@ -33,7 +33,7 @@ do main() {
     if len(a) >= 0 {
         println("  [PASS] args() returns array")
         passed += 1
-    } otherwise { println("  [FAIL] args()") failed += 1 }
+    } otherwise { println("  [FAIL] args()"); failed += 1 }
 
     // Summary
     println("")

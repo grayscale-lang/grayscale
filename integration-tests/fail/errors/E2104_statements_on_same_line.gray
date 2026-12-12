@@ -1,0 +1,9 @@
+/*
+ * Error Test: E2104 - two statements on one line need a ';' between them
+ */
+// expect-error: E2104
+
+do main() {
+    mut x i64 5
+    println("${x}")
+}

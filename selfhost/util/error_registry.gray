@@ -98,6 +98,7 @@ fn error_registry() -> map[string:string] {
         "E2101": "a declaration with a list of values takes one shared type after the last name; per-name types are not supported",
         "E2102": "'or_default' needs a binding to substitute into; write 'mut value = call() or_default fallback'",
         "E2103": "a label can only be placed before a loop; '%s' is followed by something that is not 'for', 'for_each', 'as_long_as' or 'loop'",
+        "E2104": "statements on the same line must be separated by ';'; add ';' between them or start the next statement on a new line",
         "E3001": "type mismatch: cannot assign %s to %s",
         "E3002": "invalid operands: cannot use '%s' with %s and %s",
         "E3003": "%s index must be an integer, got %s",

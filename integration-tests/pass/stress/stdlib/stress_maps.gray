@@ -15,49 +15,49 @@ do main() {
     if maps.is_empty(empty) {
         println("  [PASS] is_empty on empty map")
         passed += 1
-    } otherwise { println("  [FAIL] is_empty") failed += 1 }
+    } otherwise { println("  [FAIL] is_empty"); failed += 1 }
 
     // contains_key
     mut m map[string:i64] = {"a": 1, "b": 2, "c": 3}
     if maps.contains_key(m, "a") {
         println("  [PASS] contains_key found")
         passed += 1
-    } otherwise { println("  [FAIL] contains_key") failed += 1 }
+    } otherwise { println("  [FAIL] contains_key"); failed += 1 }
 
     // contains_key not found
     mut hk = maps.contains_key(m, "z")
     if !hk {
         println("  [PASS] contains_key not found")
         passed += 1
-    } otherwise { println("  [FAIL] contains_key not found") failed += 1 }
+    } otherwise { println("  [FAIL] contains_key not found"); failed += 1 }
 
     // keys
     mut ks [string] = maps.get_keys(m)
     if len(ks) == 3 {
         println("  [PASS] keys() returns 3 keys")
         passed += 1
-    } otherwise { println("  [FAIL] keys — got ${len(ks)}") failed += 1 }
+    } otherwise { println("  [FAIL] keys — got ${len(ks)}"); failed += 1 }
 
     // values
     mut vs [i64] = maps.get_values(m)
     if len(vs) == 3 {
         println("  [PASS] values() returns 3 values")
         passed += 1
-    } otherwise { println("  [FAIL] values — got ${len(vs)}") failed += 1 }
+    } otherwise { println("  [FAIL] values — got ${len(vs)}"); failed += 1 }
 
     // remove_key
     maps.remove_key(m, "b")
     if len(maps.get_keys(m)) == 2 {
         println("  [PASS] remove_key reduces size")
         passed += 1
-    } otherwise { println("  [FAIL] remove_key") failed += 1 }
+    } otherwise { println("  [FAIL] remove_key"); failed += 1 }
 
     // clear
     maps.clear(m)
     if maps.is_empty(m) {
         println("  [PASS] clear empties map")
         passed += 1
-    } otherwise { println("  [FAIL] clear") failed += 1 }
+    } otherwise { println("  [FAIL] clear"); failed += 1 }
 
     // Map with many entries
     mut big map[string:i64] = {"seed": 0}
@@ -67,7 +67,7 @@ do main() {
     if len(maps.get_keys(big)) == 50 {
         println("  [PASS] map with 50 entries")
         passed += 1
-    } otherwise { println("  [FAIL] 50 entries — got ${len(maps.get_keys(big))}") failed += 1 }
+    } otherwise { println("  [FAIL] 50 entries — got ${len(maps.get_keys(big))}"); failed += 1 }
 
     // Summary
     println("")

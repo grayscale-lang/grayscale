@@ -44,7 +44,7 @@ do main() {
     if sum == 210 {
         println("  [PASS] 20+ functions in file")
         passed += 1
-    } otherwise { println("  [FAIL] 20 functions — got ${sum}") failed += 1 }
+    } otherwise { println("  [FAIL] 20 functions — got ${sum}"); failed += 1 }
 
     // Deeply nested blocks: 10+ levels
     mut depth_ok bool = false
@@ -72,7 +72,7 @@ do main() {
     if depth_ok {
         println("  [PASS] 10 levels deep nesting")
         passed += 1
-    } otherwise { println("  [FAIL] deep nesting") failed += 1 }
+    } otherwise { println("  [FAIL] deep nesting"); failed += 1 }
 
     // Array with 1000 elements
     mut big_arr [i64] = {}
@@ -82,7 +82,7 @@ do main() {
     if len(big_arr) == 1000 && big_arr[999] == 999 {
         println("  [PASS] array with 1000 elements")
         passed += 1
-    } otherwise { println("  [FAIL] 1000 element array") failed += 1 }
+    } otherwise { println("  [FAIL] 1000 element array"); failed += 1 }
 
     // Long string
     mut long_str string = ""
@@ -92,14 +92,14 @@ do main() {
     if len(long_str) == 1000 {
         println("  [PASS] string with 1000 characters")
         passed += 1
-    } otherwise { println("  [FAIL] long string — len ${len(long_str)}") failed += 1 }
+    } otherwise { println("  [FAIL] long string — len ${len(long_str)}"); failed += 1 }
 
     // Long identifier (Grayscale allows long names)
     mut this_is_a_very_long_variable_name_that_tests_the_compilers_ability_to_handle_long_identifiers i64 = 42
     if this_is_a_very_long_variable_name_that_tests_the_compilers_ability_to_handle_long_identifiers == 42 {
         println("  [PASS] long identifier (93 chars)")
         passed += 1
-    } otherwise { println("  [FAIL] long identifier") failed += 1 }
+    } otherwise { println("  [FAIL] long identifier"); failed += 1 }
 
     // Many statements in main
     mut acc i64 = 0
@@ -126,7 +126,7 @@ do main() {
     if acc == 20 {
         println("  [PASS] many statements")
         passed += 1
-    } otherwise { println("  [FAIL] many statements") failed += 1 }
+    } otherwise { println("  [FAIL] many statements"); failed += 1 }
 
     // Summary
     println("")

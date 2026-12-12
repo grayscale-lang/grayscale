@@ -15,7 +15,7 @@ do main() {
     if s == "Hello" {
         println("  [PASS] from_string/to_string round-trip")
         passed += 1
-    } otherwise { println("  [FAIL] string round-trip — got '${s}'") failed += 1 }
+    } otherwise { println("  [FAIL] string round-trip — got '${s}'"); failed += 1 }
 
     // from_hex / to_hex round-trip
     mut hex string = encoding.to_hex(b)
@@ -24,7 +24,7 @@ do main() {
     if s2 == "Hello" {
         println("  [PASS] to_hex/from_hex round-trip")
         passed += 1
-    } otherwise { println("  [FAIL] hex round-trip — got '${s2}'") failed += 1 }
+    } otherwise { println("  [FAIL] hex round-trip — got '${s2}'"); failed += 1 }
 
     // from_base64 / to_base64 round-trip
     mut b64 string = encoding.to_base64(b)
@@ -33,14 +33,14 @@ do main() {
     if s3 == "Hello" {
         println("  [PASS] to_base64/from_base64 round-trip")
         passed += 1
-    } otherwise { println("  [FAIL] base64 round-trip — got '${s3}'") failed += 1 }
+    } otherwise { println("  [FAIL] base64 round-trip — got '${s3}'"); failed += 1 }
 
     // Empty bytes
     mut empty [u8] = encoding.from_string("")
     if encoding.to_string(empty) == "" {
         println("  [PASS] empty byte array round-trip")
         passed += 1
-    } otherwise { println("  [FAIL] empty bytes") failed += 1 }
+    } otherwise { println("  [FAIL] empty bytes"); failed += 1 }
 
     // Summary
     println("")

@@ -27,7 +27,7 @@ do main() {
     if r1 == "three" {
         println("  [PASS] when i64 match")
         passed += 1
-    } otherwise { println("  [FAIL] when i64") failed += 1 }
+    } otherwise { println("  [FAIL] when i64"); failed += 1 }
 
     // when default case
     mut y i64 = 99
@@ -39,7 +39,7 @@ do main() {
     if r2 == "default" {
         println("  [PASS] when default case")
         passed += 1
-    } otherwise { println("  [FAIL] when default") failed += 1 }
+    } otherwise { println("  [FAIL] when default"); failed += 1 }
 
     // when with multiple values per is
     mut z i64 = 5
@@ -53,7 +53,7 @@ do main() {
     if r3 == "mid" {
         println("  [PASS] when multiple values per is")
         passed += 1
-    } otherwise { println("  [FAIL] when multi-value") failed += 1 }
+    } otherwise { println("  [FAIL] when multi-value"); failed += 1 }
 
     // when on bool
     mut flag bool = true
@@ -66,7 +66,7 @@ do main() {
     if r4 == "yes" {
         println("  [PASS] when on bool")
         passed += 1
-    } otherwise { println("  [FAIL] when bool") failed += 1 }
+    } otherwise { println("  [FAIL] when bool"); failed += 1 }
 
     // when on char
     mut ch char = 'B'
@@ -79,7 +79,7 @@ do main() {
     if r5 == "bravo" {
         println("  [PASS] when on char")
         passed += 1
-    } otherwise { println("  [FAIL] when char") failed += 1 }
+    } otherwise { println("  [FAIL] when char"); failed += 1 }
 
     // when inside loop with break
     mut found i64 = -1
@@ -95,7 +95,7 @@ do main() {
     if found == 7 {
         println("  [PASS] when inside loop with break")
         passed += 1
-    } otherwise { println("  [FAIL] when in loop — got ${found}") failed += 1 }
+    } otherwise { println("  [FAIL] when in loop — got ${found}"); failed += 1 }
 
     // Summary
     println("")

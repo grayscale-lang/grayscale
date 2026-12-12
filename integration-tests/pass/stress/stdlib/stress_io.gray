@@ -16,32 +16,32 @@ do main() {
     if w_ok {
         println("  [PASS] write_file")
         passed += 1
-    } otherwise { println("  [FAIL] write_file") failed += 1 }
+    } otherwise { println("  [FAIL] write_file"); failed += 1 }
 
     // read_file
     mut content, _ = io.read_file(test_path)
     if content == "hello from Grayscale" {
         println("  [PASS] read_file round-trip")
         passed += 1
-    } otherwise { println("  [FAIL] read_file") failed += 1 }
+    } otherwise { println("  [FAIL] read_file"); failed += 1 }
 
     // file_exists
     if io.file_exists(test_path) {
         println("  [PASS] file_exists")
         passed += 1
-    } otherwise { println("  [FAIL] file_exists") failed += 1 }
+    } otherwise { println("  [FAIL] file_exists"); failed += 1 }
 
     // is_file
     if io.is_file(test_path) {
         println("  [PASS] is_file")
         passed += 1
-    } otherwise { println("  [FAIL] is_file") failed += 1 }
+    } otherwise { println("  [FAIL] is_file"); failed += 1 }
 
     // is_directory
     if io.is_directory("/tmp") {
         println("  [PASS] is_directory")
         passed += 1
-    } otherwise { println("  [FAIL] is_directory") failed += 1 }
+    } otherwise { println("  [FAIL] is_directory"); failed += 1 }
 
     // delete_file
     mut d_ok, _ = io.delete_file(test_path)
@@ -49,7 +49,7 @@ do main() {
     if !gone {
         println("  [PASS] delete_file")
         passed += 1
-    } otherwise { println("  [FAIL] delete_file") failed += 1 }
+    } otherwise { println("  [FAIL] delete_file"); failed += 1 }
 
     // Summary
     println("")

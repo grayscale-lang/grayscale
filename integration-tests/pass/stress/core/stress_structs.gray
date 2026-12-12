@@ -33,7 +33,7 @@ do main() {
     if p.name == "Alice" && p.age == 30 {
         println("  [PASS] basic struct creation")
         passed += 1
-    } otherwise { println("  [FAIL] basic struct") failed += 1 }
+    } otherwise { println("  [FAIL] basic struct"); failed += 1 }
 
     // Modify fields
     p.name = "Bob"
@@ -41,7 +41,7 @@ do main() {
     if p.name == "Bob" && p.age == 25 {
         println("  [PASS] modify struct fields")
         passed += 1
-    } otherwise { println("  [FAIL] modify fields") failed += 1 }
+    } otherwise { println("  [FAIL] modify fields"); failed += 1 }
 
     // Nested struct
     mut emp = Employee{
@@ -52,21 +52,21 @@ do main() {
     if emp.person.name == "Carol" && emp.address.city == "NYC" && emp.active == true {
         println("  [PASS] nested struct access")
         passed += 1
-    } otherwise { println("  [FAIL] nested struct") failed += 1 }
+    } otherwise { println("  [FAIL] nested struct"); failed += 1 }
 
     // Zero-initialization
     mut zero = Person{name: "", age: 0}
     if zero.name == "" && zero.age == 0 {
         println("  [PASS] zero-initialized struct")
         passed += 1
-    } otherwise { println("  [FAIL] zero-init struct") failed += 1 }
+    } otherwise { println("  [FAIL] zero-init struct"); failed += 1 }
 
     // new(Type) — pointer, zero-init
     mut ptr = new(Person)
     if ptr^.name == "" && ptr^.age == 0 {
         println("  [PASS] new(Person) zero-initialized pointer")
         passed += 1
-    } otherwise { println("  [FAIL] new(Person)") failed += 1 }
+    } otherwise { println("  [FAIL] new(Person)"); failed += 1 }
 
     // copy() — deep copy independence
     mut orig = Person{name: "Dave", age: 40}
@@ -76,14 +76,14 @@ do main() {
     if orig.name == "Dave" && orig.age == 40 && dup.name == "Eve" {
         println("  [PASS] copy() deep copy independence")
         passed += 1
-    } otherwise { println("  [FAIL] copy() independence") failed += 1 }
+    } otherwise { println("  [FAIL] copy() independence"); failed += 1 }
 
     // Struct from function return
     mut ret = get_person()
     if ret.name == "Bob" && ret.age == 25 {
         println("  [PASS] struct from function return")
         passed += 1
-    } otherwise { println("  [FAIL] struct return") failed += 1 }
+    } otherwise { println("  [FAIL] struct return"); failed += 1 }
 
     // Array of structs
     mut people [Person] = {
@@ -94,7 +94,7 @@ do main() {
     if len(people) == 3 && people[1].name == "B" {
         println("  [PASS] array of structs")
         passed += 1
-    } otherwise { println("  [FAIL] array of structs") failed += 1 }
+    } otherwise { println("  [FAIL] array of structs"); failed += 1 }
 
     // Summary
     println("")

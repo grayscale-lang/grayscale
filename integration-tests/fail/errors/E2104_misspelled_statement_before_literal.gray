@@ -1,4 +1,4 @@
-// expect-error: E4041
+// expect-error: E2104
 
 do main() {
     mut x i64 = 1

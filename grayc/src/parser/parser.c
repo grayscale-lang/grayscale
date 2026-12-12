@@ -2246,6 +2246,43 @@ static AstNode *parse_return_statement(Parser *parser) {
     return node;
 }
 
+/* Step past the last token of a statement. The next one may not start on the
+ * same line without a ';' between them. A statement that reported an error
+ * may have stopped early, so it is not checked. */
+static void advance_past_statement(Parser *parser, const AstNode *statement, int errors_before) {
+    Token last_token = parser->current_token;
+    int end_line = last_token.line;
+    if (last_token.type == TOKEN_RAW_STRING) {
+        for (const char *cursor = last_token.literal; *cursor; cursor++) {
+            if (*cursor == '\n') end_line++;
+        }
+    }
+    next_token(parser);
+    if (parser->diagnostics->error_count != errors_before || last_token.type == TOKEN_SEMICOLON) return;
+    if (current_token_is(parser, TOKEN_SEMICOLON) || current_token_is(parser, TOKEN_RIGHT_BRACE) ||
+        current_token_is(parser, TOKEN_END_OF_FILE) || parser->current_token.line != end_line) return;
+    /* `retrun 5` is a misspelled statement word followed by its operand, and
+     * `retrun x + 1` reads as a declaration of `retrun` cut off at `+`. */
+    const char *word = NULL;
+    if (statement->kind == NODE_EXPRESSION_STATEMENT && statement->data.expression_statement.expression &&
+        statement->data.expression_statement.expression->kind == NODE_LABEL) {
+        word = statement->data.expression_statement.expression->data.label.value;
+    } else if (statement->kind == NODE_VARIABLE_DECLARATION && !statement->data.variable_declaration.value &&
+        get_token_precedence(parser->current_token.type) > PRECEDENCE_LOWEST) {
+        word = statement->data.variable_declaration.name;
+    }
+    const char *suggestion = word ? diagnostic_suggest_statement_name(word) : NULL;
+    if (!suggestion) {
+        diagnostic_error_code(parser->diagnostics, "E2104", parser->file,
+            parser->current_token.line, parser->current_token.column, 0);
+        return;
+    }
+    char help[MESSAGE_BUFFER_SIZE];
+    snprintf(help, sizeof(help), "did you mean '%s'?", suggestion);
+    diagnostic_error_code_help(parser->diagnostics, "E2104", parser->file,
+        parser->current_token.line, parser->current_token.column, 0, arena_copy_string(parser->arena, help));
+}
+
 static AstNode *parse_block_statement(Parser *parser) {
     parser->depth++;
     if (parser->depth > MAX_PARSE_DEPTH) {
@@ -2269,6 +2306,7 @@ static AstNode *parse_block_statement(Parser *parser) {
             continue;
         }
         parser->seen_attribute_mask = 0;
+        int errors_before = parser->diagnostics->error_count;
         AstNode *statement = parse_statement(parser);
         if (statement) {
             ARENA_GROW(parser->arena, node->data.block.statements,
@@ -2280,7 +2318,7 @@ static AstNode *parse_block_statement(Parser *parser) {
             if (current_token_is(parser, TOKEN_RIGHT_BRACE)) break;
             continue;
         }
-        next_token(parser);
+        advance_past_statement(parser, statement, errors_before);
     }
 
     parser->depth--;
@@ -3734,24 +3772,6 @@ static bool is_assignment_operator(TokenType type) {
            type == TOKEN_ASTERISK_ASSIGN || type == TOKEN_SLASH_ASSIGN || type == TOKEN_PERCENT_ASSIGN;
 }
 
-/* True for `name operand <operator> ...` on one line where `name` is a near
- * miss of a statement word: no declaration can continue with an operator, so
- * this is a misspelled statement over an expression such as `retrun x + 1`. */
-static bool is_misspelled_statement_before_operand(Parser *parser) {
-    if (!current_token_is(parser, TOKEN_IDENTIFIER) || !peek_token_is(parser, TOKEN_IDENTIFIER) ||
-        parser->peek_token.line != parser->current_token.line ||
-        !diagnostic_suggest_statement_name(parser->current_token.literal)) return false;
-    ParserSnapshot snapshot;
-    parser_snapshot_save(parser, &snapshot);
-    next_token(parser);
-    TokenType following = parser->peek_token.type;
-    bool is_operator = parser->peek_token.line == parser->current_token.line &&
-        following != TOKEN_LESS_THAN && get_token_precedence(following) > PRECEDENCE_LOWEST &&
-        get_token_precedence(following) < PRECEDENCE_CALL;
-    parser_snapshot_restore(parser, &snapshot);
-    return is_operator;
-}
-
 /* `name: for ...` — a label before a loop. Current token is the name. */
 static AstNode *parse_labeled_statement(Parser *parser) {
     Token label_token = parser->current_token;
@@ -4193,16 +4213,6 @@ static AstNode *parse_statement(Parser *parser) {
         if (current_token_is(parser, TOKEN_IDENTIFIER) && peek_token_is(parser, TOKEN_COLON)) {
             return parse_labeled_statement(parser);
         }
-        if (is_misspelled_statement_before_operand(parser)) {
-            /* `retrun x + 1`: the typechecker reports the misspelled name, so
-             * keep it as the statement and drop the rest of the line. */
-            AstNode *node = ast_allocate(parser->arena, NODE_EXPRESSION_STATEMENT, parser->current_token);
-            node->data.expression_statement.expression = parse_expression(parser, PRECEDENCE_LOWEST);
-            int statement_line = parser->current_token.line;
-            while (!peek_token_is(parser, TOKEN_END_OF_FILE) && parser->peek_token.line == statement_line)
-                next_token(parser);
-            return node;
-        }
         if (current_token_is(parser, TOKEN_IDENTIFIER) &&
             parser->peek_token.line == parser->current_token.line &&
             (peek_token_is(parser, TOKEN_IDENTIFIER) || peek_token_is(parser, TOKEN_COMMA) ||
@@ -4300,6 +4310,7 @@ AstNode *parser_parse_program(Parser *parser) {
             continue;
         }
         parser->seen_attribute_mask = 0;
+        int errors_before = parser->diagnostics->error_count;
         AstNode *statement = parse_statement(parser);
         if (statement && statement->kind == NODE_BLOCK_STATEMENT && !statement->data.block.is_unsafe) {
             /* `A, B i64 = 1, 2` at file scope: one global per name. */
@@ -4317,7 +4328,7 @@ AstNode *parser_parse_program(Parser *parser) {
             synchronize_parser(parser);
             continue;
         }
-        next_token(parser);
+        advance_past_statement(parser, statement, errors_before);
     }
 
     return program;

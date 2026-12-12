@@ -47,31 +47,31 @@ do main() {
     if return_int() == 42 && return_str() == "hello" && return_bool() == true {
         println("  [PASS] various return types")
         passed += 1
-    } otherwise { println("  [FAIL] return types") failed += 1 }
+    } otherwise { println("  [FAIL] return types"); failed += 1 }
 
     // Param counts
     if no_params() == 1 && one_param(5) == 10 && five_params(1, 2, 3, 4, 5) == 15 {
         println("  [PASS] 0, 1, 5 parameters")
         passed += 1
-    } otherwise { println("  [FAIL] param counts") failed += 1 }
+    } otherwise { println("  [FAIL] param counts"); failed += 1 }
 
     // Recursive factorial
     if factorial(0) == 1 && factorial(1) == 1 && factorial(5) == 120 && factorial(10) == 3628800 {
         println("  [PASS] factorial recursion")
         passed += 1
-    } otherwise { println("  [FAIL] factorial") failed += 1 }
+    } otherwise { println("  [FAIL] factorial"); failed += 1 }
 
     // Fibonacci
     if fib(0) == 0 && fib(1) == 1 && fib(10) == 55 {
         println("  [PASS] fibonacci recursion")
         passed += 1
-    } otherwise { println("  [FAIL] fibonacci") failed += 1 }
+    } otherwise { println("  [FAIL] fibonacci"); failed += 1 }
 
     // Mutual recursion
     if is_even(10) == true && is_odd(7) == true && is_even(3) == false {
         println("  [PASS] mutual recursion (is_even/is_odd)")
         passed += 1
-    } otherwise { println("  [FAIL] mutual recursion") failed += 1 }
+    } otherwise { println("  [FAIL] mutual recursion"); failed += 1 }
 
     // Summary
     println("")

@@ -14,14 +14,14 @@ do main() {
     if len(empty) == 0 {
         println("  [PASS] empty array")
         passed += 1
-    } otherwise { println("  [FAIL] empty array") failed += 1 }
+    } otherwise { println("  [FAIL] empty array"); failed += 1 }
 
     // Single element
     mut single [i64] = {42}
     if len(single) == 1 && single[0] == 42 {
         println("  [PASS] single element array")
         passed += 1
-    } otherwise { println("  [FAIL] single element") failed += 1 }
+    } otherwise { println("  [FAIL] single element"); failed += 1 }
 
     // Append many elements
     mut big [i64] = {}
@@ -31,35 +31,35 @@ do main() {
     if len(big) == 100 && big[0] == 0 && big[99] == 99 {
         println("  [PASS] append 100 elements")
         passed += 1
-    } otherwise { println("  [FAIL] append 100") failed += 1 }
+    } otherwise { println("  [FAIL] append 100"); failed += 1 }
 
     // Nested arrays
     mut nested [[i64]] = {{1, 2}, {3, 4}, {5, 6}}
     if len(nested) == 3 && nested[1][0] == 3 {
         println("  [PASS] nested arrays [[i64]]")
         passed += 1
-    } otherwise { println("  [FAIL] nested arrays") failed += 1 }
+    } otherwise { println("  [FAIL] nested arrays"); failed += 1 }
 
     // Fixed-size arrays
     const fixed [i64, 3] = {10, 20, 30}
     if len(fixed) == 3 && fixed[2] == 30 {
         println("  [PASS] fixed-size array [i64, 3]")
         passed += 1
-    } otherwise { println("  [FAIL] fixed-size array") failed += 1 }
+    } otherwise { println("  [FAIL] fixed-size array"); failed += 1 }
 
     // arrays.contains
     mut haystack [i64] = {1, 2, 3, 4, 5}
     if arrays.contains(haystack, 3) && !arrays.contains(haystack, 99) {
         println("  [PASS] arrays.contains")
         passed += 1
-    } otherwise { println("  [FAIL] arrays.contains") failed += 1 }
+    } otherwise { println("  [FAIL] arrays.contains"); failed += 1 }
 
     // arrays.index_of
     mut idx i64 = arrays.index_of(haystack, 3)
     if idx == 2 {
         println("  [PASS] arrays.index_of")
         passed += 1
-    } otherwise { println("  [FAIL] arrays.index_of — got ${idx}") failed += 1 }
+    } otherwise { println("  [FAIL] arrays.index_of — got ${idx}"); failed += 1 }
 
     // arrays.reverse
     mut rev [i64] = {1, 2, 3}
@@ -67,7 +67,7 @@ do main() {
     if rev[0] == 3 && rev[2] == 1 {
         println("  [PASS] arrays.reverse")
         passed += 1
-    } otherwise { println("  [FAIL] arrays.reverse") failed += 1 }
+    } otherwise { println("  [FAIL] arrays.reverse"); failed += 1 }
 
     // arrays.sort
     mut unsorted [i64] = {5, 3, 1, 4, 2}
@@ -75,20 +75,20 @@ do main() {
     if unsorted[0] == 1 && unsorted[4] == 5 {
         println("  [PASS] arrays.sort_asc")
         passed += 1
-    } otherwise { println("  [FAIL] arrays.sort_asc") failed += 1 }
+    } otherwise { println("  [FAIL] arrays.sort_asc"); failed += 1 }
 
     // arrays.sum, min, max
     mut nums [i64] = {10, 20, 30}
     if arrays.get_sum(nums) == 60 && arrays.get_min(nums) == 10 && arrays.get_max(nums) == 30 {
         println("  [PASS] arrays.get_sum/get_min/get_max")
         passed += 1
-    } otherwise { println("  [FAIL] arrays.get_sum/get_min/get_max") failed += 1 }
+    } otherwise { println("  [FAIL] arrays.get_sum/get_min/get_max"); failed += 1 }
 
     // arrays.is_empty
     if arrays.is_empty(empty) && !arrays.is_empty(nums) {
         println("  [PASS] arrays.is_empty")
         passed += 1
-    } otherwise { println("  [FAIL] arrays.is_empty") failed += 1 }
+    } otherwise { println("  [FAIL] arrays.is_empty"); failed += 1 }
 
     // arrays.slice
     mut full [i64] = {0, 1, 2, 3, 4, 5}
@@ -96,7 +96,7 @@ do main() {
     if len(sliced) == 3 && sliced[0] == 1 && sliced[2] == 3 {
         println("  [PASS] arrays.slice")
         passed += 1
-    } otherwise { println("  [FAIL] arrays.slice") failed += 1 }
+    } otherwise { println("  [FAIL] arrays.slice"); failed += 1 }
 
     // Summary
     println("")

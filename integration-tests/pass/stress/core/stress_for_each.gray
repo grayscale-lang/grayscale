@@ -17,7 +17,7 @@ do main() {
     if sum == 60 {
         println("  [PASS] for_each i64 array")
         passed += 1
-    } otherwise { println("  [FAIL] for_each i64 — got ${sum}") failed += 1 }
+    } otherwise { println("  [FAIL] for_each i64 — got ${sum}"); failed += 1 }
 
     // for_each with index
     mut idx_sum i64 = 0
@@ -27,7 +27,7 @@ do main() {
     if idx_sum == 3 {
         println("  [PASS] for_each with index (0+1+2=3)")
         passed += 1
-    } otherwise { println("  [FAIL] for_each index — got ${idx_sum}") failed += 1 }
+    } otherwise { println("  [FAIL] for_each index — got ${idx_sum}"); failed += 1 }
 
     // for_each discard index
     mut val_sum i64 = 0
@@ -37,7 +37,7 @@ do main() {
     if val_sum == 60 {
         println("  [PASS] for_each _, item (discard index)")
         passed += 1
-    } otherwise { println("  [FAIL] for_each discard index") failed += 1 }
+    } otherwise { println("  [FAIL] for_each discard index"); failed += 1 }
 
     // for_each on string array
     mut concat string = ""
@@ -48,7 +48,7 @@ do main() {
     if concat == "abc" {
         println("  [PASS] for_each string array")
         passed += 1
-    } otherwise { println("  [FAIL] for_each string — got ${concat}") failed += 1 }
+    } otherwise { println("  [FAIL] for_each string — got ${concat}"); failed += 1 }
 
     // for_each characters in string
     mut chr_count i64 = 0
@@ -58,7 +58,7 @@ do main() {
     if chr_count == 5 {
         println("  [PASS] for_each chars in string")
         passed += 1
-    } otherwise { println("  [FAIL] for_each chars — got ${chr_count}") failed += 1 }
+    } otherwise { println("  [FAIL] for_each chars — got ${chr_count}"); failed += 1 }
 
     // for_each with break
     mut break_count i64 = 0
@@ -70,7 +70,7 @@ do main() {
     if break_count == 4 {
         println("  [PASS] for_each with break")
         passed += 1
-    } otherwise { println("  [FAIL] for_each break — got ${break_count}") failed += 1 }
+    } otherwise { println("  [FAIL] for_each break — got ${break_count}"); failed += 1 }
 
     // for_each with continue
     mut skip_sum i64 = 0
@@ -81,7 +81,7 @@ do main() {
     if skip_sum == 25 {
         println("  [PASS] for_each with continue (odd sum = 25)")
         passed += 1
-    } otherwise { println("  [FAIL] for_each continue — got ${skip_sum}") failed += 1 }
+    } otherwise { println("  [FAIL] for_each continue — got ${skip_sum}"); failed += 1 }
 
     // Nested for_each
     mut nested_count i64 = 0
@@ -95,7 +95,7 @@ do main() {
     if nested_count == 4 {
         println("  [PASS] nested for_each (2x2=4)")
         passed += 1
-    } otherwise { println("  [FAIL] nested for_each — got ${nested_count}") failed += 1 }
+    } otherwise { println("  [FAIL] nested for_each — got ${nested_count}"); failed += 1 }
 
     // Summary
     println("")

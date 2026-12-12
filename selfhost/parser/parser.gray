@@ -1398,6 +1398,36 @@ fn parse_expression(parser ^Parser, prec i64) -> ^ast.AstNode {
 
 // --- Statement parsing: block ---
 
+// Steps past the last token of a statement. The next one may not start on the
+// same line without a ';' between them. A statement that reported an error may
+// have stopped early, so it is not checked.
+fn advance_past_statement(parser ^Parser, statement ^ast.AstNode, errors_before i64) {
+    last_token token.Token = parser^.cur_token
+    mut end_line i64 = last_token.line
+    if last_token.kind == token.TokenKind.RAW_STRING {
+        end_line = end_line + strings.count(last_token.literal, "\n")
+    }
+    advance(parser)
+    if len(parser^.errors) != errors_before || last_token.kind == token.TokenKind.SEMICOLON { return }
+    if cur_is(parser, token.TokenKind.SEMICOLON) || cur_is(parser, token.TokenKind.RBRACE) ||
+       cur_is(parser, token.TokenKind.EOF) || parser^.cur_token.line != end_line { return }
+    // `retrun 5` is a misspelled statement word followed by its operand, and
+    // `retrun x + 1` reads as a declaration of `retrun` cut off at `+`
+    mut word string = ""
+    if statement^.kind == ast.NodeKind.EXPR_STMT && statement^.expr_stmt^.expr != nil && statement^.expr_stmt^.expr^.kind == ast.NodeKind.LABEL {
+        word = statement^.expr_stmt^.expr^.label^.value
+    } or statement^.kind == ast.NodeKind.VAR_DECL && statement^.var_decl^.value == nil && get_token_precedence(parser^.cur_token.kind) > PREC_LOWEST {
+        word = statement^.var_decl^.name
+    }
+    mut suggestion string = ""
+    if word != "" { suggestion = suggest.suggest_statement_name(word) }
+    if suggestion == "" {
+        report(parser, "E2104")
+        return
+    }
+    report_help_at(parser, "E2104", "did you mean '${suggestion}'?", parser^.cur_token.line, parser^.cur_token.col)
+}
+
 fn parse_block_statement(parser ^Parser) -> ^ast.AstNode {
     parser^.depth = parser^.depth + 1
     if parser^.depth > MAX_PARSE_DEPTH {
@@ -1417,6 +1447,7 @@ fn parse_block_statement(parser ^Parser) -> ^ast.AstNode {
             continue
         }
         parser^.seen_attribute_mask = 0
+        errors_before i64 = len(parser^.errors)
         statement = parse_statement(parser)
         if statement != nil {
             arrays.append(stmts, statement)
@@ -1426,7 +1457,7 @@ fn parse_block_statement(parser ^Parser) -> ^ast.AstNode {
             if cur_is(parser, token.TokenKind.RBRACE) { break }
             continue
         }
-        advance(parser)
+        advance_past_statement(parser, statement, errors_before)
     }
 
     bd^.stmts = stmts
@@ -3781,22 +3812,6 @@ fn parse_statement(parser ^Parser) -> ^ast.AstNode {
     }
 }
 
-// True for `name operand <operator> ...` on one line where `name` is a near
-// miss of a statement word: no declaration can continue with an operator, so
-// this is a misspelled statement over an expression such as `retrun x + 1`.
-fn is_misspelled_statement_before_operand(parser ^Parser) -> bool {
-    if !cur_is(parser, token.TokenKind.IDENT) || !peek_is(parser, token.TokenKind.IDENT) || parser^.peek_token.line != parser^.cur_token.line {
-        return false
-    }
-    if suggest.suggest_statement_name(parser^.cur_token.literal) == "" { return false }
-    snapshot = save_snapshot(parser)
-    advance(parser)
-    following token.TokenKind = parser^.peek_token.kind
-    is_operator bool = parser^.peek_token.line == parser^.cur_token.line && following != token.TokenKind.LT && get_token_precedence(following) > PREC_LOWEST && get_token_precedence(following) < PREC_CALL
-    restore_snapshot(parser, snapshot)
-    return is_operator
-}
-
 // `name: for ...`: a label before a loop. The current token is the name.
 fn parse_labeled_statement(parser ^Parser) -> ^ast.AstNode {
     label_token token.Token = parser^.cur_token
@@ -3835,17 +3850,6 @@ fn parse_loop_jump_statement(parser ^Parser, kind ast.NodeKind) -> ^ast.AstNode 
 fn parse_expression_or_bare_declaration(parser ^Parser) -> ^ast.AstNode {
     if cur_is(parser, token.TokenKind.IDENT) && peek_is(parser, token.TokenKind.COLON) {
         return parse_labeled_statement(parser)
-    }
-    if is_misspelled_statement_before_operand(parser) {
-        // `retrun x + 1`: the typechecker reports the misspelled name, so keep
-        // it as the statement and drop the rest of the line.
-        misspelled = ast.ast_alloc(ast.NodeKind.EXPR_STMT, parser^.cur_token)
-        misspelled_data = new(ast.ExprStmtData)
-        misspelled_data^.expr = parse_expression(parser, PREC_LOWEST)
-        misspelled^.expr_stmt = misspelled_data
-        statement_line i64 = parser^.cur_token.line
-        as_long_as !peek_is(parser, token.TokenKind.EOF) && parser^.peek_token.line == statement_line { advance(parser) }
-        return misspelled
     }
     // Bare variable declaration: also array types (`x [i64] = {1,2,3}`).
     // Whitespace before '[' disambiguates from an index expression.
@@ -3914,6 +3918,7 @@ fn parse_program(parser ^Parser) -> ^ast.AstNode {
             continue
         }
         parser^.seen_attribute_mask = 0
+        errors_before i64 = len(parser^.errors)
         statement = parse_statement(parser)
         if statement != nil && statement^.kind == ast.NodeKind.BLOCK_STMT && !statement^.block^.is_unsafe {
             // `A, B i64 = 1, 2` at file scope: one global per name
@@ -3925,7 +3930,7 @@ fn parse_program(parser ^Parser) -> ^ast.AstNode {
             synchronize(parser)
             continue
         }
-        advance(parser)
+        advance_past_statement(parser, statement, errors_before)
     }
 
     pd^.stmts = stmts
