@@ -1846,6 +1846,15 @@ static AstNode *parse_discard_statement(Parser *parser) {
 /* Numbers the temporaries that hold a multi-name declaration's values. */
 static int multi_variable_counter = 0;
 
+/* A declaration's type is written on its name's line; a name on the next line
+ * starts a statement. */
+static bool peek_starts_declared_type(Parser *parser) {
+    if (parser->peek_token.line != parser->current_token.line) return false;
+    return peek_token_is(parser, TOKEN_IDENTIFIER) || peek_token_is(parser, TOKEN_CARET) ||
+        peek_token_is(parser, TOKEN_LEFT_BRACKET) || peek_token_is(parser, TOKEN_STRUCT) ||
+        peek_token_is(parser, TOKEN_ENUM) || peek_token_is(parser, TOKEN_GENERIC);
+}
+
 static AstNode *parse_variable_declaration_common(Parser *parser, bool is_bare) {
     AstNode *node = ast_allocate(parser->arena, NODE_VARIABLE_DECLARATION, parser->current_token);
 
@@ -1881,9 +1890,7 @@ static AstNode *parse_variable_declaration_common(Parser *parser, bool is_bare) 
     }
 
     node->data.variable_declaration.type_name = NULL;
-    if (peek_token_is(parser, TOKEN_IDENTIFIER) || peek_token_is(parser, TOKEN_CARET) || peek_token_is(parser, TOKEN_LEFT_BRACKET) ||
-        peek_token_is(parser, TOKEN_STRUCT) || peek_token_is(parser, TOKEN_ENUM) ||
-        peek_token_is(parser, TOKEN_GENERIC)) {
+    if (peek_starts_declared_type(parser)) {
         next_token(parser);
         node->data.variable_declaration.type_name = parse_complex_type(parser);
         if (!node->data.variable_declaration.type_name) return NULL;
@@ -1941,9 +1948,7 @@ static AstNode *parse_variable_declaration_common(Parser *parser, bool is_bare) 
                 name_tokens[variable_count] = parser->current_token;
                 names[variable_count] = parser->current_token.literal;
                 if (current_token_is(parser, TOKEN_BLANK)) names[variable_count] = "_";
-                if (peek_token_is(parser, TOKEN_IDENTIFIER) || peek_token_is(parser, TOKEN_CARET) ||
-                    peek_token_is(parser, TOKEN_LEFT_BRACKET) || peek_token_is(parser, TOKEN_STRUCT) ||
-                    peek_token_is(parser, TOKEN_ENUM) || peek_token_is(parser, TOKEN_GENERIC)) {
+                if (peek_starts_declared_type(parser)) {
                     next_token(parser);
                     types[variable_count] = parse_complex_type(parser);
                     if (!types[variable_count]) return NULL;

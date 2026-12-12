@@ -2071,6 +2071,8 @@ fn parse_discard_statement(parser ^Parser) -> ^ast.AstNode {
 
 // True when the parser's peek token can begin a type annotation.
 fn peek_starts_type(parser ^Parser) -> bool {
+    // A type is written on its name's line; a name on the next line starts a statement
+    if parser^.peek_token.line != parser^.cur_token.line { return false }
     return peek_is(parser, token.TokenKind.IDENT) || peek_is(parser, token.TokenKind.CARET) || peek_is(parser, token.TokenKind.LBRACKET) ||
            peek_is(parser, token.TokenKind.STRUCT) || peek_is(parser, token.TokenKind.ENUM) || peek_is(parser, token.TokenKind.GENERIC)
 }

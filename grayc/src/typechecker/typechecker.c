@@ -15390,6 +15390,11 @@ static void check_variable_declaration_annotation(TypeChecker *checker, AstNode 
     if (!node->data.variable_declaration.is_mutable && !node->data.variable_declaration.value) {
         NODE_ERROR_FORMATTED(checker, node, "E2011", VARIABLE_DISPLAY_NAME(node));
     }
+    /* A variable takes its type from the annotation or from the value. */
+    if (node->data.variable_declaration.is_mutable && !node->data.variable_declaration.value &&
+        !node->data.variable_declaration.type_name) {
+        NODE_ERROR_FORMATTED(checker, node, "E3218", VARIABLE_DISPLAY_NAME(node));
+    }
     /* W1004: a mut-class declaration with a type but no value silently
      * zero-initializes. State the fact so a dropped '= value' is visible.
      * Skip synthetic decls and '_'; guard against the generic re-check
@@ -15978,7 +15983,10 @@ static void declare_variable_symbol(TypeChecker *checker, AstNode *node, GrayTyp
          * import_files[]'s own NULL-means-main-file convention. */
         report_shadowed_module(checker, node, node->data.variable_declaration.name, VARIABLE_DISPLAY_NAME(node));
         } /* end: name != "main" */
-        if (declared->kind == TYPE_KIND_UNKNOWN && !type_name_has_unbound_generic(declared->name) &&
+        /* A declaration with neither a type nor a value (E3218) is registered,
+         * so a later use of the name is not also reported as undefined. */
+        bool has_type_source = node->data.variable_declaration.value || node->data.variable_declaration.type_name;
+        if (has_type_source && declared->kind == TYPE_KIND_UNKNOWN && !type_name_has_unbound_generic(declared->name) &&
             !(node->data.variable_declaration.value &&
               (node->data.variable_declaration.value->kind == NODE_CALL_EXPRESSION ||
                node->data.variable_declaration.value->kind == NODE_MEMBER_EXPRESSION))) {

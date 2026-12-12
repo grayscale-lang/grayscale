@@ -8942,7 +8942,10 @@ fn declare_variable_symbol(checker ^TypeChecker, node ^ast.AstNode, declared ^ty
     // reported upstream, and declaring it would cascade. A call or member value, or
     // a value derived from a generic-typed one, is declared anyway.
     initial_value = node^.var_decl^.value
-    if declared^.kind == types.TypeKind.UNKNOWN && !strings.contains(declared^.name, "?") && !(initial_value != nil && (initial_value^.kind == ast.NodeKind.CALL_EXPR || initial_value^.kind == ast.NodeKind.MEMBER_EXPR || (initial_value^.kind == ast.NodeKind.LABEL && initial_value^.label^.qualifier != ""))) {
+    // A declaration with neither a type nor a value (E3218) is registered, so a later use of
+    // the name is not also reported as undefined
+    has_type_source bool = initial_value != nil || node^.var_decl^.type_name != ""
+    if has_type_source && declared^.kind == types.TypeKind.UNKNOWN && !strings.contains(declared^.name, "?") && !(initial_value != nil && (initial_value^.kind == ast.NodeKind.CALL_EXPR || initial_value^.kind == ast.NodeKind.MEMBER_EXPR || (initial_value^.kind == ast.NodeKind.LABEL && initial_value^.label^.qualifier != ""))) {
         mut generic_propagation = false
         if initial_value != nil && initial_value^.kind == ast.NodeKind.LABEL {
             source = scope.scope_lookup(checker^.current_scope, initial_value^.label^.value)
@@ -9391,6 +9394,10 @@ fn check_variable_declaration_annotation(checker ^TypeChecker, node ^ast.AstNode
     // A const needs a value
     if !variable_data^.is_mutable && value == nil {
         add_diagnostic(checker, "E2011", error_registry.registry_message_formatted("E2011", {display}), file, line, col)
+    }
+    // A variable takes its type from the annotation or from the value
+    if variable_data^.is_mutable && value == nil && variable_data^.type_name == "" {
+        add_diagnostic(checker, "E3218", error_registry.registry_message_formatted("E3218", {display}), file, line, col)
     }
     // A type name used as the value
     if value != nil && value^.kind == ast.NodeKind.LABEL && reserved.is_reserved_type_name(value^.label^.value) {
