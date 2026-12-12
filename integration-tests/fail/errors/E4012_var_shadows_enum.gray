@@ -1,0 +1,13 @@
+/*
+ * Error Test: E4012 - variable shadows an enum definition
+ * Expected: "variable 'Status' shadows a type definition with the same name"
+ */
+
+// expect-error: E4012
+// expect-error-count: 1
+
+const Status enum { ACTIVE; INACTIVE }
+
+do main() {
+    mut Status = "shadowed"
+}

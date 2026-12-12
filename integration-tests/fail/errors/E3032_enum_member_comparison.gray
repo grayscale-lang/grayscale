@@ -1,0 +1,16 @@
+/*
+ * Error Test: E3032 - comparing members of different enum types
+ * Expected: "cannot compare enum 'Status' with enum 'Other'"
+ */
+
+// expect-error: E3032
+// expect-error-count: 1
+
+const Status enum { ACTIVE; INACTIVE }
+const Other enum { A; B }
+
+do main() {
+    if Status.ACTIVE == Other.A {
+        println("Different enum members are equal")
+    }
+}
