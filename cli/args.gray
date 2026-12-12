@@ -209,11 +209,11 @@ do build_commands() -> [CommandSpec] {
     help.completer = .HELP
     arrays.append(commands, help)
 
-    arrays.append(commands, new_command("install", "<version>", "Install a specific Grayscale version, replacing the current install", args_text.LONG_INSTALL, .ONE_EXACT))
+    arrays.append(commands, new_command("install", "<build>", "Install an experimental build by number, replacing the current install", args_text.LONG_INSTALL, .ONE_EXACT))
     mut install_spec CommandSpec = commands[len(commands) - 1]
-    install_spec.requires = "a <version>"
-    install_spec.usage = "<version>"
-    install_spec.example = "\"grayscale: v0.11.5\""
+    install_spec.requires = "a <build>"
+    install_spec.usage = "<build>"
+    install_spec.example = "build8"
     commands[len(commands) - 1] = install_spec
 
     mut man CommandSpec = new_command("man", "[name]", "Show documentation for builtins, stdlib, the language, and error codes", args_text.LONG_MAN, .MAX_ONE)

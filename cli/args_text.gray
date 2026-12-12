@@ -152,11 +152,10 @@ const LONG_VERSION string = `Print the installed Grayscale version, commit, and 
 Example:
   gray version`
 
-const LONG_INSTALL string = `Install a specific Grayscale version by exact semver, replacing the current install. Downgrades are supported.
+const LONG_INSTALL string = `Install an experimental build of Grayscale by its number, replacing the current install. For any other version, download it from the releases page.
 
-Examples:
-  gray install "grayscale: v0.11.5"
-  gray install v0.11.5`
+Example:
+  gray install build8`
 
 const LONG_REPORT string = `Print the Grayscale version, commit, install path, OS, CPU, RAM, and C compiler details to paste into a bug report.
 

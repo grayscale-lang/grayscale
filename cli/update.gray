@@ -23,6 +23,10 @@ const TRUSTED_UPDATE_HOST string = "github.com"
 const TRUSTED_UPDATE_PATH_PREFIX string = "/grayscale-lang/grayscale/releases/download/"
 const MAX_DOWNLOAD_BYTES i64 = 268435456
 const MAX_CHECKSUM_BYTES i64 = 1024
+const MAX_CHANGELOG_BYTES i64 = 4194304
+const CHANGELOG_URL string = "https://raw.githubusercontent.com/grayscale-lang/grayscale/main/CHANGELOG.md"
+const CHANGELOG_PAGE_URL string = "https://github.com/grayscale-lang/grayscale/blob/main/CHANGELOG.md"
+const RELEASES_PAGE_URL string = "https://github.com/grayscale-lang/grayscale/releases"
 const DOWNLOAD_TIMEOUT_SECONDS i64 = 300
 const LIST_TIMEOUT_SECONDS i64 = 10
 const EXECUTABLE_MODE i64 = 493
@@ -441,103 +445,58 @@ do run_update(confirm bool, url string) -> i64 {
     return 0
 }
 
-// normalize_tag strips the release prefix and a leading 'v', so user input and
-// GitHub tag names compare cleanly.
-do normalize_tag(tag string) -> string {
-    return strings.remove_prefix(strings.remove_prefix(tag, versions.RELEASE_TAG_PREFIX), "v")
+// print_changelog_section prints what CHANGELOG.md says about tag, or a link to
+// the file when it has no section for it yet.
+do print_changelog_section(tag string) {
+    body, download_err = curl_download(CHANGELOG_URL, "", MAX_CHANGELOG_BYTES)
+    if download_err != nil {
+        eprintln("Error fetching the changelog: ${download_err.message}\n${CHANGELOG_PAGE_URL}")
+        return
+    }
+    section string = changelog.release_section(body, tag)
+    if section == "" {
+        println("The changelog has no section for ${tag} yet: ${CHANGELOG_PAGE_URL}")
+        return
+    }
+    println("\n${section}\n")
 }
 
-do is_alphanumeric_char(c char) -> bool {
-    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-}
-
-// skip_label returns the index after a '+' suffix that starts at from:
-// an alphanumeric, then alphanumerics, dots and hyphens. It returns -1 when the
-// suffix is malformed.
-do skip_label(text string, from i64) -> i64 {
-    if from >= len(text) || !is_alphanumeric_char(text[from]) {
-        return -1
-    }
-    mut index i64 = from
-    as_long_as index < len(text) && (is_alphanumeric_char(text[index]) || text[index] == '.' || text[index] == '-') {
-        index = index + 1
-    }
-    return index
-}
-
-// is_exact_semver reports whether text is a fully qualified semver such as
-// "v0.11.5" or "0.12.0+build": three numbers and optional build metadata.
-// Partial versions like "2.5" are not.
-do is_exact_semver(text string) -> bool {
-    mut index i64 = 0
-    if strings.starts_with(text, "v") {
-        index = 1
-    }
-    for part in range(0, 3) {
-        digits_end i64 = changelog.skip_digits(text, index)
-        if digits_end == index {
-            return false
-        }
-        index = digits_end
-        if part < 2 {
-            if index >= len(text) || text[index] != '.' {
-                return false
-            }
-            index = index + 1
-        }
-    }
-    if index < len(text) && text[index] == '+' {
-        index = skip_label(text, index + 1)
-        if index < 0 {
-            return false
-        }
-    }
-    return index == len(text)
-}
-
-// run_install is gray install: it installs an exact version, replacing the
-// current install. A version older than the running one is installed with a
-// one-line downgrade warning.
+// run_install is gray install: it installs an experimental build by number,
+// replacing the current install.
 do run_install(requested string) -> i64 {
-    version_text string = strings.trim(strings.remove_prefix(requested, "grayscale:"))
-    if version_text == "" {
-        eprintln("error: gray install requires a <version>\n  usage:   gray install <version>\n  example: gray install \"grayscale: v0.11.5\"")
-        return 1
-    }
-    if !is_exact_semver(version_text) {
-        eprintln("error: '${version_text}' is not a fully-qualified semver\ngray install requires an exact version like \"grayscale: v0.11.5\"\npartial versions, ranges, and shorthand are not accepted")
+    if !versions.is_build_argument(requested) {
+        eprintln("gray install only takes a build number, such as build8.\nFor any other version of Grayscale, download it from ${RELEASES_PAGE_URL}")
         return 1
     }
 
-    println("Current version: ${version.VERSION}")
-    println("Requested:       ${version_text}")
-
-    all_releases, list_err = releases.fetch_all_releases(LIST_TIMEOUT_SECONDS)
+    target, found, newest, list_err = releases.find_build(requested, LIST_TIMEOUT_SECONDS)
     if list_err != nil {
         eprintln("Error fetching release list: ${list_err.message}")
         return 1
     }
-
-    wanted string = normalize_tag(version_text)
-    mut target releases.Release = releases.Release{tag_name: "", body: "", assets: {}}
-    mut found bool = false
-    for_each release in all_releases {
-        if !found && normalize_tag(release.tag_name) == wanted {
-            target = release
-            found = true
-        }
-    }
     if !found {
-        eprintln(not_found_message(version_text, all_releases))
+        eprintln(not_found_message(requested, newest))
         return 1
     }
 
-    // Downgrade warning, after the target is known to exist.
-    comparison i64 = versions.compare_semver(target.tag_name, version.VERSION)
-    if comparison < 0 {
-        println("\n${YELLOW}warning: downgrading from ${version.VERSION} to ${target.tag_name}${RESET}")
-    } or comparison == 0 {
-        println("\nYou're already on ${target.tag_name}.")
+    running versions.VersionInfo = versions.version_info(version.VERSION)
+    if running.display == target.tag_name {
+        println("You're already on ${target.tag_name}.")
+        return 0
+    }
+
+    if confirmed("View the changelog for ${target.tag_name}? (y/N): ") {
+        print_changelog_section(target.tag_name)
+    }
+
+    wanted_number, _ = versions.build_number(target.tag_name)
+    running_number, running_is_build = versions.build_number(running.display)
+    if running_is_build && wanted_number < running_number {
+        println("${YELLOW}warning: downgrading from ${version.VERSION} to ${target.tag_name}${RESET}")
+    }
+
+    if !confirmed("Install ${target.tag_name}? (y/N): ") {
+        println("Install cancelled.")
         return 0
     }
 
@@ -561,32 +520,14 @@ do run_install(requested string) -> i64 {
     return 0
 }
 
-// not_found_message names the version that was not found and up to five of the
-// highest releases to retry with.
-do not_found_message(requested string, all_releases [releases.Release]) -> string {
-    mut message string = "error: version '${requested}' was not found in the release list"
-    mut all [string] = {}
-    for_each release in all_releases {
-        arrays.append(all, release.tag_name)
-    }
-    // Sort descending by semver.
-    for first in range(0, len(all)) {
-        for second in range(first + 1, len(all)) {
-            if versions.compare_semver(all[second], all[first]) > 0 {
-                swapped string = all[first]
-                all[first] = all[second]
-                all[second] = swapped
-            }
-        }
-    }
-    mut shown i64 = 5
-    if len(all) < shown {
-        shown = len(all)
-    }
-    if shown > 0 {
-        message = message + "\n\nNearby available versions:"
-        for index in range(0, shown) {
-            message = message + "\n  ${all[index]}"
+// not_found_message names the build that was not found and the newest builds to
+// retry with.
+do not_found_message(requested string, newest [releases.Release]) -> string {
+    mut message string = "error: ${requested} not found"
+    if len(newest) > 0 {
+        message = message + "\n\nNewest builds:"
+        for_each release in newest {
+            message = message + "\n  ${release.tag_name}"
         }
     }
     return message

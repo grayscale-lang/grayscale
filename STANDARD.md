@@ -5427,7 +5427,7 @@ The `gray` command-line tool provides the following commands:
 | `gray report` | Print system info for bug reports |
 | `gray verify` | Run the built-in language verification test suite |
 | `gray update` | Check for updates and upgrade |
-| `gray install <version>` | Install a specific version by exact semver |
+| `gray install <build>` | Install an experimental build by number |
 | `gray version` | Show version information |
 | `gray cross build <file.gray/.grayscale>` | Cross-compile for another platform via Zig |
 | `gray cross targets` | List supported cross-compilation targets |
@@ -5771,15 +5771,14 @@ gray update
 
 ### 13.12 `gray install`
 
-Install a specific Grayscale version by exact semver, replacing the current installation. Supports downgrades.
+Install an experimental build of Grayscale by its build number, replacing the current installation. A build older than the running one can be installed; a warning is printed first. Before installing, `gray install` offers to show the build's section of `CHANGELOG.md`, then asks for confirmation; both questions default to no. Any other version is downloaded from the releases page.
 
 ```
-gray install <version>
+gray install <build>
 ```
 
 ```bash
-gray install v0.11.5
-gray install "grayscale: v0.11.5"
+gray install build8
 ```
 
 ### 13.13 `gray version`

@@ -19,6 +19,26 @@ do is_release_tag(tag string) -> bool {
     return strings.starts_with(tag, RELEASE_TAG_PREFIX) || strings.starts_with(tag, EXPERIMENTAL_TAG_PREFIX)
 }
 
+// is_build_argument reports whether text names a build, such as "build8".
+do is_build_argument(text string) -> bool {
+    return strings.starts_with(text, "build") && is_digit_text(strings.remove_prefix(text, "build"))
+}
+
+// build_number is the build number of an experimental release tag.
+do build_number(tag string) -> (i64, bool) {
+    marker string = "-build"
+    cut i64 = strings.last_index_of(tag, marker)
+    if !strings.starts_with(tag, EXPERIMENTAL_TAG_PREFIX) || cut < 0 {
+        return 0, false
+    }
+    digits string = strings.slice(tag, cut + len(marker), len(tag))
+    if !is_digit_text(digits) {
+        return 0, false
+    }
+    number, _ = scan_integer(digits)
+    return number, true
+}
+
 // VersionInfo holds the derived pieces of the version string baked in at
 // build time.
 const VersionInfo struct {

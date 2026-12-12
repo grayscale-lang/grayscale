@@ -19,6 +19,8 @@ const UPDATE_CHECK_DIRECTORY string = ".gray"
 const UPDATE_CHECK_FILE string = "update_check"
 const CHECK_TIMEOUT_SECONDS i64 = 2
 const MAX_CHANGELOG_VERSIONS i64 = 10
+const RELEASES_PER_PAGE i64 = 100
+const NEWEST_BUILDS_SHOWN i64 = 5
 const DIRECTORY_MODE i64 = 448
 const PRIVATE_FILE_MODE i64 = 384
 
@@ -148,16 +150,17 @@ do fetch_latest_release(timeout_seconds i64) -> (Release, Error) {
     return release, nil
 }
 
-// fetch_all_releases fetches the release list, keeping only Grayscale-era
-// releases (grayscale-v* and experimental-* tags) so legacy releases are left out of version
-// discovery.
-do fetch_all_releases(timeout_seconds i64) -> ([Release], Error) {
-    body, get_err = http_get(RELEASES_URL, timeout_seconds)
+// fetch_release_page fetches one page of the release list, keeping only
+// Grayscale-era releases (grayscale-v* and experimental-* tags) so legacy
+// releases are left out of version discovery. The count is of every release on
+// the page, kept or not.
+do fetch_release_page(url string, timeout_seconds i64) -> ([Release], i64, Error) {
+    body, get_err = http_get(url, timeout_seconds)
     if get_err != nil {
-        return {}, get_err
+        return {}, 0, get_err
     }
     if !json.is_valid(body) {
-        return {}, error(.InvalidInput, "invalid JSON from GitHub")
+        return {}, 0, error(.InvalidInput, "invalid JSON from GitHub")
     }
     all [Release] = json.parse(body)
     mut filtered [Release] = {}
@@ -166,7 +169,42 @@ do fetch_all_releases(timeout_seconds i64) -> ([Release], Error) {
             arrays.append(filtered, release)
         }
     }
-    return filtered, nil
+    return filtered, len(all), nil
+}
+
+// fetch_all_releases fetches the newest page of the release list.
+do fetch_all_releases(timeout_seconds i64) -> ([Release], Error) {
+    releases, _, fetch_err = fetch_release_page(RELEASES_URL, timeout_seconds)
+    return releases, fetch_err
+}
+
+// find_build pages through the release list for the experimental build named
+// build, such as "build8". When there is none, the newest builds are returned.
+do find_build(build string, timeout_seconds i64) -> (Release, bool, [Release], Error) {
+    none Release = Release{tag_name: "", body: "", assets: {}}
+    mut newest [Release] = {}
+    mut page i64 = 1
+    mut listed i64 = RELEASES_PER_PAGE
+    as_long_as listed == RELEASES_PER_PAGE {
+        releases, page_count, fetch_err = fetch_release_page("${RELEASES_URL}?per_page=${RELEASES_PER_PAGE}&page=${page}", timeout_seconds)
+        if fetch_err != nil {
+            return none, false, newest, fetch_err
+        }
+        for_each release in releases {
+            if !strings.starts_with(release.tag_name, versions.EXPERIMENTAL_TAG_PREFIX) {
+                continue
+            }
+            if strings.ends_with(release.tag_name, "-${build}") {
+                return release, true, newest, nil
+            }
+            if len(newest) < NEWEST_BUILDS_SHOWN {
+                arrays.append(newest, release)
+            }
+        }
+        listed = page_count
+        page = page + 1
+    }
+    return none, false, newest, nil
 }
 
 // pick_newest is the most recently published release of any kind. GitHub lists
