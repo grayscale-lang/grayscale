@@ -138,7 +138,7 @@ bool         char        Error       func        map
 nil          SourceLocation          string
 ```
 
-`Error`, `ErrorCode`, and `SourceLocation` are compiler-provided types (returned by `error()` / fallible calls and by `here()`), so they are always reserved. A stdlib module's opaque type — `Database`, `Router`, `Thread`, `Mutex`, `Channel`, `Socket`, `Listener`, `SpinLock`, `Arena`, `UUID`, `HttpRequest`, `HttpResponse`, `ExecResult`, `FileInfo` — or provided enum — `OpenFlag` (`@io`), `Platform` (`@os`) — is reserved only while that module is imported; otherwise the name is free for a user struct or enum.
+`Error`, `ErrorCode`, and `SourceLocation` are compiler-provided types (returned by `error()` / fallible calls and by `here()`), so they are always reserved. A stdlib module's type — `Database`, `Router`, `Thread`, `Mutex`, `Channel`, `Socket`, `Listener`, `SpinLock`, `Arena`, `UUID`, `HttpRequest`, `HttpResponse`, `ExecResult`, `FileInfo` — or provided enum — `OpenFlag` (`@io`), `Platform` (`@os`) — is reserved only while that module is imported; otherwise the name is free for a user struct or enum.
 
 **Sized types (reserved names):**
 ```
@@ -3424,27 +3424,9 @@ running the child so output is not reordered.
 
 A type provided by the compiler or a standard library module prints as `Name{member: value, ...}`, alone or inside a struct, array or map. String members are quoted and their contents are not escaped. A `nil` `Error` prints as `nil`.
 
-| Type | Printed members |
-|------|-----------------|
-| `Error` | `code`, `msg` |
-| `SourceLocation` | `file`, `line`, `column` |
-| `ExecResult` | `exit_code`, `stdout`, `stderr`, `signal` |
-| `FileInfo` | `size`, `mode`, `mod_time`, `is_dir`, `is_file`, `is_symlink` |
-| `HttpRequest` | `method`, `path`, `body`, `query`, `headers`, `params` |
-| `HttpResponse` | `status`, `body`, `headers` |
-| `Arena` | `size i64` (initial block size), `used i64` (bytes allocated), `is_destroyed bool` |
-| `Builder` | `value string` (the accumulated text) |
-| `Channel` | `capacity i64`, `count i64` (values waiting), `is_closed bool` |
-| `Database` | `path string` (as given to `open`), `is_open bool` |
-| `Listener` | `host string`, `port i64` (the bound address), `is_open bool` |
-| `Router` | `route_count i64`, `middleware_count i64`, `cors_origin string` |
-| `Socket` | `remote_host string`, `remote_port i64` (the peer), `is_open bool` |
-| `Thread` | `is_alive bool` |
-| `UUID` | `value string` (36-character hyphenated form) |
+The members of each type are described in its own section: [`Error`](#101-error-type), [`SourceLocation`](#319-source-location-type-sourcelocation), [`Builder`](#93-strings-module-strings), [`FileInfo`](#99-io-module-io), [`ExecResult`](#910-os-module-os), [`HttpResponse`](#911-http-module-http), [`UUID`](#914-uuid-module-uuid), [`Database`](#916-sqlite-module-sqlite), [`Router` and `HttpRequest`](#917-server-module-server), [`Socket` and `Listener`](#920-net-module-net), [`Thread`](#921-threads-module-threads), [`Mutex`](#922-sync-module-sync), [`Channel`](#923-channels-module-channels), [`Arena`](#924-memory-module-mem) and [`SpinLock`](#925-atomic-module-atomic).
 
-The members of `Arena`, `Builder`, `Channel`, `Database`, `Listener`, `Router`, `Socket`, `Thread` and `UUID` can be read but not assigned. A closed `Socket` or `Listener` reads `""`, `0` and `false`, and a destroyed `Arena` reads `0`, `0` and `true`.
-
-`Mutex` and `SpinLock` have no members. They print as `Name{0x...}`, or `Name{nil}` when never created or destroyed.
+The members of `Arena`, `Builder`, `Channel`, `Database`, `Listener`, `Router`, `Socket`, `Thread` and `UUID` can be read but not assigned. `Mutex` and `SpinLock` have no members and print as `Name{0x...}` or `Name{nil}`.
 
 #### Input Functions
 
@@ -3772,6 +3754,25 @@ do rows_to_csv(rows [[string]]) -> string {
         append_row(b, row)
     }
     return strings.build(b)
+}
+```
+
+#### Builder Members
+
+| Member | Type | Meaning |
+|---|---|---|
+| `value` | `string` | the text appended so far |
+
+`value` is read-only. A zero-value `Builder` reads `""`.
+
+```gray
+import @strings
+
+do main() {
+    mut b Builder = strings.builder()
+    strings.builder_append(b, "hi")
+    println(b.value)  // hi
+    println(b)        // Builder{value: "hi"}
 }
 ```
 
@@ -4131,7 +4132,16 @@ mut sz, err = io.file_size("data.txt")
 
 #### `FileInfo` Struct
 
-`stat` returns a `FileInfo`: `size i64` (bytes), `mode i64` (permission bits, also on Windows), `mod_time i64` (seconds since the Unix epoch), and `is_dir`, `is_file`, `is_symlink` (all `bool`). `stat` does not follow a final symlink, so `is_symlink` is accurate. A missing path returns an `Error`. `FileInfo` is reserved as a type name only while `@io` is imported.
+`stat` returns a `FileInfo`. It does not follow a final symlink, so `is_symlink` is accurate. A missing path returns an `Error`. `FileInfo` is reserved as a type name only while `@io` is imported.
+
+| Member | Type | Meaning |
+|---|---|---|
+| `size` | `i64` | size in bytes |
+| `mode` | `i64` | permission bits, also on Windows |
+| `mod_time` | `i64` | modification time in seconds since the Unix epoch |
+| `is_dir` | `bool` | the path is a directory |
+| `is_file` | `bool` | the path is a regular file |
+| `is_symlink` | `bool` | the path is a symlink |
 
 ```gray
 import @io
@@ -4219,7 +4229,14 @@ The four live metrics are fallible. macOS and Linux are supported; on any other 
 |----------|-----------|-------------|
 | `exec` | `(cmd string, args [string]) -> (ExecResult, Error)` | Run a subprocess and capture its output. `err` is non-nil only when the process could not be launched; a non-zero exit code is not an error. |
 
-`ExecResult` has the fields `exit_code` (`i64`), `stdout` (`string`), `stderr` (`string`) and `signal` (`i64`). `signal` is the number of the signal that terminated the process, or `0` when it exited normally; it is always `0` on Windows. It is reserved as a type name only while `@os` is imported.
+`ExecResult` is reserved as a type name only while `@os` is imported.
+
+| Member | Type | Meaning |
+|---|---|---|
+| `exit_code` | `i64` | the process's exit code |
+| `stdout` | `string` | captured standard output |
+| `stderr` | `string` | captured standard error |
+| `signal` | `i64` | number of the signal that terminated the process, or `0` when it exited normally; always `0` on Windows |
 
 ```gray
 mut result, err = os.exec("ls", {"-l", "/tmp"})
@@ -4283,6 +4300,17 @@ A failed request returns an Error with a fixed message and a specific code: `Uns
 | `body` | `string` | Response body |
 | `headers` | `map[string:string]` | Response headers; names are canonicalized (the first letter of each hyphen-separated word is uppercase, the rest lowercase), so the content type is `headers["Content-Type"]` whatever case the server sent |
 
+```gray
+import @server
+
+do main() {
+    mut response = server.text(200, "hi")
+    println(response.status)                   // 200
+    println(response.headers["Content-Type"])  // text/plain
+    println(response)                          // HttpResponse{status: 200, body: "hi", headers: {"Content-Type": "text/plain"}}
+}
+```
+
 ### 9.12 Crypto Module (`@crypto`)
 
 | Function | Signature | Description |
@@ -4331,6 +4359,20 @@ A failed request returns an Error with a fixed message and a specific code: `Uns
 ### 9.14 UUID Module (`@uuid`)
 
 `UUID` is a struct type (see [Section 2.5](#25-keywords)) with one read-only member, `value`, the canonical 36-character hyphenated string. Printing a `UUID` gives `UUID{value: "..."}`; `to_string()` returns the string alone. All generator and parse functions return `UUID`.
+
+| Member | Type | Meaning |
+|---|---|---|
+| `value` | `string` | canonical 36-character hyphenated form |
+
+```gray
+import @uuid
+
+do main() {
+    mut id = uuid.parse("550e8400-e29b-41d4-a716-446655440000")
+    println(id.value)  // 550e8400-e29b-41d4-a716-446655440000
+    println(id)        // UUID{value: "550e8400-e29b-41d4-a716-446655440000"}
+}
+```
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -4444,6 +4486,27 @@ for_each row in rows {
 sqlite.close(db)
 ```
 
+#### Database Members
+
+| Member | Type | Meaning |
+|---|---|---|
+| `path` | `string` | the path given to `open` |
+| `is_open` | `bool` | the database has not been closed |
+
+Members are read-only. A closed `Database` keeps its `path`; a zero-value one reads `""` and `false`.
+
+```gray
+import @sqlite
+
+do main() {
+    mut db, err = sqlite.open(":memory:")
+    assert(err == nil, "open failed")
+    println(db)          // Database{path: ":memory:", is_open: true}
+    sqlite.close(db)
+    println(db.is_open)  // false
+}
+```
+
 ### 9.17 Server Module (`@server`)
 
 An HTTP server module with dynamic handlers and path parameters.
@@ -4459,6 +4522,32 @@ An HTTP server module with dynamic handlers and path parameters.
 | `add_middleware` | `(router Router, middleware func(^HttpRequest, ^HttpResponse))` | Register a middleware function |
 
 A request runs the first route registered for its method and path. `HEAD` on a path with no `HEAD` route runs the matching `GET` route. No response to `HEAD` carries a body, and its `Content-Length` is the length the body would have had. For any other method with no route on a path that has routes, the server answers `405 Method Not Allowed` with an `Allow` header listing the accepted methods, except that with CORS enabled `OPTIONS` is answered `204 No Content`. A route registered for `HEAD` or `OPTIONS` takes precedence over these. A path with no routes is answered `404 Not Found`. Middleware runs on these generated responses too. A `204` response is sent without a body or `Content-Length`.
+
+#### Router Members
+
+| Member | Type | Meaning |
+|---|---|---|
+| `route_count` | `i64` | routes added |
+| `middleware_count` | `i64` | middleware functions added |
+| `cors_origin` | `string` | the CORS origin, or `""` when CORS is off |
+
+Members are read-only. A zero-value `Router` reads `0`, `0` and `""`.
+
+```gray
+import @server
+
+do home(req HttpRequest) -> HttpResponse {
+    return server.text(200, "Welcome!")
+}
+
+do main() {
+    mut router = server.add_router()
+    server.add_route(router, "GET", "/", ()home)
+    server.cors(router, "*")
+    println(router.route_count)  // 1
+    println(router)              // Router{route_count: 1, middleware_count: 0, cors_origin: "*"}
+}
+```
 
 #### Response Builders
 
@@ -4514,6 +4603,18 @@ do main() {
     server.add_route(r, "GET", "/", ()home)
     server.add_route(r, "GET", "/users/:id", ()get_user)
     server.listen(r, 8080)
+}
+```
+
+A handler reads the request through its members. For a `GET /items/7` request on the route `/items/:id`:
+
+```gray
+import @server
+
+do show(req HttpRequest) -> HttpResponse {
+    println("${req.method} ${req.path}")  // GET /items/7
+    println(req.params["id"])             // 7
+    return server.text(200, "ok")
 }
 ```
 
@@ -4577,6 +4678,39 @@ TCP sockets and DNS resolution.
 
 `close` closes the socket or listener behind every copy of the handle, and wakes a thread blocked on it. After that, `send`, `receive`, `receive_line` and `accept` return an Error with code `Closed`, and `close` and `set_timeout` do nothing. A zero-value `Socket` or `Listener` behaves like a closed one.
 
+#### Socket and Listener Members
+
+| `Socket` member | Type | Meaning |
+|---|---|---|
+| `remote_host` | `string` | peer IP address |
+| `remote_port` | `i64` | peer port |
+| `is_open` | `bool` | the socket has not been closed |
+
+| `Listener` member | Type | Meaning |
+|---|---|---|
+| `host` | `string` | bound IP address |
+| `port` | `i64` | bound port; after listening on port `0`, the port the system chose |
+| `is_open` | `bool` | the listener has not been closed |
+
+Members are read-only. A closed or zero-value `Socket` or `Listener` reads `""`, `0` and `false`.
+
+```gray
+import @net
+
+do main() {
+    mut listener, listen_err = net.listen(0, "127.0.0.1")
+    assert(listen_err == nil, "listen failed")
+    mut sock, connect_err = net.connect("127.0.0.1", listener.port)
+    assert(connect_err == nil, "connect failed")
+    println(listener.host)     // 127.0.0.1
+    println(sock.remote_host)  // 127.0.0.1
+    net.close(sock)
+    println(sock)              // Socket{remote_host: "", remote_port: 0, is_open: false}
+    net.close(listener)
+    println(listener)          // Listener{host: "", port: 0, is_open: false}
+}
+```
+
 ### 9.21 Threads Module (`@threads`)
 
 Thread lifecycle management. Compiler-only feature; requires POSIX threads.
@@ -4594,6 +4728,27 @@ Thread lifecycle management. Compiler-only feature; requires POSIX threads.
 
 A `Thread` that `spawn` did not return (a zero-value one), or one already passed to `join` or `detach`, is a runtime panic in `join`, `detach`, and `is_alive`. `join` and `detach` clear the handle they are given, and a copy of that handle made earlier is rejected the same way.
 
+#### Thread Members
+
+| Member | Type | Meaning |
+|---|---|---|
+| `is_alive` | `bool` | the thread's body has not returned |
+
+`is_alive` is read-only and, unlike the `is_alive` function, never panics: a zero-value handle, or one passed to `join` or `detach`, reads `false`.
+
+```gray
+import @threads
+
+do work() {}
+
+unsafe do main() {
+    mut t = threads.spawn(()work)
+    threads.join(t)
+    println(t.is_alive)  // false
+    println(t)           // Thread{is_alive: false}
+}
+```
+
 ### 9.22 Sync Module (`@sync`)
 
 Synchronization primitives for thread-safe access to shared data. Compiler-only feature; requires POSIX threads.
@@ -4607,6 +4762,19 @@ Synchronization primitives for thread-safe access to shared data. Compiler-only 
 | `destroy` | `(m Mutex)` | Destroy a mutex |
 
 A `Mutex` that `mutex()` did not create (a zero-value one, such as a `Mutex` field of a struct made with `new()`), or one already destroyed, is a runtime panic in every function above, rather than a lock that excludes nothing. `destroy` clears the handle it is given, and a copy of that handle made earlier is rejected the same way.
+
+A `Mutex` has no members. It prints as `Mutex{0x...}`, or `Mutex{nil}` when never created or destroyed.
+
+```gray
+import @sync
+
+do main() {
+    mut m = sync.mutex()
+    println(m)  // Mutex{0x...}
+    sync.destroy(m)
+    println(m)  // Mutex{nil}
+}
+```
 
 ### 9.23 Channels Module (`@channels`)
 
@@ -4627,6 +4795,27 @@ Channels are **i64-only**. Sending non-i64 types (`string`, `f64`, `bool`, etc.)
 
 A `Channel` that `open` did not create (a zero-value one) is a runtime panic in every function above.
 
+#### Channel Members
+
+| Member | Type | Meaning |
+|---|---|---|
+| `capacity` | `i64` | buffer size |
+| `count` | `i64` | values waiting |
+| `is_closed` | `bool` | `close()` was called |
+
+Members are read-only. Reading one never panics: a zero-value `Channel` reads `0`, `0` and `false`.
+
+```gray
+import @channels
+
+do main() {
+    mut ch = channels.open(4)
+    channels.send(ch, 1)
+    println("${ch.count} of ${ch.capacity}")  // 1 of 4
+    println(ch)  // Channel{capacity: 4, count: 1, is_closed: false}
+}
+```
+
 ### 9.24 Memory Module (`@mem`)
 
 Arena-based memory allocation. Compiler-only feature.
@@ -4644,6 +4833,28 @@ Arena-based memory allocation. Compiler-only feature.
 | `fill` | `(p ptr, value i64, n i64)` | Set `n` bytes at `p` to `value` |
 
 An `Arena` that `arena` did not create (a zero-value one), or one already destroyed, is a runtime panic in `destroy`, `reset`, `usage`, `init`, and `alloc`. `destroy` clears the handle it is given, and a copy of that handle made earlier is rejected the same way.
+
+#### Arena Members
+
+| Member | Type | Meaning |
+|---|---|---|
+| `size` | `i64` | the initial block size given to `arena` |
+| `used` | `i64` | bytes allocated |
+| `is_destroyed` | `bool` | `destroy` was called |
+
+Members are read-only. Reading one never panics: a destroyed or zero-value `Arena` reads `0`, `0` and `true`.
+
+```gray
+import @mem
+
+unsafe do main() {
+    mut a = mem.arena(1024)
+    println(a.size)  // 1024
+    println(a)       // Arena{size: 1024, used: 0, is_destroyed: false}
+    mem.destroy(a)
+    println(a)       // Arena{size: 0, used: 0, is_destroyed: true}
+}
+```
 
 ### 9.25 Atomic Module (`@atomic`)
 
@@ -4682,6 +4893,19 @@ All pointer arguments must be `^i64` (pointer to i64) and must point to a valid,
 A `SpinLock` is a handle to a heap-allocated lock. Copying it copies the handle, so the copy refers to the same lock. After `spinlock_destroy` on one handle, every other copy is dangling and using it is undefined behavior. The destroyed handle itself becomes inert: `spin_lock` and `spin_unlock` do nothing and `spin_trylock` returns `false`. A zero-value `SpinLock` (declared without `atomic.spinlock()`) behaves the same way.
 
 The lock is not recursive: `spin_lock` on a lock the caller already holds spins forever. `spin_unlock` on a lock nobody holds simply marks it free. `spinlock_destroy` on a lock another thread holds frees it anyway, so destroy a lock only after every thread has finished with it.
+
+A `SpinLock` has no members. It prints as `SpinLock{0x...}`, or `SpinLock{nil}` when it was never created or is the handle that was passed to `spinlock_destroy`.
+
+```gray
+import @atomic
+
+do main() {
+    mut lock = atomic.spinlock()
+    println(lock)  // SpinLock{0x...}
+    atomic.spinlock_destroy(lock)
+    println(lock)  // SpinLock{nil}
+}
+```
 
 #### Memory Barrier
 
@@ -5031,6 +5255,15 @@ error(.Unknown, "something went wrong") // no more specific code applies
 `.Unknown` (ErrorCode slot 0) is not a "no error" sentinel — "no error" is `nil`, one level up in the `(T, Error)` tuple. Reading `err.code` at all means you are holding a real error.
 
 An `Error` is usable as a local, a parameter, a return value, and a struct field. It cannot be an array element or a map key/value; to keep a collection of errors, wrap the `Error` in a struct, or store `err.code` / `err.msg`.
+
+```gray
+do main() {
+    mut err = error(.NotFound, "no such file")
+    println(err.code)  // NotFound
+    println(err.msg)   // no such file
+    println(err)       // Error{code: NotFound, msg: "no such file"}
+}
+```
 
 ### 10.2 Error Returns
 
