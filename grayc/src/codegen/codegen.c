@@ -2528,8 +2528,7 @@ static void emit_string_value(CodeGen *codegen, AstNode *node) {
     }
 }
 
-static bool interp_container_needs_value_print(CodeGen *codegen, const GrayType *type);
-static void emit_interpolated_container(CodeGen *codegen, AstNode *part, GrayType *type);
+static void emit_interpolated_value(CodeGen *codegen, AstNode *part, GrayType *type);
 
 /* The bit size a floating-point type prints at: 32 for f32, 64 for f64. */
 static int floating_point_bit_size(const char *floating_point_type_name) {
@@ -2600,54 +2599,11 @@ static void emit_interpolated_string(CodeGen *codegen, AstNode *node) {
                 emit_expression(codegen, part);
                 emit(codegen, ")");
                 break;
-            case TYPE_KIND_ARRAY: {
-                if (interp_container_needs_value_print(codegen, part_type)) {
-                    emit_interpolated_container(codegen, part, part_type);
-                    break;
-                }
-                int element_kind_tag = 0;
-                if (part_type && part_type->element_type) {
-                    GrayType *element_type = type_from_name(part_type->element_type);
-                    if (codegen_enum_is_string(codegen, part_type->element_type)) element_kind_tag = 2;
-                    else if (element_type->kind == TYPE_KIND_FLOATING_POINT) element_kind_tag = 1;
-                    else if (element_type->kind == TYPE_KIND_STRING) element_kind_tag = 2;
-                    else if (element_type->kind == TYPE_KIND_BOOL) element_kind_tag = 3;
-                    else if (element_type->kind == TYPE_KIND_CHAR) element_kind_tag = 6;
-                    else if (element_type->kind == TYPE_KIND_ENUM) {
-                        element_kind_tag = (part_type->element_type && codegen_enum_is_string(codegen, part_type->element_type)) ? 2 : 7;
-                    }
-                }
-                emit_formatted(codegen, "({ GrayArray _interp_arr = ");
-                emit_expression(codegen, part);
-                emit_formatted(codegen, "; gray_builtin_array_to_string(gray_default_arena, &_interp_arr, %d); })", element_kind_tag);
-                break;
-            }
-            case TYPE_KIND_MAP: {
-                if (interp_container_needs_value_print(codegen, part_type)) {
-                    emit_interpolated_container(codegen, part, part_type);
-                    break;
-                }
-                int value_kind_tag = 0;
-                if (part_type && part_type->value_type) {
-                    GrayType *value_type = type_from_name(part_type->value_type);
-                    if (value_type->kind == TYPE_KIND_FLOATING_POINT) value_kind_tag = 1;
-                    else if (value_type->kind == TYPE_KIND_STRING) value_kind_tag = 2;
-                    else if (value_type->kind == TYPE_KIND_BOOL) value_kind_tag = 3;
-                    else if (value_type->kind == TYPE_KIND_CHAR) value_kind_tag = 6;
-                    else if (value_type->kind == TYPE_KIND_ENUM) {
-                        value_kind_tag = (part_type->value_type && codegen_enum_is_string(codegen, part_type->value_type)) ? 2 : 7;
-                    }
-                }
-                emit_formatted(codegen, "({ GrayMap _interp_map = ");
-                emit_expression(codegen, part);
-                emit_formatted(codegen, "; gray_builtin_map_to_string(gray_default_arena, &_interp_map, %d); })", value_kind_tag);
-                break;
-            }
+            case TYPE_KIND_ARRAY:
+            case TYPE_KIND_MAP:
             case TYPE_KIND_ERROR:
-                emit_expression(codegen, part);
-                emit(codegen, " ? ");
-                emit_expression(codegen, part);
-                emit(codegen, "->msg : gray_string_lit(\"nil\")");
+            case TYPE_KIND_POINTER:
+                emit_interpolated_value(codegen, part, part_type);
                 break;
             case TYPE_KIND_UNSIGNED_INTEGER:
                 emit(codegen, "gray_string_format(gray_default_arena, \"%llu\", (unsigned long long)(");
@@ -2655,9 +2611,9 @@ static void emit_interpolated_string(CodeGen *codegen, AstNode *node) {
                 emit(codegen, "))");
                 break;
             case TYPE_KIND_STRUCT:
-                if (part_type && part_type->name && strcmp(part_type->name, "UUID") == 0) {
-                    emit_expression(codegen, part);
-                    emit(codegen, ".value");
+                /* Enum types are stored as TYPE_KIND_STRUCT */
+                if (part_type && part_type->name && !codegen_is_enum(codegen, part_type->name)) {
+                    emit_interpolated_value(codegen, part, part_type);
                 } else {
                     emit(codegen, "gray_string_format(gray_default_arena, \"%lld\", (long long)(");
                     emit_expression(codegen, part);
@@ -4157,6 +4113,39 @@ static bool member_object_is_value(CodeGen *codegen, AstNode *node) {
     return object_type && object_type->kind != TYPE_KIND_UNKNOWN;
 }
 
+/* Stdlib handle types. Their members are read through the runtime accessors
+ * gray_member_<Type>_<member>; a type with no members prints the address
+ * gray_member_<Type>_address returns. The typechecker registers the same
+ * members. */
+#define HANDLE_MAX_MEMBERS 3
+typedef struct {
+    const char *name;
+    const char *member_names[HANDLE_MAX_MEMBERS];
+    const char *member_types[HANDLE_MAX_MEMBERS];
+} HandleStruct;
+
+static const HandleStruct handle_structs[] = {
+    {"Builder", {"value"}, {"string"}},
+    {"Channel", {"capacity", "count", "is_closed"}, {"i64", "i64", "bool"}},
+    {"Thread", {"is_alive"}, {"bool"}},
+    {"Arena", {"size", "used", "is_destroyed"}, {"i64", "i64", "bool"}},
+    {"Database", {"path", "is_open"}, {"string", "bool"}},
+    {"Router", {"route_count", "middleware_count", "cors_origin"}, {"i64", "i64", "string"}},
+    {"Socket", {"remote_host", "remote_port", "is_open"}, {"string", "i64", "bool"}},
+    {"Listener", {"host", "port", "is_open"}, {"string", "i64", "bool"}},
+    {"Mutex", {NULL}, {NULL}},
+    {"SpinLock", {NULL}, {NULL}},
+};
+
+/* NULL for any other name, and for a user struct that takes one of these. */
+static const HandleStruct *find_handle_struct(CodeGen *codegen, const char *name) {
+    if (!name || find_struct_declaration(codegen, name)) return NULL;
+    for (size_t i = 0; i < sizeof(handle_structs) / sizeof(handle_structs[0]); i++) {
+        if (strcmp(handle_structs[i].name, name) == 0) return &handle_structs[i];
+    }
+    return NULL;
+}
+
 static void emit_member_expression(CodeGen *codegen, AstNode *node) {
     /* Check for module constants first */
     const char *object_name = ast_member_qualifier(node);
@@ -4354,7 +4343,29 @@ static void emit_member_expression(CodeGen *codegen, AstNode *node) {
         bool is_object_raw = object_name && is_raw_variable(codegen, object_name);
         /* Multi-return temp vars are always value types — never pointer-deref them */
         bool is_object_multi_temporary = object_name && is_result_temporary(object_name);
-        if (!is_object_multi_temporary && !is_object_reference && object_type && object_type->kind == TYPE_KIND_POINTER) {
+        bool is_through_pointer = !is_object_multi_temporary && !is_object_reference &&
+            object_type && object_type->kind == TYPE_KIND_POINTER;
+        const HandleStruct *handle_struct = !object_type ? NULL : find_handle_struct(codegen,
+            object_type->kind == TYPE_KIND_STRUCT ? object_type->name :
+            object_type->kind == TYPE_KIND_POINTER ? object_type->element_type : NULL);
+        /* A multi-return temporary's .v0 is not a member of the handle. */
+        bool is_handle_member = false;
+        for (int i = 0; handle_struct && i < HANDLE_MAX_MEMBERS && handle_struct->member_names[i]; i++)
+            if (strcmp(handle_struct->member_names[i], node->data.member.member) == 0) is_handle_member = true;
+        if (is_handle_member) {
+            emit_formatted(codegen, "gray_member_%s_%s(", handle_struct->name, node->data.member.member);
+            if (is_through_pointer && !is_object_raw) {
+                emit_formatted(codegen, "*(__typeof__(");
+                emit_expression(codegen, node->data.member.object);
+                emit(codegen, "))gray_ptr_check((void *)(");
+                emit_expression(codegen, node->data.member.object);
+                emit_formatted(codegen, "), \"%s\", %d)", codegen_file_literal(codegen), node->token.line);
+            } else {
+                if (is_through_pointer) emit(codegen, "*");
+                emit_expression(codegen, node->data.member.object);
+            }
+            emit(codegen, ")");
+        } else if (is_through_pointer) {
             if (is_object_raw) {
                 /* Raw pointer: direct field access, no nil check */
                 emit_expression(codegen, node->data.member.object);
@@ -6029,6 +6040,7 @@ static const CompilerStruct compiler_structs[] = {
     {"HttpRequest", {"method", "path", "body", "query", "headers", "params"},
                     {"string", "string", "string", "map[string:string]", "map[string:string]", "map[string:string]"}},
     {"HttpResponse", {"status", "body", "headers"}, {"i64", "string", "map[string:string]"}},
+    {"UUID", {"value"}, {"string"}},
 };
 
 static const CompilerStruct *find_compiler_struct(const char *name) {
@@ -6317,11 +6329,24 @@ static void emit_value_print(CodeGen *codegen, const char *c_expression, GrayTyp
                 }
                 emit_value_print(codegen, field_expression, field_type, stream, true);
             }
-        } else if (struct_name && strcmp(struct_name, "Builder") == 0) {
-            /* A builder handle has no declared fields; show what it holds. */
-            emit_indent(codegen);
-            emit_formatted(codegen, "gray_out_printf(%s, \"\\\"%%.*s\\\"\", (%s) ? (int)(%s)->len : 0, (%s) ? (%s)->data : \"\");\n",
-                   stream, c_expression, c_expression, c_expression, c_expression);
+        } else if (find_handle_struct(codegen, struct_name)) {
+            const HandleStruct *handle_struct = find_handle_struct(codegen, struct_name);
+            if (!handle_struct->member_names[0]) {
+                int address_id = gray_print_unique_id++;
+                emit_indent(codegen);
+                emit_formatted(codegen, "{ void *_gray_pa%d = gray_member_%s_address(%s); if (_gray_pa%d) "
+                    "gray_out_printf(%s, \"0x%%\" PRIxPTR, (uintptr_t)_gray_pa%d); else gray_out_printf(%s, \"nil\"); }\n",
+                    address_id, handle_struct->name, c_expression, address_id, stream, address_id, stream);
+            }
+            for (int i = 0; i < HANDLE_MAX_MEMBERS && handle_struct->member_names[i]; i++) {
+                emit_indent(codegen);
+                emit_formatted(codegen, "gray_out_printf(%s, \"%s%s: \");\n", stream, i > 0 ? ", " : "",
+                    handle_struct->member_names[i]);
+                char member_expression[MESSAGE_BUFFER_SIZE];
+                snprintf(member_expression, sizeof(member_expression), "gray_member_%s_%s(%s)",
+                         handle_struct->name, handle_struct->member_names[i], c_expression);
+                emit_value_print(codegen, member_expression, type_from_name(handle_struct->member_types[i]), stream, true);
+            }
         }
 
         emit_value_print_visiting.count--;
@@ -6330,11 +6355,11 @@ static void emit_value_print(CodeGen *codegen, const char *c_expression, GrayTyp
         break;
     }
     case TYPE_KIND_ERROR: {
-        /* The message, as a bare Error prints; nil when unset. */
         int error_id = codegen_next_id(codegen);
         emit_indent(codegen);
-        emit_formatted(codegen, "{ GrayError *_pe%d = (%s); if (_pe%d) gray_out_printf(%s, \"%%.*s\", (int)_pe%d->msg.len, _pe%d->msg.data); "
-            "else gray_out_printf(%s, \"nil\"); }\n", error_id, c_expression, error_id, stream, error_id, error_id, stream);
+        emit_formatted(codegen, "{ GrayError *_pe%d = (%s); if (_pe%d) gray_out_printf(%s, \"Error{code: %%s, msg: \\\"%%.*s\\\"}\", "
+            "gray_error_code_name(_pe%d->code), (int)_pe%d->msg.len, _pe%d->msg.data); "
+            "else gray_out_printf(%s, \"nil\"); }\n", error_id, c_expression, error_id, stream, error_id, error_id, error_id, stream);
         break;
     }
     case TYPE_KIND_POINTER: {
@@ -6364,36 +6389,11 @@ static void emit_value_print(CodeGen *codegen, const char *c_expression, GrayTyp
     }
 }
 
-/* Can gray_builtin_array_to_string / gray_builtin_map_to_string, which read one
- * scalar per element, render this container? They cannot when an element or
- * value is itself an array, map, struct or pointer, nor when a map key is not
- * text: those go through emit_value_print, the formatter println uses. */
-static bool interp_container_needs_value_print(CodeGen *codegen, const GrayType *type) {
-    if (!type) return false;
-    const char *nested[2] = { NULL, NULL };
-    if (type->kind == TYPE_KIND_ARRAY) {
-        nested[0] = type->element_type;
-    } else if (type->kind == TYPE_KIND_MAP) {
-        nested[0] = type->value_type;
-        GrayType *key_type = type->key_type ? type_from_name(type->key_type) : NULL;
-        bool string_key = key_type && (key_type->kind == TYPE_KIND_STRING ||
-            (key_type->kind == TYPE_KIND_ENUM && codegen_enum_is_string(codegen, type->key_type)));
-        if (key_type && !string_key) return true;
-    } else {
-        return false;
-    }
-    if (!nested[0]) return false;
-    GrayType *inner = type_from_name(nested[0]);
-    if (inner->kind == TYPE_KIND_STRUCT) return !codegen_is_enum(codegen, nested[0]);
-    return inner->kind == TYPE_KIND_ARRAY || inner->kind == TYPE_KIND_MAP || inner->kind == TYPE_KIND_POINTER;
-}
-
-/* Interpolate an array or map with the code println prints it with, collected
- * into a GrayString instead of written to a stream. */
-static void emit_interpolated_container(CodeGen *codegen, AstNode *part, GrayType *type) {
+/* Interpolate a value with the code println prints it with, collected into a
+ * GrayString instead of written to a stream. */
+static void emit_interpolated_value(CodeGen *codegen, AstNode *part, GrayType *type) {
     int unique_id = gray_print_unique_id++;
-    emit_formatted(codegen, "({ GrayFmtOut _gray_fo%d = {0}; %s _gray_pv%d = ", unique_id,
-                   type->kind == TYPE_KIND_ARRAY ? "GrayArray" : "GrayMap", unique_id);
+    emit_formatted(codegen, "({ GrayFmtOut _gray_fo%d = {0}; __auto_type _gray_pv%d = ", unique_id, unique_id);
     emit_expression(codegen, part);
     emit(codegen, ";\n");
     char variable_name[SHORT_VARIABLE_BUFFER_SIZE], sink[SHORT_VARIABLE_BUFFER_SIZE];
@@ -6412,7 +6412,8 @@ static bool emit_composite_print(CodeGen *codegen, AstNode *node,
     GrayType *type = codegen_type_of(codegen, argument);
     if (!type) return false;
     if (type->kind != TYPE_KIND_STRUCT && type->kind != TYPE_KIND_ARRAY &&
-        type->kind != TYPE_KIND_MAP && type->kind != TYPE_KIND_POINTER) return false;
+        type->kind != TYPE_KIND_MAP && type->kind != TYPE_KIND_POINTER &&
+        type->kind != TYPE_KIND_ERROR) return false;
     /* Enum types are stored as TYPE_KIND_STRUCT but should print as integers */
     if (type->kind == TYPE_KIND_STRUCT && type->name && codegen_is_enum(codegen, type->name)) return false;
 
@@ -6423,7 +6424,8 @@ static bool emit_composite_print(CodeGen *codegen, AstNode *node,
     /* Capture expression in temp variable to evaluate only once */
     int unique_id = gray_print_unique_id++;
     char c_type[TYPE_NAME_MAX];
-    if (type->kind == TYPE_KIND_ARRAY) snprintf(c_type, sizeof(c_type), "GrayArray");
+    if (type->kind == TYPE_KIND_ERROR) snprintf(c_type, sizeof(c_type), "GrayError *");
+    else if (type->kind == TYPE_KIND_ARRAY) snprintf(c_type, sizeof(c_type), "GrayArray");
     else if (type->kind == TYPE_KIND_MAP) snprintf(c_type, sizeof(c_type), "GrayMap");
     else if (type->kind == TYPE_KIND_POINTER) {
         const char *pointee_type_name = type->element_type ? type->element_type : "i64";
@@ -6460,24 +6462,13 @@ static bool emit_composite_print(CodeGen *codegen, AstNode *node,
 static void emit_print_variant(CodeGen *codegen, AstNode *node, const char *variant) {
     AstNode *argument = unwrap_reference_argument(node->data.call.arguments[0]);
     GrayType *argument_type = codegen_type_of(codegen, argument);
-    if (argument_type && argument_type->kind == TYPE_KIND_ERROR) {
-        emit_formatted(codegen, "gray_builtin_%s_str(", variant);
-        emit_expression(codegen, argument);
-        emit(codegen, " ? ");
-        emit_expression(codegen, argument);
-        emit(codegen, "->msg : gray_string_lit(\"nil\"))");
-    } else if (argument_type && argument_type->kind == TYPE_KIND_NIL) {
+    if (argument_type && argument_type->kind == TYPE_KIND_NIL) {
         emit_formatted(codegen, "gray_builtin_%s_str(gray_string_lit(\"nil\"))", variant);
     } else if (argument_type && argument_type->kind == TYPE_KIND_ENUM &&
                codegen_enum_is_error_code(codegen, argument_type->name)) {
         emit_formatted(codegen, "gray_builtin_%s_str(gray_string_lit(gray_error_code_name((int64_t)(", variant);
         emit_expression(codegen, argument);
         emit(codegen, "))))");
-    } else if (argument_type && argument_type->kind == TYPE_KIND_STRUCT && argument_type->name &&
-               strcmp(argument_type->name, "UUID") == 0) {
-        emit_formatted(codegen, "gray_builtin_%s_str(", variant);
-        emit_expression(codegen, argument);
-        emit(codegen, ".value)");
     } else {
         const char *wide_integer_type = resolve_wide_integer_type(codegen, argument);
         if (wide_integer_type) {

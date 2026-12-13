@@ -61,3 +61,8 @@ void gray_sync_destroy(GrayMutex *mutex) {
     pthread_mutex_destroy(&handle->mutex);
     mutex->_internal = NULL;
 }
+
+void *gray_member_Mutex_address(GrayMutex mutex) {
+    GrayMutexInternal *handle = (GrayMutexInternal *)mutex._internal;
+    return handle && !__atomic_load_n(&handle->destroyed, __ATOMIC_SEQ_CST) ? handle : NULL;
+}

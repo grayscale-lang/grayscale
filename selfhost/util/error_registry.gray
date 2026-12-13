@@ -298,6 +298,7 @@ fn error_registry() -> map[string:string] {
         "E3216": "cannot pass a string to '%s'; the C function keeps the pointer past the string's scope. Pass to_c_string(...) instead",
         "E3217": "'%s' nests types more than %d levels deep",
         "E3218": "variable '%s' needs a type or a value",
+        "E3219": "member '%s' of '%s' is read-only",
         "E4001": "undefined variable '%s'",
         "E4002": "undefined function '%s'",
         "E4003": "variable '%s' already declared in this scope (line %d)",

@@ -105,6 +105,7 @@
     X(GRAY_STRINGS_H) \
     X(GRAY_STRING_LIT) \
     X(GRAY_SYNC_H) \
+    X(GRAY_TEST_FILTER) \
     X(GRAY_TEST_H) \
     X(GRAY_THREADS_H) \
     X(GRAY_TIME_H) \
@@ -232,6 +233,7 @@
     X(gray_arith_panic_usub) \
     X(gray_array_copy) \
     X(gray_array_from) \
+    X(gray_array_from_padded) \
     X(gray_array_get_ptr) \
     X(gray_array_grow) \
     X(gray_array_iterating_panic) \
@@ -372,7 +374,6 @@
     X(gray_binary_encode_u64_be) \
     X(gray_binary_encode_u64_le) \
     X(gray_binary_encode_u8) \
-    X(gray_builtin_array_to_string) \
     X(gray_builtin_assert) \
     X(gray_builtin_char_count) \
     X(gray_builtin_char_to_utf8) \
@@ -394,7 +395,6 @@
     X(gray_builtin_flush) \
     X(gray_builtin_format_floating_point) \
     X(gray_builtin_input) \
-    X(gray_builtin_map_to_string) \
     X(gray_builtin_panic_msg) \
     X(gray_builtin_print_addr) \
     X(gray_builtin_print_bool) \
@@ -795,6 +795,27 @@
     X(gray_mem_set) \
     X(gray_mem_usage) \
     X(gray_mem_zero) \
+    X(gray_member_Arena_is_destroyed) \
+    X(gray_member_Arena_size) \
+    X(gray_member_Arena_used) \
+    X(gray_member_Builder_value) \
+    X(gray_member_Channel_capacity) \
+    X(gray_member_Channel_count) \
+    X(gray_member_Channel_is_closed) \
+    X(gray_member_Database_is_open) \
+    X(gray_member_Database_path) \
+    X(gray_member_Listener_host) \
+    X(gray_member_Listener_is_open) \
+    X(gray_member_Listener_port) \
+    X(gray_member_Mutex_address) \
+    X(gray_member_Router_cors_origin) \
+    X(gray_member_Router_middleware_count) \
+    X(gray_member_Router_route_count) \
+    X(gray_member_Socket_is_open) \
+    X(gray_member_Socket_remote_host) \
+    X(gray_member_Socket_remote_port) \
+    X(gray_member_SpinLock_address) \
+    X(gray_member_Thread_is_alive) \
     X(gray_mul_check) \
     X(gray_mul_overflows_i64) \
     X(gray_mul_overflows_u64) \

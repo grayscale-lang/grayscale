@@ -3,7 +3,7 @@
 > Auto-generated from `grayc/src/util/error_codes.h`. Do not edit manually.
 > Run `make grayc generate-errors` to regenerate.
 
-**Total: 597 codes** (414 errors, 17 warnings, 166 panics)
+**Total: 598 codes** (415 errors, 17 warnings, 166 panics)
 
 ---
 
@@ -295,6 +295,7 @@
 | `E3216` | safety | cannot pass a string to '%s'; the C function keeps the pointer past the string's scope. Pass to_c_string(...) instead |
 | `E3217` | types | '%s' nests types more than %d levels deep |
 | `E3218` | types | variable '%s' needs a type or a value |
+| `E3219` | types | member '%s' of '%s' is read-only |
 | `E4001` | names | undefined variable '%s' |
 | `E4002` | names | undefined function '%s' |
 | `E4003` | names | variable '%s' already declared in this scope (line %d) |
@@ -648,4 +649,4 @@ Runtime panics are fatal errors that terminate the program immediately. They are
 
 ---
 
-*Generated on 2026-12-12 14:29:00 UTC*
+*Generated on 2026-12-13 15:48:07 UTC*

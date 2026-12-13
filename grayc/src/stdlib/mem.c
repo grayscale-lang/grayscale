@@ -53,3 +53,16 @@ void gray_mem_zero(void *pointer, int64_t byte_count) {
 void gray_mem_set(void *pointer, int64_t value, int64_t byte_count) {
     if (pointer && byte_count > 0) memset(pointer, (int)value, (size_t)byte_count);
 }
+
+/* destroy() clears the handle it is given, so NULL reads as destroyed. */
+int64_t gray_member_Arena_size(GrayArena *arena) {
+    return arena && !arena->is_destroyed ? (int64_t)arena->default_block_size : 0;
+}
+
+int64_t gray_member_Arena_used(GrayArena *arena) {
+    return arena && !arena->is_destroyed ? (int64_t)gray_arena_usage(arena) : 0;
+}
+
+bool gray_member_Arena_is_destroyed(GrayArena *arena) {
+    return !arena || arena->is_destroyed;
+}

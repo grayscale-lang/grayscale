@@ -1,0 +1,10 @@
+/*
+ * Error Test: E4016 - a provided type has no literal form, whatever else is imported
+ */
+
+import @channels, @mem
+
+do main() {
+    mut pipe = Channel{}
+    println(pipe)
+}

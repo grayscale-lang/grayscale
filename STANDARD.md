@@ -258,6 +258,8 @@ mut name string = "World"
 mut greeting string = "Hello, ${name}!"  // "Hello, World!"
 ```
 
+`${x}` takes any value the built-in print functions (`print`, `println`, `eprint`, `eprintln`) take and produces the same text, including structs, pointers and `Error`.
+
 Strings may also be joined with the `+` operator (`"Hello, " + name + "!"`); see
 [Section 5.2.1](#521-arithmetic-operators).
 
@@ -2807,7 +2809,7 @@ if f != h { println("different") }  // different
 | Operation | Result |
 |-----------|--------|
 | `mut f = ()double` | ❌ must use `const` |
-| `println(f)` | ❌ func refs are not printable |
+| `print(f)`, `println(f)`, `eprint(f)`, `eprintln(f)`, `"${f}"` | ❌ func refs are not printable |
 | `copy(f)` | ❌ func refs cannot be copied |
 | `do get_fn() -> func(i64) -> i64` | ❌ a function cannot declare a func return type; the result is unusable |
 | `const f = get_fn()` | ❌ cannot assign func-type return value; use `()func_name` |
@@ -3411,12 +3413,38 @@ Built-in functions are always available without importing any module.
 | `eprint` | `(value T)` | Print to stderr without newline. Accepts any type. |
 | `flush` | `()` | Flush buffered stdout so partial-line output appears immediately. |
 
-All types are printable: `string`, `i64`, `f64`, `bool`, arrays, maps, structs, and pointers.
+`print`, `println`, `eprint`, `eprintln` and string interpolation give the same text for a value. Function references, tagged enum values and ranges cannot be printed or interpolated.
 
 `stdout` is buffered. `print` output may not appear until a newline is written (on a
 terminal) or the buffer fills (on a pipe or file); call `flush()` to force it out for
 prompts, progress indicators, and spinners. `system` flushes stdout and stderr before
 running the child so output is not reordered.
+
+#### Printing Provided Types
+
+A type provided by the compiler or a standard library module prints as `Name{member: value, ...}`, alone or inside a struct, array or map. String members are quoted and their contents are not escaped. A `nil` `Error` prints as `nil`.
+
+| Type | Printed members |
+|------|-----------------|
+| `Error` | `code`, `msg` |
+| `SourceLocation` | `file`, `line`, `column` |
+| `ExecResult` | `exit_code`, `stdout`, `stderr`, `signal` |
+| `FileInfo` | `size`, `mode`, `mod_time`, `is_dir`, `is_file`, `is_symlink` |
+| `HttpRequest` | `method`, `path`, `body`, `query`, `headers`, `params` |
+| `HttpResponse` | `status`, `body`, `headers` |
+| `Arena` | `size i64` (initial block size), `used i64` (bytes allocated), `is_destroyed bool` |
+| `Builder` | `value string` (the accumulated text) |
+| `Channel` | `capacity i64`, `count i64` (values waiting), `is_closed bool` |
+| `Database` | `path string` (as given to `open`), `is_open bool` |
+| `Listener` | `host string`, `port i64` (the bound address), `is_open bool` |
+| `Router` | `route_count i64`, `middleware_count i64`, `cors_origin string` |
+| `Socket` | `remote_host string`, `remote_port i64` (the peer), `is_open bool` |
+| `Thread` | `is_alive bool` |
+| `UUID` | `value string` (36-character hyphenated form) |
+
+The members of `Arena`, `Builder`, `Channel`, `Database`, `Listener`, `Router`, `Socket`, `Thread` and `UUID` can be read but not assigned. A closed `Socket` or `Listener` reads `""`, `0` and `false`, and a destroyed `Arena` reads `0`, `0` and `true`.
+
+`Mutex` and `SpinLock` have no members. They print as `Name{0x...}`, or `Name{nil}` when never created or destroyed.
 
 #### Input Functions
 
@@ -4302,7 +4330,7 @@ A failed request returns an Error with a fixed message and a specific code: `Uns
 
 ### 9.14 UUID Module (`@uuid`)
 
-`UUID` is an opaque struct type (see [Section 2.5](#25-keywords)) with no user-visible fields; printing a `UUID` value directly does not yield its hyphenated string form. Call `to_string()` to get the canonical 36-character hyphenated string. All generator and parse functions return `UUID`.
+`UUID` is a struct type (see [Section 2.5](#25-keywords)) with one read-only member, `value`, the canonical 36-character hyphenated string. Printing a `UUID` gives `UUID{value: "..."}`; `to_string()` returns the string alone. All generator and parse functions return `UUID`.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -5026,7 +5054,7 @@ Whether an error occurred is checked by comparing to `nil`:
 ```gray
 mut content, err = read_file("data.txt")
 if err != nil {
-    println("Error: ${err}")   // interpolates err.msg
+    println("Error: ${err.msg}")
     return
 }
 ```

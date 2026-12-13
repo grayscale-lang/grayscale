@@ -29,6 +29,8 @@
  *@example
  *   import @server
  *   do handler(req HttpRequest) -> HttpResponse {
+ *       println(req.method)
+ *       println(req.path)
  *       mut id = req.params["id"]
  *       return server.json(200, id)
  *   }
@@ -73,11 +75,15 @@ typedef void (*GrayMiddleware)(GrayRequest *request, GrayHttpResponse *response)
  *@module server
  *@group Types
  *@kind type
- *@desc The router object returned by add_router(). Pass it to add_route(), cors(), use(), and listen(). Its internal fields are not user-accessible.
+ *@field route_count i64
+ *@field middleware_count i64
+ *@field cors_origin string
+ *@desc The router object returned by add_router(). Pass it to add_route(), cors(), use(), and listen(). Its members are read-only; cors_origin is "" when CORS is off.
  *@example
  *   import @server
  *   mut r = server.add_router()
  *   server.add_route(r, "GET", "/", ()home)
+ *   println(r.route_count)
  *   server.listen(r, 8080)
  *@end
  */
@@ -166,6 +172,11 @@ void gray_server_cors(GrayRouter *router, GrayString origin);
  */
 /* Register a middleware function */
 void gray_server_add_middleware(GrayRouter *router, GrayMiddleware middleware);
+
+/* Members of a Router value, read by generated code. */
+int64_t gray_member_Router_route_count(GrayRouter router);
+int64_t gray_member_Router_middleware_count(GrayRouter router);
+GrayString gray_member_Router_cors_origin(GrayRouter router);
 
 /*@man text
  *@module server

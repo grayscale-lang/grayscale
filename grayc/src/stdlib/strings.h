@@ -555,12 +555,14 @@ GrayString gray_strings_from_chars(GrayArena *arena, GrayArray *chars);
  *@module strings
  *@group Builder
  *@kind type
+ *@field value string
  *@desc A growable byte accumulator for assembling a string from many pieces without the O(n^2) copying of repeated `+=`. Arena-managed like any struct: it goes out of scope with its enclosing arena, with no manual free. The buffer grows by doubling, so N appends totalling M bytes cost amortized O(M). Create one with strings.builder(), append with the builder_append* functions, and finalize once with strings.build(). Must be declared mut; a function that appends to a caller's builder takes it as &b Builder.
  *@example
  *   import @strings
  *   mut b Builder = strings.builder()
  *   strings.builder_append(b, "Hello, ")
  *   strings.builder_append(b, "world")
+ *   println(b.value)
  *   println(strings.build(b))
  *@end
  */
@@ -666,6 +668,9 @@ void gray_strings_builder_append_line(GrayStringsBuilder *builder, GrayString st
 
 /* The bytes written so far; what len() emits. */
 int64_t gray_strings_builder_len(GrayStringsBuilder *builder);
+
+/* Members of a Builder value, read by generated code. */
+GrayString gray_member_Builder_value(GrayStringsBuilder *builder);
 
 /*@man builder_clear
  *@module strings

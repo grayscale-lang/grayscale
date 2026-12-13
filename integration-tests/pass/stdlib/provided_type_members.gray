@@ -1,0 +1,106 @@
+/*
+ * Every provided type prints as Name{member: value, ...}, interpolation gives
+ * the same text as println, and each printed member is readable.
+ */
+
+import @atomic, @channels, @io, @mem, @os, @server, @sqlite, @strings, @sync, @threads, @uuid
+
+const Point struct {
+    x i64
+}
+
+const Holder struct {
+    lock Mutex
+    pipe Channel
+    cause Error
+    id UUID
+}
+
+do worker() {}
+
+do expect(got string, want string) {
+    if got != want {
+        println("FAIL: expected '${want}', got '${got}'")
+        exit(1)
+    }
+}
+
+unsafe do check_thread_and_arena() {
+    mut worker_thread = threads.spawn(()worker)
+    threads.join(worker_thread)
+    expect("${worker_thread}", "Thread{is_alive: false}")
+
+    mut arena = mem.arena(1024)
+    mut arena_copy = arena
+    expect("${arena}", "Arena{size: 1024, used: 0, is_destroyed: false}")
+    mem.destroy(arena)
+    expect("${arena_copy}", "Arena{size: 0, used: 0, is_destroyed: true}")
+    expect("${arena}", "Arena{size: 0, used: 0, is_destroyed: true}")
+}
+
+do main() {
+    mut location = here()
+    assert(location.line > 0, "location line")
+    assert(strings.starts_with("${location}", "SourceLocation{file: \""), "location")
+
+    mut failure = error(.NotFound, "gone")
+    expect("${failure}", "Error{code: NotFound, msg: \"gone\"}")
+    expect(failure.msg, "gone")
+    mut no_failure Error = nil
+    expect("${no_failure}", "nil")
+
+    mut point = Point{x: 1}
+    expect("${point}", "Point{x: 1}")
+    mut number i64 = 3
+    mut pointer = addr(number)
+    assert(strings.starts_with("${pointer}", "0x"), "pointer")
+
+    mut result, _ = os.exec("true", {})
+    expect("${result}", "ExecResult{exit_code: 0, stdout: \"\", stderr: \"\", signal: 0}")
+    mut info, _ = io.stat(".")
+    assert(strings.starts_with("${info}", "FileInfo{size: "), "file info")
+    expect("${server.text(200, "hi")}", "HttpResponse{status: 200, body: \"hi\", headers: {\"Content-Type\": \"text/plain\"}}")
+
+    mut id = uuid.parse("550e8400-e29b-41d4-a716-446655440000")
+    expect("${id}", "UUID{value: \"550e8400-e29b-41d4-a716-446655440000\"}")
+    mut table map[string:UUID] = {"a": id}
+    expect("${table}", "{\"a\": UUID{value: \"550e8400-e29b-41d4-a716-446655440000\"}}")
+
+    mut builder = strings.builder()
+    strings.builder_append(builder, "hi")
+    expect("${builder}", "Builder{value: \"hi\"}")
+    expect(builder.value, "hi")
+
+    mut pipe = channels.open(4)
+    channels.send(pipe, 1)
+    expect("${pipe}", "Channel{capacity: 4, count: 1, is_closed: false}")
+    channels.close(pipe)
+    mut pipe_pointer = addr(pipe)
+    expect("${pipe_pointer.capacity} ${pipe.count} ${pipe.is_closed}", "4 1 true")
+    mut pipes [Channel] = {pipe}
+    expect("${pipes}", "{Channel{capacity: 4, count: 1, is_closed: true}}")
+
+    mut database, _ = sqlite.open(":memory:")
+    expect("${database}", "Database{path: \":memory:\", is_open: true}")
+    sqlite.close(database)
+    expect("${database.is_open}", "false")
+
+    mut router = server.add_router()
+    server.cors(router, "*")
+    expect("${router}", "Router{route_count: 0, middleware_count: 0, cors_origin: \"*\"}")
+
+    mut lock = sync.mutex()
+    assert(strings.starts_with("${lock}", "Mutex{0x"), "mutex")
+    sync.destroy(lock)
+    expect("${lock}", "Mutex{nil}")
+    mut spin = atomic.spinlock()
+    assert(strings.starts_with("${spin}", "SpinLock{0x"), "spinlock")
+
+    mut holder = Holder{cause: failure}
+    expect("${holder}", "Holder{lock: Mutex{nil}, pipe: Channel{capacity: 0, count: 0, is_closed: false}, cause: Error{code: NotFound, msg: \"gone\"}, id: UUID{value: \"\"}}")
+
+    unsafe {
+        check_thread_and_arena()
+    }
+    println("ALL TESTS PASSED")
+}

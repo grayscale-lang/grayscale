@@ -147,3 +147,27 @@ int64_t gray_channels_len(GrayChannel handle) {
     pthread_mutex_unlock(&channel->mutex);
     return buffered;
 }
+
+/* A zero-value handle reads as an empty, unclosed channel of capacity 0. */
+int64_t gray_member_Channel_capacity(GrayChannel handle) {
+    GrayChannelInternal *channel = (GrayChannelInternal *)handle._internal;
+    return channel ? channel->capacity : 0;
+}
+
+int64_t gray_member_Channel_count(GrayChannel handle) {
+    GrayChannelInternal *channel = (GrayChannelInternal *)handle._internal;
+    if (!channel) return 0;
+    pthread_mutex_lock(&channel->mutex);
+    int64_t count = channel->count;
+    pthread_mutex_unlock(&channel->mutex);
+    return count;
+}
+
+bool gray_member_Channel_is_closed(GrayChannel handle) {
+    GrayChannelInternal *channel = (GrayChannelInternal *)handle._internal;
+    if (!channel) return false;
+    pthread_mutex_lock(&channel->mutex);
+    bool closed = channel->closed;
+    pthread_mutex_unlock(&channel->mutex);
+    return closed;
+}

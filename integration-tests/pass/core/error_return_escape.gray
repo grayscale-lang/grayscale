@@ -5,7 +5,7 @@ do main() {
     // Test 1: single-return Error preserved
     mut e1 = validate_age(-5)
     if e1 != nil {
-        mut msg string = "${e1}"
+        mut msg string = "${e1.msg}"
         if msg == "age cannot be negative" {
             println("  [PASS] single-return error message preserved")
             passed += 1
@@ -31,7 +31,7 @@ do main() {
     // Test 3: multi-return Error preserved
     mut val3, e3 = safe_divide(10, 0)
     if e3 != nil {
-        mut msg3 string = "${e3}"
+        mut msg3 string = "${e3.msg}"
         if msg3 == "division by zero" {
             println("  [PASS] multi-return error message preserved")
             passed += 1
@@ -62,7 +62,7 @@ do main() {
     // Test 5: error from multiple branches in same function
     mut e5 = check_range(150)
     if e5 != nil {
-        mut msg5 string = "${e5}"
+        mut msg5 string = "${e5.msg}"
         if msg5 == "value too high" {
             println("  [PASS] second error branch preserved")
             passed += 1
@@ -78,7 +78,7 @@ do main() {
     // Test 6: first branch of multi-error function
     mut e6 = check_range(-10)
     if e6 != nil {
-        mut msg6 string = "${e6}"
+        mut msg6 string = "${e6.msg}"
         if msg6 == "value too low" {
             println("  [PASS] first error branch preserved")
             passed += 1
@@ -94,7 +94,7 @@ do main() {
     // Test 7: named return with Error
     mut val7, e7 = parse_positive(-3)
     if e7 != nil {
-        mut msg7 string = "${e7}"
+        mut msg7 string = "${e7.msg}"
         if msg7 == "not positive" {
             println("  [PASS] named return error preserved")
             passed += 1
@@ -125,7 +125,7 @@ do main() {
     // Test 9: chained error returns across calls
     mut e9 = outer_validate(-1)
     if e9 != nil {
-        mut msg9 string = "${e9}"
+        mut msg9 string = "${e9.msg}"
         if msg9 == "value too low" {
             println("  [PASS] chained error return preserved")
             passed += 1

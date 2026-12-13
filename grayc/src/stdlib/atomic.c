@@ -65,3 +65,7 @@ void gray_atomic_mod_spin_unlock(GraySpinLock lock) {
 /* Memory barrier */
 
 void gray_atomic_mod_fence(void) { gray_atomic_fence(); }
+
+void *gray_member_SpinLock_address(GraySpinLock lock) {
+    return lock._internal;
+}

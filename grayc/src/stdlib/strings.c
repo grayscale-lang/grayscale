@@ -607,3 +607,7 @@ void gray_strings_builder_clear(GrayStringsBuilder *builder) {
 GrayString gray_strings_build(GrayArena *arena, GrayStringsBuilder *builder) {
     return gray_string_new(arena, builder->data ? builder->data : "", builder->len);
 }
+
+GrayString gray_member_Builder_value(GrayStringsBuilder *builder) {
+    return builder ? gray_strings_build(gray_default_arena, builder) : gray_string_lit("");
+}

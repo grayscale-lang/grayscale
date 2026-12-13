@@ -15,6 +15,21 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+/*@man Channel
+ *@module channels
+ *@group Types
+ *@kind type
+ *@field capacity i64
+ *@field count i64
+ *@field is_closed bool
+ *@desc A bounded channel. capacity is the buffer size, count the values waiting and is_closed whether close() was called. Members are read-only.
+ *@example
+ *   import @channels
+ *   mut ch Channel = channels.open(4)
+ *   channels.send(ch, 1)
+ *   println(ch.count)
+ *@end
+ */
 typedef struct {
     void *_internal; /* GrayChannelInternal* */
 } GrayChannel;
@@ -70,6 +85,11 @@ int64_t gray_channels_receive(GrayChannel handle);
  */
 /* Close a channel. */
 void gray_channels_close(GrayChannel handle);
+
+/* Members of a Channel value, read by generated code. */
+int64_t gray_member_Channel_capacity(GrayChannel handle);
+int64_t gray_member_Channel_count(GrayChannel handle);
+bool gray_member_Channel_is_closed(GrayChannel handle);
 
 /*@man try_send
  *@module channels

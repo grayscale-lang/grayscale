@@ -15,6 +15,17 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+/*@man SpinLock
+ *@module atomic
+ *@group Types
+ *@kind type
+ *@desc A spin lock. It has no members; printing one gives SpinLock{0x...}, or SpinLock{nil} when it was never created or was destroyed.
+ *@example
+ *   import @atomic
+ *   mut lock SpinLock = atomic.spinlock()
+ *   println(lock)
+ *@end
+ */
 typedef struct {
     void *_internal; /* int32_t* lock value */
 } GraySpinLock;
@@ -180,6 +191,10 @@ int64_t gray_atomic_mod_xor(int64_t *target, int64_t value);
 
 /* Spinlock */
 GraySpinLock gray_atomic_mod_spinlock(void);
+
+/* Members of a SpinLock value, read by generated code. */
+/* NULL for a lock that was never created or was destroyed. */
+void *gray_member_SpinLock_address(GraySpinLock lock);
 void       gray_atomic_mod_spinlock_destroy(GraySpinLock *lock);
 void       gray_atomic_mod_spin_lock(GraySpinLock lock);
 bool       gray_atomic_mod_spin_trylock(GraySpinLock lock);

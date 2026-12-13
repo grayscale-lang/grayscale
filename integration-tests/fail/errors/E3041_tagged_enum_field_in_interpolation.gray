@@ -1,0 +1,15 @@
+/*
+ * Error Test: E3041 - interpolating a struct that holds a tagged enum
+ */
+
+const Shape enum {
+    Circle(f64)
+    Empty
+}
+
+const Box struct { shape Shape }
+
+do main() {
+    mut box = Box{shape: Shape.Empty}
+    println("${box}")
+}

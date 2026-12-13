@@ -16,6 +16,35 @@
 
 /* Opaque socket handle: names an entry in the net module's socket table, so
  * closing it kills every copy. Zero names no socket. */
+/*@man Socket
+ *@module net
+ *@group Types
+ *@kind type
+ *@field remote_host string
+ *@field remote_port i64
+ *@field is_open bool
+ *@desc A TCP connection. remote_host and remote_port are the peer address; a closed socket reads "", 0 and false. Members are read-only.
+ *@example
+ *   import @net
+ *   mut sock, err = net.connect("127.0.0.1", 8080)
+ *   println(sock.remote_port)
+ *@end
+ */
+
+/*@man Listener
+ *@module net
+ *@group Types
+ *@kind type
+ *@field host string
+ *@field port i64
+ *@field is_open bool
+ *@desc A listening TCP socket. host and port are the bound address, so port gives the number chosen when listening on port 0. A closed listener reads "", 0 and false. Members are read-only.
+ *@example
+ *   import @net
+ *   mut listener, err = net.listen(0, "127.0.0.1")
+ *   println(listener.port)
+ *@end
+ */
 typedef struct {
     uint64_t id;
 } GraySocket;
@@ -138,6 +167,14 @@ typedef struct {
 /* TCP client */
 GraySocket gray_net_dial(GrayArena *arena, GrayString host, int64_t port);
 void gray_net_close(GraySocket sock);
+
+/* Members of a Socket or Listener value, read by generated code. */
+GrayString gray_member_Socket_remote_host(GraySocket sock);
+int64_t gray_member_Socket_remote_port(GraySocket sock);
+bool gray_member_Socket_is_open(GraySocket sock);
+GrayString gray_member_Listener_host(GraySocket listener);
+int64_t gray_member_Listener_port(GraySocket listener);
+bool gray_member_Listener_is_open(GraySocket listener);
 
 /* Removes sock from the table and returns its descriptor, which the caller
  * now owns, or -1 for a dead handle. */

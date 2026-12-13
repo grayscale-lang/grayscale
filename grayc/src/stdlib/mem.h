@@ -14,6 +14,24 @@
 #include "../runtime/runtime.h"
 #include "../runtime/array.h"
 
+/*@man Arena
+ *@module mem
+ *@group Types
+ *@kind type
+ *@field size i64
+ *@field used i64
+ *@field is_destroyed bool
+ *@desc A memory arena. size is the initial block size given to mem.arena(), used the bytes allocated, and is_destroyed whether destroy() was called. Members are read-only; a destroyed arena reads 0, 0 and true.
+ *@example
+ *   import @mem
+ *   unsafe {
+ *       mut a Arena = mem.arena(1024)
+ *       println(a.used)
+ *       mem.destroy(a)
+ *   }
+ *@end
+ */
+
 /*@man arena
  *@module mem
  *@group Arena
@@ -78,6 +96,11 @@ void gray_mem_reset(GrayArena *arena);
  */
 /* mem.usage(arena) — return bytes currently used in the arena */
 int64_t gray_mem_usage(GrayArena *arena);
+
+/* Members of a Arena value, read by generated code. */
+int64_t gray_member_Arena_size(GrayArena *arena);
+int64_t gray_member_Arena_used(GrayArena *arena);
+bool gray_member_Arena_is_destroyed(GrayArena *arena);
 
 /*@man alloc
  *@module mem

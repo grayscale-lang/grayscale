@@ -1,0 +1,21 @@
+/*
+ * Socket and Listener members over loopback: the addresses of an open
+ * connection, and empty values once it is closed.
+ */
+
+import @net, @strings
+
+do main() {
+    mut listener, listen_err = net.listen(0, "127.0.0.1")
+    assert(listen_err == nil, "listen")
+    assert(listener.host == "127.0.0.1" && listener.port > 0 && listener.is_open, "listener members")
+
+    mut client, connect_err = net.connect("127.0.0.1", listener.port)
+    assert(connect_err == nil, "connect")
+    assert(client.remote_host == "127.0.0.1" && client.remote_port == listener.port && client.is_open, "socket members")
+    assert(strings.starts_with("${client}", "Socket{remote_host: \"127.0.0.1\", remote_port: "), "open socket")
+
+    net.close(client)
+    assert("${client}" == "Socket{remote_host: \"\", remote_port: 0, is_open: false}", "closed socket")
+    println("ALL TESTS PASSED")
+}
