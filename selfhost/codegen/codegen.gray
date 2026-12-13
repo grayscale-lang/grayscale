@@ -889,10 +889,21 @@ fn gen_member(generator ^CodeGen, node ^ast.AstNode) -> string {
         return "GrayErrorCode_${member}"
     }
     // An Error is a GrayError * that is NULL on the success path: reading a field is guarded
-    if expr_type(generator, object) == "Error" {
+    is_error_pointer = expr_type(generator, object) == "^Error" && !is_deref(object)
+    if expr_type(generator, object) == "Error" || is_error_pointer {
         mut field = member
         if member == "message" { field = "msg" }
-        return "({ __auto_type _err_v = ${gen_expr(generator, object)}; if (!_err_v) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0115\", \"read of '%s' on a nil Error; check the error is non-nil before reading its fields\", \"${member}\"); } _err_v->${field}; })"
+        mut error_text = gen_expr(generator, object)
+        if is_error_pointer {
+            // a ref() variable is already read through its address; a `&` parameter is not
+            is_ref_variable = object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.ref_params, object^.label^.value) && !arrays.contains(generator^.current_params, object^.label^.value)
+            if object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.raw_names, object^.label^.value) {
+                error_text = "*${error_text}"
+            } or !is_ref_variable {
+                error_text = deref_text(generator, error_text, "^Error", node)
+            }
+        }
+        return "({ __auto_type _err_v = ${error_text}; if (!_err_v) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0115\", \"read of '%s' on a nil Error; check the error is non-nil before reading its fields\", \"${member}\"); } _err_v->${field}; })"
     }
     if object^.kind == ast.NodeKind.LABEL && is_tagged_enum(generator, object^.label^.value) {
         return unit_variant_value(object^.label^.value, member)

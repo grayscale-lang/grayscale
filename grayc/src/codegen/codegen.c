@@ -4365,7 +4365,8 @@ static void emit_member_expression(CodeGen *codegen, AstNode *node) {
                 emit_expression(codegen, node->data.member.object);
             }
             emit(codegen, ")");
-        } else if (is_through_pointer) {
+        } else if (is_through_pointer && !(object_type->element_type &&
+                   type_from_name(object_type->element_type)->kind == TYPE_KIND_ERROR)) {
             if (is_object_raw) {
                 /* Raw pointer: direct field access, no nil check */
                 emit_expression(codegen, node->data.member.object);
@@ -4393,7 +4394,7 @@ static void emit_member_expression(CodeGen *codegen, AstNode *node) {
                         panic_call(codegen, node, "P0080", ""), sanitize_name(node->data.member.member));
                 }
             }
-        } else if (!is_object_reference && object_type && object_type->kind == TYPE_KIND_ERROR) {
+        } else if (is_through_pointer || (!is_object_reference && object_type && object_type->kind == TYPE_KIND_ERROR)) {
             /* Error has fields code (ErrorCode, an integer enum) and msg; '.message' is an
              * accepted alias for '.msg'. The value is a GrayError* that is
              * NULL on the success path, so guard the read: without it a
@@ -4402,7 +4403,14 @@ static void emit_member_expression(CodeGen *codegen, AstNode *node) {
             const char *member_name_text = node->data.member.member;
             const char *field = strcmp(member_name_text, "message") == 0 ? "msg" : sanitize_name(member_name_text);
             emit(codegen, "({ __auto_type _err_v = ");
-            emit_expression(codegen, node->data.member.object);
+            if (is_through_pointer && !is_object_raw) {
+                emit(codegen, "*(GrayError **)gray_ptr_check((void *)(");
+                emit_expression(codegen, node->data.member.object);
+                emit_formatted(codegen, "), \"%s\", %d)", codegen_file_literal(codegen), node->token.line);
+            } else {
+                if (is_through_pointer) emit(codegen, "*");
+                emit_expression(codegen, node->data.member.object);
+            }
             char p0115_arguments[MESSAGE_BUFFER_SIZE];
             snprintf(p0115_arguments, sizeof(p0115_arguments), ", \"%s\"", member_name_text);
             emit_formatted(codegen, "; if (!_err_v) { %s; } _err_v->%s; })",

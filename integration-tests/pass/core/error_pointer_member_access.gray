@@ -1,0 +1,49 @@
+/*
+ * error_pointer_member_access.gray - The dot operator dereferences a pointer
+ * to an Error, as it does a pointer to a struct.
+ */
+
+const Holder struct {
+    pointer ^Error
+}
+
+do read_through(pointer ^Error) -> string {
+    return pointer.msg
+}
+
+do give(pointer ^Error) -> ^Error {
+    return pointer
+}
+
+do main() {
+    mut passed = 0
+    mut failed = 0
+
+    mut failure = error(.NotFound, "x")
+    mut pointer = addr(failure)
+    holder = Holder{pointer: pointer}
+    reference = ref(failure)
+
+    checks = {
+        pointer.msg == "x",
+        pointer.message == "x",
+        pointer.code == ErrorCode.NotFound,
+        read_through(pointer) == "x",
+        give(pointer).msg == "x",
+        holder.pointer.msg == "x",
+        reference.msg == "x"
+    }
+    for i in range(0, len(checks)) {
+        if checks[i] {
+            passed += 1
+        } otherwise {
+            println("FAIL: check ${i}")
+            failed += 1
+        }
+    }
+
+    println("passed: ${passed}, failed: ${failed}")
+    if failed > 0 {
+        panic("error_pointer_member_access failed")
+    }
+}

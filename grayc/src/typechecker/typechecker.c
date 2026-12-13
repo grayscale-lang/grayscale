@@ -9904,7 +9904,7 @@ static bool function_in_printed_type(TypeChecker *checker, GrayType *type, int d
     return false;
 }
 
-static void report_missing_pointee_field(TypeChecker *checker, AstNode *node, const char *pointee, const char *member);
+static GrayType *resolve_pointee_field(TypeChecker *checker, AstNode *node, const char *pointee, const char *member);
 
 /* The handle type a copied value reaches through struct fields, array
  * elements or map values, or NULL. A handle shares its state with every copy;
@@ -12874,10 +12874,7 @@ static GrayType *resolve_member_expression(TypeChecker *checker, AstNode *node) 
             }
         } else if (symbol && symbol->type->kind == TYPE_KIND_POINTER) {
             /* Pointer auto-deref field access */
-            result = struct_field_type(checker, symbol->type->element_type, member);
-            if (result->kind == TYPE_KIND_UNKNOWN && member[0] != 'v') {
-                report_missing_pointee_field(checker, node, symbol->type->element_type, member);
-            }
+            result = resolve_pointee_field(checker, node, symbol->type->element_type, member);
         } else if (symbol && symbol->type->kind == TYPE_KIND_ERROR) {
             result = resolve_error_field(checker, node, member);
         } else if (symbol && symbol->type->kind != TYPE_KIND_UNKNOWN &&
@@ -12983,10 +12980,7 @@ static GrayType *resolve_member_expression(TypeChecker *checker, AstNode *node) 
             }
         } else if (object_type && object_type->kind == TYPE_KIND_POINTER) {
             /* Auto-deref pointer field: a.next.val where a.next is ^Node */
-            result = struct_field_type(checker, object_type->element_type, member);
-            if (result->kind == TYPE_KIND_UNKNOWN && member[0] != 'v') {
-                report_missing_pointee_field(checker, node, object_type->element_type, member);
-            }
+            result = resolve_pointee_field(checker, node, object_type->element_type, member);
         } else if (object_type && object_type->kind == TYPE_KIND_ERROR) {
             result = resolve_error_field(checker, node, member);
         } else if (object_type && object_type->kind != TYPE_KIND_UNKNOWN && object_type->kind != TYPE_KIND_STRUCT) {
@@ -13002,10 +12996,7 @@ static GrayType *resolve_member_expression(TypeChecker *checker, AstNode *node) 
             }
         } else if (object_type && object_type->kind == TYPE_KIND_POINTER && object_type->element_type) {
             /* Auto-deref pointer from expression (array index, map index, call) */
-            result = struct_field_type(checker, object_type->element_type, member);
-            if (result->kind == TYPE_KIND_UNKNOWN && member[0] != 'v') {
-                report_missing_pointee_field(checker, node, object_type->element_type, member);
-            }
+            result = resolve_pointee_field(checker, node, object_type->element_type, member);
         } else if (object_type && object_type->kind == TYPE_KIND_ERROR) {
             /* Error from an expression: errs[0].code, m["k"].msg, f().code */
             result = resolve_error_field(checker, node, member);
@@ -13018,14 +13009,20 @@ static GrayType *resolve_member_expression(TypeChecker *checker, AstNode *node) 
     return result;
 }
 
-/* A field read through a pointer whose pointee has no such field: E3010 for a
- * struct, E3013 when the pointee is not a struct and has no fields at all. */
-static void report_missing_pointee_field(TypeChecker *checker, AstNode *node, const char *pointee, const char *member) {
+/* The type of a member read through a pointer: a struct field or an Error
+ * member. A pointee with no such member is E3010 for a struct, E3191 for an
+ * Error, and E3013 when it has no members at all. */
+static GrayType *resolve_pointee_field(TypeChecker *checker, AstNode *node, const char *pointee, const char *member) {
     GrayType *pointee_type = typechecker_type_from_name(checker, pointee);
+    if (pointee_type && pointee_type->kind == TYPE_KIND_ERROR)
+        return resolve_error_field(checker, node, member);
+    GrayType *result = struct_field_type(checker, pointee, member);
+    if (result->kind != TYPE_KIND_UNKNOWN || member[0] == 'v') return result;
     if (pointee_type && pointee_type->kind != TYPE_KIND_STRUCT && pointee_type->kind != TYPE_KIND_UNKNOWN)
         NODE_ERROR_FORMATTED(checker, node, "E3013", type_name(pointee_type));
     else
         NODE_ERROR_FORMATTED(checker, node, "E3010", named_type_display_name(checker, pointee), member);
+    return result;
 }
 
 /* A struct literal field value that does not fit its field: the kinds differ,

@@ -3735,7 +3735,9 @@ fn member_of_type(checker ^TypeChecker, node ^ast.AstNode, obj_t ^types.GrayType
             add_diagnostic(checker, "E3010", message, node^.tok.file, node^.tok.line, node^.tok.col)
         }
     } otherwise {
-        if obj_t^.kind == types.TypeKind.POINTER {
+        if obj_t^.kind == types.TypeKind.POINTER && checker_type_from_name(checker, obj_t^.element_type)^.kind == types.TypeKind.ERROR {
+            result = resolve_error_field(checker, node, member)
+        } or obj_t^.kind == types.TypeKind.POINTER {
             result = struct_field_type(checker, obj_t^.element_type, member)
             if result^.kind == types.TypeKind.UNKNOWN && !(len(member) > 0 && member[0] == 'v') {
                 // The pointee has no such field: an error for a struct, an error when it is not a struct
