@@ -888,6 +888,25 @@ fn gen_member(generator ^CodeGen, node ^ast.AstNode) -> string {
     if object^.kind == ast.NodeKind.LABEL && object^.label^.value == "ErrorCode" && !maps.contains_key(generator^.enums, "ErrorCode") {
         return "GrayErrorCode_${member}"
     }
+    // A written Error member: the Error is created first when nil
+    if node^.member^.is_error_write {
+        mut written_field = member
+        if member == "message" { written_field = "msg" }
+        mut slot = ""
+        if strings.starts_with(expr_type(generator, object), "^") && !is_deref(object) {
+            slot = gen_expr(generator, object)
+            // a ref() variable is already read through its address; a `&` parameter is not
+            is_ref_variable = object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.ref_params, object^.label^.value) && !arrays.contains(generator^.current_params, object^.label^.value)
+            if is_ref_variable {
+                slot = "&${slot}"
+            } or !(object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.raw_names, object^.label^.value)) {
+                slot = "(GrayError **)gray_ptr_check((void *)(${slot}), ${location_args(generator, node)})"
+            }
+        } otherwise {
+            slot = address_of_arg(generator, object)
+        }
+        return "gray_error_for_write(${slot})->${written_field}"
+    }
     // An Error is a GrayError * that is NULL on the success path: reading a field is guarded
     is_error_pointer = expr_type(generator, object) == "^Error" && !is_deref(object)
     if expr_type(generator, object) == "Error" || is_error_pointer {
@@ -4330,6 +4349,19 @@ fn gen_assign(generator ^CodeGen, node ^ast.AstNode) {
     if data^.target^.kind == ast.NodeKind.MEMBER_EXPR {
         member_checks = enclosing_iteration_checks(generator, node, data^.target)
         if member_checks != "" { emit_line_prefix(generator, member_checks) }
+    }
+    // A member of an Error. The value is worked out before the Error is created, and a message
+    // is copied to the heap arena, which outlives every scope the Error may be in.
+    if data^.target^.kind == ast.NodeKind.MEMBER_EXPR && data^.target^.member^.is_error_write {
+        if data^.target^.member^.member == "code" {
+            emit_line(generator, "${gen_expr(generator, data^.target)} ${assign_operator_text(data^.op)} ${gen_expr(generator, data^.value)};")
+            return
+        }
+        stored = gen_expr(generator, data^.value)
+        mut combined = "gray_string_new(gray_heap_arena, _ev.data, _ev.len)"
+        if data^.op == token.TokenKind.PLUS_ASSIGN { combined = "gray_string_concat(gray_heap_arena, *_et, _ev)" }
+        emit_line(generator, "{ GrayString _ev = ${stored}; GrayString *_et = &(${gen_expr(generator, data^.target)}); *_et = ${combined}; }")
+        return
     }
     if data^.target^.kind == ast.NodeKind.INDEX_EXPR && is_array_type(expr_type(generator, data^.target^.index_data^.left)) {
         element_left = data^.target^.index_data^.left

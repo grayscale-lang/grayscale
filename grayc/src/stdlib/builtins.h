@@ -488,7 +488,7 @@ void gray_builtin_sleep_ns(int64_t nanoseconds);
  *@kind type
  *@field code ErrorCode
  *@field msg string
- *@desc Represents a runtime error. err.msg is the message alone (err.message is an alias); printing or interpolating an Error gives Error{code: ..., msg: "..."}, or nil.
+ *@desc Represents a runtime error. err.msg is the message alone (err.message is an alias); printing or interpolating an Error gives Error{code: ..., msg: "..."}, or nil. Both code and msg can be assigned.
  *@example
  *   mut err Error = error(.Unknown, "file not found")
  *   println(err.msg)

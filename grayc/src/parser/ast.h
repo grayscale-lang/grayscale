@@ -295,7 +295,9 @@ struct AstNode {
         struct { AstNode *left; AstNode *index; } index_expression;
 
         /* NODE_MEMBER_EXPRESSION */
-        struct { AstNode *object; const char *member; } member;
+        /* is_error_write: the member is of an Error and is written to, or its
+         * address taken. Set by the typechecker. */
+        struct { AstNode *object; const char *member; bool is_error_write; } member;
 
         /* NODE_NEW_EXPRESSION */
         struct { const char *type_name; } new_expression;

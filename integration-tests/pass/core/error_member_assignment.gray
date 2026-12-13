@@ -1,0 +1,90 @@
+/*
+ * error_member_assignment.gray - The members of an Error can be assigned, a
+ * write to a nil Error creates one, and copies keep referring to the same Error.
+ */
+
+const Holder struct {
+    failure Error
+}
+
+do overwrite(&text string) {
+    text = "through a parameter"
+}
+
+do rename(pointer ^Error) {
+    pointer.msg = "through a pointer"
+}
+
+do fill(&failure Error) {
+    failure.msg = "filled"
+}
+
+do main() {
+    mut passed = 0
+    mut failed = 0
+
+    mut created Error
+    created.msg = "No bueno"
+    mut coded Error
+    coded.code = .NotFound
+
+    mut failure = error(.NotFound, "x")
+    failure.message += "y"
+    failure.code = .InvalidInput
+    combined = "${failure.code} ${failure.msg}"
+
+    mut shared = failure
+    shared.msg = "shared"
+
+    overwrite(failure.msg)
+    parameter_text = failure.msg
+    mut pointer = addr(failure)
+    rename(pointer)
+    pointer_text = failure.msg
+    pointer^.msg = "deref"
+    deref_text = failure.msg
+    held = addr(failure.msg)
+    held^ = "held"
+    held_text = failure.msg
+
+    mut holder Holder
+    holder.failure.msg = "in a struct"
+
+    mut blank Error
+    fill(blank)
+
+    mut outer Error
+    if passed == 0 {
+        for i in range(0, 3) {
+            if i < 3 { outer.msg = "pass ${i}" }
+        }
+    }
+    noise = {"a", "b", "c", "d", "e", "f", "g", "h"}
+
+    checks = {
+        "${created}" == "Error{code: Unknown, msg: \"No bueno\"}",
+        coded.code == ErrorCode.NotFound && coded.msg == "",
+        combined == "InvalidInput xy",
+        shared.msg == failure.msg,
+        parameter_text == "through a parameter",
+        pointer_text == "through a pointer",
+        deref_text == "deref",
+        held_text == "held",
+        holder.failure.msg == "in a struct",
+        blank.msg == "filled",
+        outer.msg == "pass 2" && len(noise) == 8
+    }
+    for i in range(0, len(checks)) {
+        if checks[i] {
+            passed += 1
+        } otherwise {
+            println("FAIL: check ${i}")
+            failed += 1
+        }
+    }
+
+    println("passed: ${passed}, failed: ${failed}")
+    if failed > 0 {
+        panic("error_member_assignment failed")
+    }
+}

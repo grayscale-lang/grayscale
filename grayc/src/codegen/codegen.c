@@ -88,6 +88,7 @@ static int hoist_assign_target_indexes(CodeGen *codegen, AstNode *target, AstNod
 static bool codegen_is_enum(CodeGen *codegen, const char *name);
 static bool codegen_enum_is_tagged(CodeGen *codegen, const char *name);
 static bool codegen_enum_is_string(CodeGen *codegen, const char *name);
+static void emit_address_of(CodeGen *codegen, AstNode *expression);
 static bool codegen_enum_is_error_code(CodeGen *codegen, const char *name);
 static int codegen_enum_index(CodeGen *codegen, const char *name);
 static void emit_to_string(CodeGen *codegen, AstNode *argument);
@@ -4352,7 +4353,24 @@ static void emit_member_expression(CodeGen *codegen, AstNode *node) {
         bool is_handle_member = false;
         for (int i = 0; handle_struct && i < HANDLE_MAX_MEMBERS && handle_struct->member_names[i]; i++)
             if (strcmp(handle_struct->member_names[i], node->data.member.member) == 0) is_handle_member = true;
-        if (is_handle_member) {
+        if (node->data.member.is_error_write) {
+            /* A written Error member: the Error is created first when nil. */
+            const char *member_name_text = node->data.member.member;
+            const char *field = strcmp(member_name_text, "message") == 0 ? "msg" : sanitize_name(member_name_text);
+            emit(codegen, "gray_error_for_write(");
+            if (object_type && object_type->kind == TYPE_KIND_POINTER) {
+                if (is_object_raw) {
+                    emit_expression(codegen, node->data.member.object);
+                } else {
+                    emit(codegen, "(GrayError **)gray_ptr_check((void *)(");
+                    emit_expression(codegen, node->data.member.object);
+                    emit_formatted(codegen, "), \"%s\", %d)", codegen_file_literal(codegen), node->token.line);
+                }
+            } else {
+                emit_address_of(codegen, node->data.member.object);
+            }
+            emit_formatted(codegen, ")->%s", field);
+        } else if (is_handle_member) {
             emit_formatted(codegen, "gray_member_%s_%s(", handle_struct->name, node->data.member.member);
             if (is_through_pointer && !is_object_raw) {
                 emit_formatted(codegen, "*(__typeof__(");
@@ -12384,6 +12402,31 @@ static void emit_assign_statement(CodeGen *codegen, AstNode *node) {
      * over a container of a) blocks it like any other element write. */
     if (node->data.assign.target->kind == NODE_MEMBER_EXPRESSION)
         emit_enclosing_iteration_checks(codegen, node, node->data.assign.target);
+
+    /* A member of an Error. The value is worked out before the Error is
+     * created, and a message is copied to the heap arena, which outlives every
+     * scope the Error may be in. */
+    if (node->data.assign.target->kind == NODE_MEMBER_EXPRESSION &&
+        node->data.assign.target->data.member.is_error_write) {
+        AstNode *target = node->data.assign.target;
+        emit_indent(codegen);
+        if (strcmp(target->data.member.member, "code") == 0) {
+            emit_expression(codegen, target);
+            emit_formatted(codegen, " %s ", operator_to_c_string(node->data.assign.operator));
+            emit_expression(codegen, node->data.assign.value);
+            emit(codegen, ";\n");
+            return;
+        }
+        emit(codegen, "{ GrayString _ev = ");
+        emit_expression(codegen, node->data.assign.value);
+        emit(codegen, "; GrayString *_et = &(");
+        emit_expression(codegen, target);
+        if (node->data.assign.operator == TOKEN_PLUS_ASSIGN)
+            emit(codegen, "); *_et = gray_string_concat(gray_heap_arena, *_et, _ev); }\n");
+        else
+            emit(codegen, "); *_et = gray_string_new(gray_heap_arena, _ev.data, _ev.len); }\n");
+        return;
+    }
 
     /* Index assignment: arr[i] = v, m[key] = v */
     if (node->data.assign.target->kind == NODE_INDEX_EXPRESSION) {

@@ -542,6 +542,7 @@ fn runtime_macro_names() -> [string] {
         "gray_enum_cast_check_string",
         "gray_errno_code",
         "gray_error_code_name",
+        "gray_error_for_write",
         "gray_error_new",
         "gray_exit_func",
         "gray_f64_to_i128",

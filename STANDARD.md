@@ -5244,6 +5244,8 @@ The `Error` type represents an error condition. An `Error` has two fields:
 | `code` | `ErrorCode` | classification of the error (see 10.5) |
 | `msg` | `string` | human-facing message (`.message` is an accepted alias) |
 
+Both fields can be assigned. Assigning a field of a `nil` `Error` creates one, with `.Unknown` and `""` for the field not assigned. Copies of an `Error` refer to the same error, so a change shows through each of them.
+
 Errors are created with `error(code ErrorCode, message string = "")`:
 
 ```gray

@@ -533,6 +533,7 @@
     X(gray_enum_cast_check_string) \
     X(gray_errno_code) \
     X(gray_error_code_name) \
+    X(gray_error_for_write) \
     X(gray_error_new) \
     X(gray_exit_func) \
     X(gray_f64_to_i128) \

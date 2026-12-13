@@ -2716,6 +2716,10 @@ static bool report_write_to_handle_member(TypeChecker *checker, AstNode *report_
                 NODE_ERROR_FORMATTED(checker, report_node, "E3219", current->data.member.member, type_name_text);
                 return true;
             }
+            if (object_type && (object_type->kind == TYPE_KIND_ERROR ||
+                (object_type->kind == TYPE_KIND_POINTER && type_name_text &&
+                 typechecker_type_from_name(checker, type_name_text)->kind == TYPE_KIND_ERROR)))
+                current->data.member.is_error_write = true;
             current = current->data.member.object;
         } else if (current->kind == NODE_INDEX_EXPRESSION) {
             current = current->data.index_expression.left;

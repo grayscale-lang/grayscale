@@ -245,6 +245,8 @@ const IndexData struct {
 const MemberData struct {
     object ^AstNode
     member string
+    // the member is of an Error and is written to, or its address taken; set by the typechecker
+    is_error_write bool
 }
 
 const NewExprData struct {

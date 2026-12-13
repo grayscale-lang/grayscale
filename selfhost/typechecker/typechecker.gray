@@ -4735,6 +4735,9 @@ fn report_write_to_handle_member(checker ^TypeChecker, report_node ^ast.AstNode,
                 add_diagnostic(checker, "E3219", error_registry.registry_message_formatted("E3219", {current^.member^.member, type_name}), report_node^.tok.file, report_node^.tok.line, report_node^.tok.col)
                 return true
             }
+            if object_type^.kind == types.TypeKind.ERROR || (object_type^.kind == types.TypeKind.POINTER && checker_type_from_name(checker, type_name)^.kind == types.TypeKind.ERROR) {
+                current^.member^.is_error_write = true
+            }
             current = current^.member^.object
         } or current^.kind == ast.NodeKind.INDEX_EXPR {
             current = current^.index_data^.left
