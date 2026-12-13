@@ -30,22 +30,6 @@
  *   println(resp.body)
  *@end
  */
-/*@man HttpResponse
- *@module http
- *@group Types
- *@kind type
- *@field status i64
- *@field body string
- *@field headers map[string:string]
- *@desc A response: what the request functions return and what a server handler returns. One type shared by http and server.
- *@example
- *   import @server
- *   mut response = server.text(200, "hi")
- *   println(response.status)
- *   println(response.body)
- *   println(response.headers["Content-Type"])
- *@end
- */
 /* HTTP response: status code, body, headers */
 typedef struct {
     int64_t status;
