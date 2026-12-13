@@ -6070,14 +6070,11 @@ static void emit_value_print(CodeGen *codegen, const char *c_expression, GrayTyp
         return;
     }
 
-    /* A string-backed enum is a GrayString at the C level, not an integer;
-     * casting it to long long is invalid C. Print its string value, matching
-     * how `println` renders such an enum directly. */
+    /* A string-backed enum is a GrayString at the C level, not an integer, and
+     * prints as a string does: quoted inside a container. */
     if (type->kind == TYPE_KIND_ENUM && type->name &&
         codegen_enum_is_string(codegen, type->name)) {
-        emit_indent(codegen);
-        emit_formatted(codegen, "gray_out_printf(%s, \"%%.*s\", (int)(%s).len, (%s).data);\n",
-               stream, c_expression, c_expression);
+        emit_value_print(codegen, c_expression, type_from_name("string"), stream, in_container);
         return;
     }
 

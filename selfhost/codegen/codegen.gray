@@ -2388,7 +2388,7 @@ fn value_print(generator ^CodeGen, value string, written_name string, stream str
     if is_wide_name(type_name) {
         return "{ GrayString _bs = ${wide_prefix(type_name)}_to_string(gray_default_arena, ${value}); gray_out_printf(${stream}, \"%.*s\", (int)_bs.len, _bs.data); }\n"
     }
-    if type_name == "string" {
+    if type_name == "string" || is_string_enum(generator, type_name) {
         if in_container { return "gray_out_printf(${stream}, \"\\\"%.*s\\\"\", (int)(${value}).len, (${value}).data);\n" }
         return "gray_out_printf(${stream}, \"%.*s\", (int)(${value}).len, (${value}).data);\n"
     }
@@ -2401,7 +2401,6 @@ fn value_print(generator ^CodeGen, value string, written_name string, stream str
         return "{ ${convert} gray_out_write(_cs.data, 1, (size_t)_cs.len, ${stream}); }\n"
     }
     if type_name == "nil" { return "gray_out_printf(${stream}, \"nil\");\n" }
-    if is_string_enum(generator, type_name) { return "gray_out_printf(${stream}, \"%.*s\", (int)(${value}).len, (${value}).data);\n" }
     if is_error_code_type(generator, type_name) { return "gray_out_printf(${stream}, \"%s\", gray_error_code_name((int64_t)(${value})));\n" }
     if type_name == "Error" {
         id = next_id(generator)

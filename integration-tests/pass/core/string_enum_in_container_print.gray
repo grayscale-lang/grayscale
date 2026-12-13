@@ -1,0 +1,45 @@
+/*
+ * string_enum_in_container_print.gray - A string enum value inside an array,
+ * map or struct is quoted as a string is, and prints bare on its own.
+ */
+
+const Status enum {
+    OK = "ok"
+    BAD = "bad"
+}
+
+const Job struct {
+    name string
+    status Status
+}
+
+do main() {
+    mut passed = 0
+    mut failed = 0
+
+    all [Status] = {Status.OK, Status.BAD}
+    nested [[Status]] = {{Status.OK}}
+    keyed map[Status:Status] = {Status.OK: Status.BAD}
+    job = Job{name: "build", status: Status.OK}
+
+    checks = {
+        "${all}" == "{\"ok\", \"bad\"}",
+        "${nested}" == "{{\"ok\"}}",
+        "${keyed}" == "{\"ok\": \"bad\"}",
+        "${job}" == "Job{name: \"build\", status: \"ok\"}",
+        "${Status.OK}" == "ok"
+    }
+    for i in range(0, len(checks)) {
+        if checks[i] {
+            passed += 1
+        } otherwise {
+            println("FAIL: check ${i}")
+            failed += 1
+        }
+    }
+
+    println("passed: ${passed}, failed: ${failed}")
+    if failed > 0 {
+        panic("string_enum_in_container_print failed")
+    }
+}
