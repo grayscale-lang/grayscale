@@ -816,10 +816,11 @@ fn gen_func_value_call(generator ^CodeGen, node ^ast.AstNode, callee string) -> 
         if i < len(declared_parameters) && strings.starts_with(strings.trim(declared_parameters[i]), "&") {
             mutable_type = strings.slice(strings.trim(declared_parameters[i]), 1, len(strings.trim(declared_parameters[i])))
             arrays.append(parameter_types, "${ctype(generator, mutable_type)} *")
-            if strings.starts_with(expr_type(generator, arguments[i]), "^") {
+            if strings.starts_with(expr_type(generator, arguments[i]), "^") && !strings.starts_with(eff(generator, mutable_type), "^") {
+                // a pointer passed to a & value parameter already is the address
                 arrays.append(argument_texts, gen_expr(generator, arguments[i]))
             } otherwise {
-                arrays.append(argument_texts, "&${gen_expr(generator, arguments[i])}")
+                arrays.append(argument_texts, address_of_arg(generator, arguments[i]))
             }
         } or i < len(declared_parameters) && strings.trim(declared_parameters[i]) != "" && len(generator^.generics.names) == 0 {
             // the function type's own parameter type, which the argument is converted to
@@ -2742,7 +2743,8 @@ fn gen_declared_call(generator ^CodeGen, node ^ast.AstNode, name string, argumen
         if i < len(declared_params) && declared_params[i].is_mutable {
             if arguments[i]^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.ref_params, arguments[i]^.label^.value) {
                 arrays.append(pieces, arguments[i]^.label^.value)
-            } or strings.starts_with(expr_type(generator, arguments[i]), "^") {
+            } or strings.starts_with(expr_type(generator, arguments[i]), "^") && !strings.starts_with(eff(generator, ast.generic_bindings_substitute(callee_bindings, declared_params[i].type_name)), "^") {
+                // a pointer passed to a & value parameter already is the address
                 arrays.append(pieces, gen_expr(generator, arguments[i]))
             } or arguments[i]^.kind == ast.NodeKind.POSTFIX_EXPR && arguments[i]^.postfix^.op == token.TokenKind.CARET {
                 // &(p^) is p
