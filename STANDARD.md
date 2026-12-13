@@ -5578,7 +5578,7 @@ ASBAM is implemented using arena allocators. An arena is a block of memory that 
 
 Every Grayscale program starts with two arenas, and each thread gets its own independent pair:
 
-- **The default arena** — used by all runtime allocations: strings, arrays, maps, and temporaries. This is the arena that scopes swap in and out. When a scope ends, this arena is either watermark-reset (void functions, blocks) or destroyed entirely (non-void functions).
+- **The default arena** — used by all runtime allocations: strings, arrays, maps, and temporaries. This is the arena that scopes swap in and out. When a scope ends, this arena is either watermark-reset (void functions) or destroyed entirely (non-void functions and blocks).
 - **The heap arena** — used exclusively by `new()`. It lives for the entire program and is never swapped or reset. This is why pointers returned by `new()` are always valid until the program exits.
 
 The per-thread isolation means multithreaded programs never contend over memory allocation.
@@ -5593,7 +5593,7 @@ Functions that accept mutable reference parameters (`&`) skip scoping entirely a
 
 #### Block and Loop Scopes
 
-Conditional blocks (`if`, `otherwise`) and loop iterations (`for`, `for_each`) each get their own arena. For loops, a new arena is created and destroyed on **every iteration**, which is why temporaries inside a loop never accumulate regardless of how many iterations run.
+Loop iterations (`for`, `for_each`) and conditional blocks (`if`, `otherwise`) outside any loop or other `if` each get their own arena. A conditional block inside a loop or another `if` uses the enclosing scope's arena. For loops, a new arena is created and destroyed on **every iteration**, which is why temporaries inside a loop never accumulate regardless of how many iterations run.
 
 When a value created inside a scoped block needs to survive — for example, appending to an outer array inside a loop — Grayscale automatically copies it to the outer scope's arena before the inner arena is destroyed.
 

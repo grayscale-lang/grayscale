@@ -5181,36 +5181,25 @@ fn ensure_cleanup(generator ^CodeGen) -> string {
 }
 
 fn gen_if(generator ^CodeGen, node ^ast.AstNode) {
-    // An if that allocates nothing has no temporaries to free and opens no scope. Otherwise its
-    // branches free their temporaries on exit: nested inside a loop or another scope the enclosing
-    // scratch arena is only watermarked; a top-level if keeps a private arena of its own, since it
-    // shares its arena with the outer one that escaping writes go to.
+    // A top-level if that allocates runs in a private arena, so its branches free their temporaries
+    // on exit. A nested if opens no scope: rewinding the enclosing arena would also free whatever a
+    // container declared there grew into during the branch, and the enclosing scope frees the
+    // temporaries.
     id = next_id(generator)
-    is_scoped = !current_function_uses_caller_arena(generator) && !statement_allocation_free(generator, node)
-    is_watermark = is_scoped && generator^.loop_scope_depth > 0
-    mut outer_declaration = ""
-    if is_scoped && generator^.loop_scope_depth == 0 { outer_declaration = "GrayArena *_gray_outer_arena = gray_default_arena; " }
-    if !is_scoped {
-        emit_line(generator, "{ ")
-    } or is_watermark {
-        emit_line(generator, "{ ${outer_declaration}GrayScopeMark _if_mark_${id} = gray_scope_save(gray_default_arena);")
-    } otherwise {
-        emit_line(generator, "{ ${outer_declaration}GrayArena *_if_arena_${id} = gray_capped_arena_create(4096); GrayArena *_if_saved_${id} = gray_default_arena; gray_default_arena = _if_arena_${id};")
-    }
+    is_scoped = !current_function_uses_caller_arena(generator) && generator^.loop_scope_depth == 0 && !statement_allocation_free(generator, node)
     if is_scoped {
+        emit_line(generator, "{ GrayArena *_gray_outer_arena = gray_default_arena; GrayArena *_if_arena_${id} = gray_capped_arena_create(4096); GrayArena *_if_saved_${id} = gray_default_arena; gray_default_arena = _if_arena_${id};")
         generator^.loop_scope_depth = generator^.loop_scope_depth + 1
-        if !is_watermark { scope_arena_push(generator, "_if_arena_${id}", "_if_saved_${id}") }
+        scope_arena_push(generator, "_if_arena_${id}", "_if_saved_${id}")
+    } otherwise {
+        emit_line(generator, "{ ")
     }
     gen_if_chain(generator, node)
     mut closing = ""
     if is_scoped {
         generator^.loop_scope_depth = generator^.loop_scope_depth - 1
-        if is_watermark {
-            closing = "gray_scope_restore(gray_default_arena, _if_mark_${id}); "
-        } otherwise {
-            scope_arena_pop(generator)
-            closing = "gray_default_arena = _if_saved_${id}; gray_arena_destroy(_if_arena_${id}, __FILE__, __LINE__); free(_if_arena_${id}); "
-        }
+        scope_arena_pop(generator)
+        closing = "gray_default_arena = _if_saved_${id}; gray_arena_destroy(_if_arena_${id}, __FILE__, __LINE__); free(_if_arena_${id}); "
     }
     emit_line(generator, "${closing}}")
 }

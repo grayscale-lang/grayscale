@@ -12970,7 +12970,7 @@ static void emit_scratch_arena_unwind(CodeGen *codegen) {
 /* Unwind only up to and including the innermost loop iteration arena.
  * Used by break/continue: we must restore the current loop's arena
  * pointer but must NOT touch outer loop arenas which are still live.
- * An if nested inside a loop only watermarks the iteration arena (no
+ * An if nested inside a loop opens no scope (no
  * scope_arenas entry of its own), so the innermost live entry here is
  * always that _iter_arena_N; the loop tolerates a stray _if_arena_N
  * (only produced by a top-level if, never inside a loop) for safety.
@@ -13285,41 +13285,27 @@ static void emit_block(CodeGen *codegen, AstNode *node) {
 static bool codegen_statement_allocation_free(CodeGen *codegen, AstNode *statement);
 
 static void emit_if_statement(CodeGen *codegen, AstNode *node) {
-    /* An if that allocates nothing has no temporaries to free and opens no
-     * scope at all. Otherwise, if/otherwise branches free their temporaries
-     * on exit. When the if is
-     * nested inside a loop or another scope (loop_scope_depth > 0) there is
-     * already a distinct enclosing scratch arena and a separate
-     * _gray_outer_arena for escaping writes, so the branch just watermarks
-     * the enclosing arena (gray_scope_save/restore) — no allocator traffic
-     * per entry. A top-level if (depth 0) shares its arena with
-     * _gray_outer_arena, so a watermark restore would clobber escaped
-     * writes; it keeps the private per-entry arena. */
+    /* A top-level if that allocates runs in a private arena, so its branches
+     * free their temporaries on exit. A nested if opens no scope: rewinding the
+     * enclosing arena would also free whatever a container declared there grew
+     * into during the branch, and the enclosing scope frees the temporaries. */
     int previous_raw_variable_count = codegen->raw_variable_count;
     int if_scope_id = codegen_next_id(codegen);
     bool scoped = !current_function_uses_caller_arena(codegen) &&
+                  codegen->loop_scope_depth == 0 &&
                   !codegen_statement_allocation_free(codegen, node);
-    bool watermark = scoped && codegen->loop_scope_depth > 0;
     emit_indent(codegen);
     emit_formatted(codegen, "{ ");
     if (scoped) {
-        if (codegen->loop_scope_depth == 0) {
-            emit(codegen, "GrayArena *_gray_outer_arena = gray_default_arena; ");
-        }
-        if (watermark) {
-            emit_formatted(codegen, "GrayScopeMark _if_mark_%d = gray_scope_save(gray_default_arena);\n", if_scope_id);
-        } else {
-            emit_formatted(codegen, "GrayArena *_if_arena_%d = gray_capped_arena_create(%d); ", if_scope_id, IF_ARENA_SIZE);
-            emit_formatted(codegen, "GrayArena *_if_saved_%d = gray_default_arena; ", if_scope_id);
-            emit_formatted(codegen, "gray_default_arena = _if_arena_%d;\n", if_scope_id);
-        }
+        emit(codegen, "GrayArena *_gray_outer_arena = gray_default_arena; ");
+        emit_formatted(codegen, "GrayArena *_if_arena_%d = gray_capped_arena_create(%d); ", if_scope_id, IF_ARENA_SIZE);
+        emit_formatted(codegen, "GrayArena *_if_saved_%d = gray_default_arena; ", if_scope_id);
+        emit_formatted(codegen, "gray_default_arena = _if_arena_%d;\n", if_scope_id);
         codegen->loop_scope_depth++;
-        if (!watermark) {
-            char arena_variable[SHORT_VARIABLE_BUFFER_SIZE], saved_variable[SHORT_VARIABLE_BUFFER_SIZE];
-            snprintf(arena_variable, sizeof(arena_variable), "_if_arena_%d", if_scope_id);
-            snprintf(saved_variable, sizeof(saved_variable), "_if_saved_%d", if_scope_id);
-            scope_arena_push(codegen, arena_variable, saved_variable);
-        }
+        char arena_variable[SHORT_VARIABLE_BUFFER_SIZE], saved_variable[SHORT_VARIABLE_BUFFER_SIZE];
+        snprintf(arena_variable, sizeof(arena_variable), "_if_arena_%d", if_scope_id);
+        snprintf(saved_variable, sizeof(saved_variable), "_if_saved_%d", if_scope_id);
+        scope_arena_push(codegen, arena_variable, saved_variable);
     } else {
         emit(codegen, "\n");
     }
@@ -13382,13 +13368,9 @@ static void emit_if_statement(CodeGen *codegen, AstNode *node) {
     emit_indent(codegen);
     if (scoped) {
         codegen->loop_scope_depth--;
-        if (watermark) {
-            emit_formatted(codegen, "gray_scope_restore(gray_default_arena, _if_mark_%d); ", if_scope_id);
-        } else {
-            scope_arena_pop(codegen);
-            emit_formatted(codegen, "gray_default_arena = _if_saved_%d; ", if_scope_id);
-            emit_formatted(codegen, "gray_arena_destroy(_if_arena_%d, __FILE__, __LINE__); free(_if_arena_%d); ", if_scope_id, if_scope_id);
-        }
+        scope_arena_pop(codegen);
+        emit_formatted(codegen, "gray_default_arena = _if_saved_%d; ", if_scope_id);
+        emit_formatted(codegen, "gray_arena_destroy(_if_arena_%d, __FILE__, __LINE__); free(_if_arena_%d); ", if_scope_id, if_scope_id);
     }
     emit(codegen, "}\n");
 }
@@ -13398,7 +13380,7 @@ static void emit_if_statement(CodeGen *codegen, AstNode *node) {
  * A loop body that allocates nothing needs no per-iteration scratch arena:
  * there is no short-lived memory to reclaim, so the reset + arena-pointer
  * swaps (a non-inlined call in the inner loop) are pure overhead, and an if
- * that allocates nothing needs no scope mark. The predicate below is
+ * that allocates nothing needs no scope. The predicate below is
  * deliberately narrow — scalar arithmetic, assignment, control flow over
  * those, and calls to functions on the watermark path. Anything it does not
  * positively recognise as allocation-free (any other call, any literal,

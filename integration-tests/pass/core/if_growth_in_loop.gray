@@ -1,0 +1,50 @@
+/*
+ * if_growth_in_loop.gray - a container grown inside a nested if keeps its
+ * elements after later allocations reuse the enclosing scope's arena.
+ */
+
+import @arrays
+
+do main() {
+    mut passed = 0
+    mut failed = 0
+
+    for round in range(0, 1) {
+        mut lines [string] = {}
+        if true {
+            arrays.append(lines, "a")
+            arrays.append(lines, "b")
+            arrays.append(lines, "c")
+            arrays.append(lines, "d")
+            arrays.append(lines, "e")
+        }
+        for_each word in {"a", "b", "c", "d", "e", "f"} {
+            arrays.append(lines, "word ${word}")
+        }
+        if "${lines}" == "{\"a\", \"b\", \"c\", \"d\", \"e\", \"word a\", \"word b\", \"word c\", \"word d\", \"word e\", \"word f\"}" {
+            passed += 1
+        } otherwise {
+            println("FAIL: array grown in if inside for: ${lines}")
+            failed += 1
+        }
+    }
+
+    if true {
+        mut numbers [i64] = {}
+        if true {
+            for i in range(0, 5) { arrays.append(numbers, i) }
+        }
+        noise = {90, 91, 92, 93, 94, 95, 96, 97}
+        if "${numbers}" == "{0, 1, 2, 3, 4}" && len(noise) == 8 {
+            passed += 1
+        } otherwise {
+            println("FAIL: array grown in if inside if: ${numbers}")
+            failed += 1
+        }
+    }
+
+    println("passed: ${passed}, failed: ${failed}")
+    if failed > 0 {
+        panic("if_growth_in_loop failed")
+    }
+}
