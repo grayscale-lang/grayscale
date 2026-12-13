@@ -15,7 +15,7 @@ do main() {
     if sorted[0] == 1 && sorted[4] == 5 {
         println("  [PASS] sort already sorted")
         passed += 1
-    } otherwise { println("  [FAIL] sort sorted") failed += 1 }
+    } otherwise { println("  [FAIL] sort sorted"); failed += 1 }
 
     // sort reverse sorted
     mut rev [i64] = {5, 4, 3, 2, 1}
@@ -23,7 +23,7 @@ do main() {
     if rev[0] == 1 && rev[4] == 5 {
         println("  [PASS] sort reverse sorted")
         passed += 1
-    } otherwise { println("  [FAIL] sort reverse") failed += 1 }
+    } otherwise { println("  [FAIL] sort reverse"); failed += 1 }
 
     // sort_desc
     mut desc [i64] = {1, 3, 2, 5, 4}
@@ -31,21 +31,21 @@ do main() {
     if desc[0] == 5 && desc[4] == 1 {
         println("  [PASS] sort_desc")
         passed += 1
-    } otherwise { println("  [FAIL] sort_desc") failed += 1 }
+    } otherwise { println("  [FAIL] sort_desc"); failed += 1 }
 
     // single element operations
     mut single [i64] = {42}
     if arrays.get_sum(single) == 42 && arrays.get_min(single) == 42 && arrays.get_max(single) == 42 {
         println("  [PASS] sum/min/max on single element")
         passed += 1
-    } otherwise { println("  [FAIL] single element ops") failed += 1 }
+    } otherwise { println("  [FAIL] single element ops"); failed += 1 }
 
     // negative values
     mut negs [i64] = {-5, -1, -10, -3}
     if arrays.get_min(negs) == -10 && arrays.get_max(negs) == -1 && arrays.get_sum(negs) == -19 {
         println("  [PASS] sum/min/max with negatives")
         passed += 1
-    } otherwise { println("  [FAIL] negatives") failed += 1 }
+    } otherwise { println("  [FAIL] negatives"); failed += 1 }
 
     // index_of not found
     mut haystack [i64] = {1, 2, 3}
@@ -53,7 +53,7 @@ do main() {
     if idx == -1 {
         println("  [PASS] index_of returns -1 when not found")
         passed += 1
-    } otherwise { println("  [FAIL] index_of not found — got ${idx}") failed += 1 }
+    } otherwise { println("  [FAIL] index_of not found — got ${idx}"); failed += 1 }
 
     // slice boundary
     mut full [i64] = {0, 1, 2, 3, 4}
@@ -62,7 +62,7 @@ do main() {
     if len(s1) == 5 && len(s2) == 1 && s2[0] == 0 {
         println("  [PASS] slice boundaries (full and single)")
         passed += 1
-    } otherwise { println("  [FAIL] slice boundaries") failed += 1 }
+    } otherwise { println("  [FAIL] slice boundaries"); failed += 1 }
 
     // concat multiple arrays
     mut a [i64] = {1, 2}
@@ -71,7 +71,7 @@ do main() {
     if len(c) == 4 && c[0] == 1 && c[3] == 4 {
         println("  [PASS] concat two arrays")
         passed += 1
-    } otherwise { println("  [FAIL] concat") failed += 1 }
+    } otherwise { println("  [FAIL] concat"); failed += 1 }
 
     // remove_at
     mut rem [i64] = {10, 20, 30}
@@ -79,7 +79,7 @@ do main() {
     if len(rem) == 2 && rem[0] == 10 && rem[1] == 30 {
         println("  [PASS] remove_at middle element")
         passed += 1
-    } otherwise { println("  [FAIL] remove_at") failed += 1 }
+    } otherwise { println("  [FAIL] remove_at"); failed += 1 }
 
     // clear
     mut clr [i64] = {1, 2, 3}
@@ -87,7 +87,7 @@ do main() {
     if len(clr) == 0 {
         println("  [PASS] clear empties array")
         passed += 1
-    } otherwise { println("  [FAIL] clear") failed += 1 }
+    } otherwise { println("  [FAIL] clear"); failed += 1 }
 
     // Stress: append 500, sort
     mut stress [i64] = {}
@@ -98,7 +98,7 @@ do main() {
     if stress[0] == 1 && stress[499] == 500 && len(stress) == 500 {
         println("  [PASS] stress: append 500 + sort")
         passed += 1
-    } otherwise { println("  [FAIL] stress 500") failed += 1 }
+    } otherwise { println("  [FAIL] stress 500"); failed += 1 }
 
     // Summary
     println("")

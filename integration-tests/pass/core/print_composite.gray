@@ -107,11 +107,11 @@ do main() {
         failed += 1
     }
 
-    // Test 12: println on Error prints message
+    // Test 12: an Error prints its members
     mut err Error = error(.Unknown, "something broke")
     mut err_str string = "${err}"
-    if err_str == "something broke" {
-        println("  [PASS] Error prints message")
+    if err_str == "Error{code: Unknown, msg: \"something broke\"}" {
+        println("  [PASS] Error prints its members")
         passed += 1
     } otherwise {
         println("  [FAIL] Error print: got '${err_str}'")

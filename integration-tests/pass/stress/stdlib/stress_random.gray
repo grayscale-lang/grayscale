@@ -21,7 +21,7 @@ do main() {
     if all_in_range {
         println("  [PASS] rand_i64(0,100) in range over 100 calls")
         passed += 1
-    } otherwise { println("  [FAIL] rand_i64 out of range") failed += 1 }
+    } otherwise { println("  [FAIL] rand_i64 out of range"); failed += 1 }
 
     // rand_f64 in range
     mut float_ok bool = true
@@ -35,7 +35,7 @@ do main() {
     if float_ok {
         println("  [PASS] rand_f64(0,1) in range over 100 calls")
         passed += 1
-    } otherwise { println("  [FAIL] rand_f64 out of range") failed += 1 }
+    } otherwise { println("  [FAIL] rand_f64 out of range"); failed += 1 }
 
     // rand_bool — should get at least one true and one false in 100 calls
     mut got_true bool = false
@@ -48,7 +48,7 @@ do main() {
     if got_true && got_false {
         println("  [PASS] rand_bool() produces both values")
         passed += 1
-    } otherwise { println("  [FAIL] rand_bool — didn't get both") failed += 1 }
+    } otherwise { println("  [FAIL] rand_bool — didn't get both"); failed += 1 }
 
     // Note: random.choice() generates invalid C (__auto_type in expression
     // context). Logged as bug. Skipping until fixed.

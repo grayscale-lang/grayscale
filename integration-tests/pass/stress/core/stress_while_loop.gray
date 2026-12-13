@@ -25,7 +25,7 @@ do main() {
     if count == 5 {
         println("  [PASS] while basic")
         passed += 1
-    } otherwise { println("  [FAIL] while basic — got ${count}") failed += 1 }
+    } otherwise { println("  [FAIL] while basic — got ${count}"); failed += 1 }
 
     // while (second usage)
     mut count2 i64 = 0
@@ -35,7 +35,7 @@ do main() {
     if count2 == 3 {
         println("  [PASS] while second usage")
         passed += 1
-    } otherwise { println("  [FAIL] while second usage") failed += 1 }
+    } otherwise { println("  [FAIL] while second usage"); failed += 1 }
 
     // while runs 0 times
     mut zero_runs i64 = 0
@@ -45,7 +45,7 @@ do main() {
     if zero_runs == 0 {
         println("  [PASS] while false runs 0 times")
         passed += 1
-    } otherwise { println("  [FAIL] while 0 times") failed += 1 }
+    } otherwise { println("  [FAIL] while 0 times"); failed += 1 }
 
     // while exactly once
     mut once i64 = 0
@@ -57,7 +57,7 @@ do main() {
     if once == 1 {
         println("  [PASS] while exactly once")
         passed += 1
-    } otherwise { println("  [FAIL] while once") failed += 1 }
+    } otherwise { println("  [FAIL] while once"); failed += 1 }
 
     // break in while
     mut break_count i64 = 0
@@ -68,7 +68,7 @@ do main() {
     if break_count == 7 {
         println("  [PASS] break in while")
         passed += 1
-    } otherwise { println("  [FAIL] break in while") failed += 1 }
+    } otherwise { println("  [FAIL] break in while"); failed += 1 }
 
     // continue in while
     mut skip i64 = 0
@@ -81,7 +81,7 @@ do main() {
     if skip == 25 {
         println("  [PASS] continue in while (odd sum = 25)")
         passed += 1
-    } otherwise { println("  [FAIL] continue in while — got ${skip}") failed += 1 }
+    } otherwise { println("  [FAIL] continue in while — got ${skip}"); failed += 1 }
 
     // loop with immediate break
     mut loop_ran bool = false
@@ -92,7 +92,7 @@ do main() {
     if loop_ran {
         println("  [PASS] loop { break } runs body once")
         passed += 1
-    } otherwise { println("  [FAIL] loop break") failed += 1 }
+    } otherwise { println("  [FAIL] loop break"); failed += 1 }
 
     // loop with counter
     mut lc i64 = 0
@@ -103,14 +103,14 @@ do main() {
     if lc == 100 {
         println("  [PASS] loop with counter to 100")
         passed += 1
-    } otherwise { println("  [FAIL] loop counter — got ${lc}") failed += 1 }
+    } otherwise { println("  [FAIL] loop counter — got ${lc}"); failed += 1 }
 
     // loop with return
     mut lr i64 = loop_return()
     if lr == 10 {
         println("  [PASS] loop with return")
         passed += 1
-    } otherwise { println("  [FAIL] loop return — got ${lr}") failed += 1 }
+    } otherwise { println("  [FAIL] loop return — got ${lr}"); failed += 1 }
 
     // Summary
     println("")

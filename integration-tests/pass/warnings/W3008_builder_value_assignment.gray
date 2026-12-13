@@ -1,0 +1,11 @@
+/*
+ * W3008_builder_value_assignment.gray - assigning Builder.value warns.
+ */
+
+import @strings
+
+do main() {
+    mut builder = strings.builder()
+    builder.value = "bye"
+    println(builder.value)
+}

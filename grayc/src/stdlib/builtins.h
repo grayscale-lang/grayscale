@@ -463,7 +463,7 @@ void gray_builtin_sleep_ns(int64_t nanoseconds);
  *@field file string
  *@field line i64
  *@field column i64
- *@desc Returned by here(). Contains the source file path, line number, and column at the call site, filled in at compile time.
+ *@desc Returned by here(). Contains the source file path, line number, and column at the call site, filled in at compile time. Members are read-only.
  *@example
  *   mut loc = here()
  *   println(loc.file)
@@ -486,10 +486,13 @@ void gray_builtin_sleep_ns(int64_t nanoseconds);
 
 /*@man Error
  *@kind type
- *@desc Represents a runtime error. Opaque type with no accessible fields. Use string interpolation to get the message.
+ *@field code ErrorCode
+ *@field msg string
+ *@desc Represents a runtime error. err.msg is the message alone (err.message is an alias); printing or interpolating an Error gives Error{code: ..., msg: "..."}, or nil. Both code and msg can be assigned.
  *@example
  *   mut err Error = error(.Unknown, "file not found")
- *   println("${err}")
+ *   println(err.msg)
+ *   println(err.code)
  *@end
  */
 
@@ -521,10 +524,6 @@ gray_u256 gray_builtin_string_to_u256(GrayString string, const char *file, int l
 
 /* format a floating-point value for interpolation */
 GrayString gray_builtin_format_floating_point(GrayArena *arena, double value, int bit_size);
-
-/* composite to_string */
-GrayString gray_builtin_array_to_string(GrayArena *arena, GrayArray *array, int element_kind);
-GrayString gray_builtin_map_to_string(GrayArena *arena, GrayMap *map, int value_kind);
 
 /* A growable text buffer that generated print code writes to in place of a
  * FILE, so println and string interpolation format a nested container with the

@@ -3,7 +3,7 @@
 > Auto-generated from `grayc/src/util/error_codes.h`. Do not edit manually.
 > Run `make grayc generate-errors` to regenerate.
 
-**Total: 594 codes** (411 errors, 17 warnings, 166 panics)
+**Total: 599 codes** (415 errors, 18 warnings, 166 panics)
 
 ---
 
@@ -95,6 +95,8 @@
 | `E2101` | syntax | a declaration with a list of values takes one shared type after the last name; per-name types are not supported |
 | `E2102` | syntax | 'or_default' needs a binding to substitute into; write 'mut value = call() or_default fallback' |
 | `E2103` | syntax | a label can only be placed before a loop; '%s' is followed by something that is not 'for', 'for_each', 'as_long_as' or 'loop' |
+| `E2104` | syntax | statements on the same line must be separated by ';'; add ';' between them or start the next statement on a new line |
+| `E2105` | syntax | expected a type; write it on the same line, after the name, and separate names that share a type with ',' |
 | `E3001` | types | type mismatch: cannot assign %s to %s |
 | `E3002` | types | invalid operands: cannot use '%s' with %s and %s |
 | `E3003` | types | %s index must be an integer, got %s |
@@ -292,6 +294,8 @@
 | `E3215` | types | 'distinct alias %s' must target a primitive type (an integer, f32, f64, bool, char, or string), not '%s' |
 | `E3216` | safety | cannot pass a string to '%s'; the C function keeps the pointer past the string's scope. Pass to_c_string(...) instead |
 | `E3217` | types | '%s' nests types more than %d levels deep |
+| `E3218` | types | variable '%s' needs a type or a value |
+| `E3219` | types | member '%s' of '%s' is read-only |
 | `E4001` | names | undefined variable '%s' |
 | `E4002` | names | undefined function '%s' |
 | `E4003` | names | variable '%s' already declared in this scope (line %d) |
@@ -446,6 +450,7 @@
 | `W3005` | safety | when statement matches on enum values without #strict and no default; exhaustiveness is not checked |
 | `W3006` | safety | empty default branch in when statement; unmatched values are silently ignored |
 | `W3007` | deprecation | %s '%s' is deprecated |
+| `W3008` | safety | value of strings.Builder set directly; use strings.builder_clear and strings.builder_append |
 
 ---
 
@@ -645,4 +650,4 @@ Runtime panics are fatal errors that terminate the program immediately. They are
 
 ---
 
-*Generated on 2026-12-09 11:22:13 UTC*
+*Generated on 2026-12-13 17:33:52 UTC*

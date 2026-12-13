@@ -77,7 +77,9 @@ fn main() {
 
 Download the latest release for your platform from the [Releases page](https://github.com/grayscale-lang/grayscale/releases). No dependencies required.
 
-For now, releases are experimental builds named `experimental-YYYYMMDD-build#`: the UTC date of the merge into `main`, then a build number that counts up from 1 within that date.
+For now, releases are experimental builds named `experimental-YYYYMMDD-build#`: the UTC date of the merge into `main`, then a build number that goes up by one with every release and never resets.
+
+It is recommended to stay on the latest release, as only it receives security fixes. Run `gray update` to get it.
 
 If you are on 0.14.1 or earlier, `gray update` cannot see experimental builds. Download one from the Releases page and replace your `gray` binary once. After that, `gray update` installs every newer release.
 
@@ -136,7 +138,7 @@ Source files end in `.gray` or `.grayscale`; both work everywhere and can be mix
 | `gray report` | Print system info for bug reports | `gray report` |
 | `gray verify` | Run the built-in language verification test suite | `gray verify` |
 | `gray update` | Update to the newest release | `gray update` |
-| `gray install <version>` | Install a specific version by exact semver | `gray install v0.14.1` |
+| `gray install <build>` | Install an experimental build by number | `gray install build8` |
 | `gray version` | Show version info | `gray version` |
 | `gray man` | Show help for the man command | `gray man` |
 | `gray man <module>` | Show info about a stdlib module | `gray man strings` |
@@ -160,10 +162,10 @@ gray build --help
 
 ```bash
 gray update              # newest release
-gray install v0.14.1     # pin to an exact version
+gray install build8      # a specific experimental build
 ```
 
-`gray update` upgrades both the `gray` CLI and the compiler to the newest release, which is usually the latest experimental build. Use `gray install <version>` to install an exact numbered version by semver. Downgrades are supported.
+`gray update` upgrades both the `gray` CLI and the compiler to the newest release, which is usually the latest experimental build. Use `gray install <build>` to install an experimental build by its number, including an older one. For any other version, download it from the [releases page](https://github.com/grayscale-lang/grayscale/releases).
 
 ---
 

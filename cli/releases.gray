@@ -9,16 +9,17 @@
  * Licensed under the MIT License. See LICENSE for details.
  */
 
-import @io, @os, @path, @json, @time, @strings, @arrays, @strconv
+import @io, @os, @path, @json, @time, @strings, @arrays
 import "./changelog"
 import "./versions"
 
 const RELEASES_URL string = "https://api.github.com/repos/grayscale-lang/grayscale/releases"
-const LATEST_RELEASE_URL string = "https://api.github.com/repos/grayscale-lang/grayscale/releases/latest"
 const UPDATE_CHECK_DIRECTORY string = ".gray"
 const UPDATE_CHECK_FILE string = "update_check"
 const CHECK_TIMEOUT_SECONDS i64 = 2
 const MAX_CHANGELOG_VERSIONS i64 = 10
+const RELEASES_PER_PAGE i64 = 100
+const NEWEST_BUILDS_SHOWN i64 = 5
 const DIRECTORY_MODE i64 = 448
 const PRIVATE_FILE_MODE i64 = 384
 
@@ -32,7 +33,6 @@ const ReleaseAsset struct {
 const Release struct {
     tag_name string
     body string
-    prerelease bool
     assets [ReleaseAsset]
 }
 
@@ -95,15 +95,9 @@ do write_update_state(state UpdateState) {
     }
 }
 
-// remember_latest_stable records tag as the latest stable release, checked today.
-do remember_latest_stable(tag string) {
+// remember_latest_release records tag as the latest release, checked today.
+do remember_latest_release(tag string) {
     write_update_state(UpdateState{last_check: time.date(time.now()), latest_version: tag})
-}
-
-// should_check_for_update is true when the last check was not today.
-do should_check_for_update() -> bool {
-    state UpdateState = read_update_state()
-    return state.last_check == "" || state.last_check != time.date(time.now())
 }
 
 // http_get fetches a GitHub API url with curl and returns the body. A missing
@@ -131,34 +125,17 @@ do http_get(url string, timeout_seconds i64) -> (string, Error) {
     return strings.slice(response.stdout, 0, last_newline), nil
 }
 
-// fetch_latest_release fetches the latest release and rejects legacy
-// (pre-Grayscale) releases that lack the expected tag prefix.
-do fetch_latest_release(timeout_seconds i64) -> (Release, Error) {
-    none Release = Release{tag_name: "", body: "", prerelease: false, assets: {}}
-    body, get_err = http_get(LATEST_RELEASE_URL, timeout_seconds)
+// fetch_release_page fetches one page of the release list, keeping only
+// Grayscale-era releases (grayscale-v* and experimental-* tags) so legacy
+// releases are left out of version discovery. The count is of every release on
+// the page, kept or not.
+do fetch_release_page(url string, timeout_seconds i64) -> ([Release], i64, Error) {
+    body, get_err = http_get(url, timeout_seconds)
     if get_err != nil {
-        return none, get_err
+        return {}, 0, get_err
     }
     if !json.is_valid(body) {
-        return none, error(.InvalidInput, "invalid JSON from GitHub")
-    }
-    release Release = json.parse(body)
-    if !versions.is_release_tag(release.tag_name) {
-        return none, error(.InvalidInput, "latest release ${strconv.quote(release.tag_name)} is not a Grayscale release")
-    }
-    return release, nil
-}
-
-// fetch_all_releases fetches the release list, keeping only Grayscale-era
-// releases (grayscale-v* and experimental-* tags) so legacy releases are left out of version
-// discovery.
-do fetch_all_releases(timeout_seconds i64) -> ([Release], Error) {
-    body, get_err = http_get(RELEASES_URL, timeout_seconds)
-    if get_err != nil {
-        return {}, get_err
-    }
-    if !json.is_valid(body) {
-        return {}, error(.InvalidInput, "invalid JSON from GitHub")
+        return {}, 0, error(.InvalidInput, "invalid JSON from GitHub")
     }
     all [Release] = json.parse(body)
     mut filtered [Release] = {}
@@ -167,48 +144,51 @@ do fetch_all_releases(timeout_seconds i64) -> ([Release], Error) {
             arrays.append(filtered, release)
         }
     }
-    return filtered, nil
+    return filtered, len(all), nil
+}
+
+// fetch_all_releases fetches the newest page of the release list.
+do fetch_all_releases(timeout_seconds i64) -> ([Release], Error) {
+    releases, _, fetch_err = fetch_release_page(RELEASES_URL, timeout_seconds)
+    return releases, fetch_err
+}
+
+// find_build pages through the release list for the experimental build named
+// build, such as "build8". When there is none, the newest builds are returned.
+do find_build(build string, timeout_seconds i64) -> (Release, bool, [Release], Error) {
+    none Release = Release{tag_name: "", body: "", assets: {}}
+    mut newest [Release] = {}
+    mut page i64 = 1
+    mut listed i64 = RELEASES_PER_PAGE
+    as_long_as listed == RELEASES_PER_PAGE {
+        releases, page_count, fetch_err = fetch_release_page("${RELEASES_URL}?per_page=${RELEASES_PER_PAGE}&page=${page}", timeout_seconds)
+        if fetch_err != nil {
+            return none, false, newest, fetch_err
+        }
+        for_each release in releases {
+            if !strings.starts_with(release.tag_name, versions.EXPERIMENTAL_TAG_PREFIX) {
+                continue
+            }
+            if strings.ends_with(release.tag_name, "-${build}") {
+                return release, true, newest, nil
+            }
+            if len(newest) < NEWEST_BUILDS_SHOWN {
+                arrays.append(newest, release)
+            }
+        }
+        listed = page_count
+        page = page + 1
+    }
+    return none, false, newest, nil
 }
 
 // pick_newest is the most recently published release of any kind. GitHub lists
 // releases newest first, so it is the first one.
 do pick_newest(releases [Release]) -> (Release, bool) {
     if len(releases) == 0 {
-        return Release{tag_name: "", body: "", prerelease: false, assets: {}}, false
+        return Release{tag_name: "", body: "", assets: {}}, false
     }
     return releases[0], true
-}
-
-// pick_latest_stable is the highest-versioned release that is not a pre-release.
-do pick_latest_stable(releases [Release]) -> (Release, bool) {
-    mut best Release = Release{tag_name: "", body: "", prerelease: false, assets: {}}
-    mut found bool = false
-    for_each release in releases {
-        if release.prerelease || !strings.starts_with(release.tag_name, versions.RELEASE_TAG_PREFIX) {
-            continue
-        }
-        if !found || versions.compare_semver(release.tag_name, best.tag_name) > 0 {
-            best = release
-            found = true
-        }
-    }
-    return best, found
-}
-
-// pick_latest_prerelease is the highest-versioned pre-release.
-do pick_latest_prerelease(releases [Release]) -> (Release, bool) {
-    mut best Release = Release{tag_name: "", body: "", prerelease: false, assets: {}}
-    mut found bool = false
-    for_each release in releases {
-        if !release.prerelease {
-            continue
-        }
-        if !found || versions.compare_semver(release.tag_name, best.tag_name) > 0 {
-            best = release
-            found = true
-        }
-    }
-    return best, found
 }
 
 // releases_in_range keeps the releases after current_version and up to
@@ -299,35 +279,29 @@ do is_dev_build(version string) -> bool {
     return false
 }
 
-// check_for_update prints a notice when a newer release is out. It runs at
-// startup: a cache checked today is used as it is, otherwise GitHub is asked
-// with a short timeout and the cache is refreshed. A dev build never checks.
+// check_for_update prints a notice to stderr when a newer release is out.
+// GitHub is asked at most once a day, with a short timeout; the cache answers
+// otherwise, and when the request fails. A dev build never checks.
 do check_for_update(version string) {
     if is_dev_build(version) {
         return
     }
 
     state UpdateState = read_update_state()
-    cached_is_usable bool = state.latest_version != "" && versions.is_release_tag(state.latest_version)
-    if cached_is_usable && !should_check_for_update() {
-        announce_update(version, state.latest_version)
-        return
-    }
-
-    release, fetch_err = fetch_latest_release(CHECK_TIMEOUT_SECONDS)
-    if fetch_err != nil {
-        // Offline: fall back to the cached version.
-        if cached_is_usable {
-            announce_update(version, state.latest_version)
+    mut latest string = state.latest_version
+    if state.last_check != time.date(time.now()) {
+        all, fetch_err = fetch_all_releases(CHECK_TIMEOUT_SECONDS)
+        if fetch_err == nil {
+            newest, has_newest = pick_newest(all)
+            if has_newest {
+                latest = newest.tag_name
+            }
         }
-        return
+        // A failed request is recorded too, so it is not repeated today.
+        remember_latest_release(latest)
     }
-    remember_latest_stable(release.tag_name)
-    announce_update(version, release.tag_name)
-}
 
-do announce_update(version string, latest string) {
-    if versions.is_newer_version(version, latest) {
-        println("Note: Grayscale ${latest} available (you have ${version}). Run `gray update` to upgrade.\n")
+    if versions.is_release_tag(latest) && versions.is_newer_version(version, latest) {
+        eprintln("Note: Grayscale ${latest} available (you have ${version}). Run `gray update` to upgrade.\n")
     }
 }

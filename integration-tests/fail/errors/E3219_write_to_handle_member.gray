@@ -1,0 +1,13 @@
+/*
+ * Error Test: E3219 - write to a member of a handle type
+ *
+ * The members of a handle such as Channel are read-only.
+ */
+
+import @channels
+
+do main() {
+    mut pipe = channels.open(1)
+    pipe.capacity = 2
+    println(pipe)
+}

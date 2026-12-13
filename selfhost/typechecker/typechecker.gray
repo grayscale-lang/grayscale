@@ -2164,15 +2164,11 @@ fn resolve_label(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayType {
     }
     if symbol != nil {
         symbol^.used = true
-        mut result = symbol^.sym_type
-        if result^.kind == types.TypeKind.RANGE && node != checker^.range_use {
+        if symbol^.sym_type^.kind == types.TypeKind.RANGE && node != checker^.range_use {
             add_diagnostic(checker, "E3205", error_registry.registry_message("E3205"), node^.tok.file, node^.tok.line, node^.tok.col)
             return checker^.pool^.type_unknown
         }
-        if symbol^.is_ref && result^.kind == types.TypeKind.POINTER && result^.element_type != "" {
-            result = checker_type_from_name(checker, result^.element_type)
-        }
-        return result
+        return viewed_type(checker, symbol)
     }
 
     fs = find_func(checker, name)
@@ -3015,20 +3011,16 @@ fn report_unprintable_interpolation(checker ^TypeChecker, node ^ast.AstNode, par
         add_diagnostic(checker, "E3041", error_registry.registry_message_formatted("E3041", {subject, enum_display_name(checker, tagged_enum)}), node^.tok.file, node^.tok.line, node^.tok.col)
         return
     }
-    if part_type^.kind == types.TypeKind.STRUCT && part_type^.name != "" {
-        subject = "a struct value of type '${shown_type(checker, part_type)}'"
-    } or part_type^.kind == types.TypeKind.POINTER {
-        subject = "a pointer value"
-    } or part_type^.kind == types.TypeKind.FUNCTION {
-        subject = "a function reference"
-    } or part_type^.kind == types.TypeKind.STRUCT {
-        subject = "a function reference"
+    if part_type^.kind != types.TypeKind.ENUM {
+        nested_tagged_enum = tagged_enum_in_printed_type(checker, part_type, 0)
+        if nested_tagged_enum != "" {
+            add_diagnostic(checker, "E3041", error_registry.registry_message_formatted("E3041", {"a value holding a value", enum_display_name(checker, nested_tagged_enum)}), node^.tok.file, node^.tok.line, node^.tok.col)
+            return
+        }
     }
-    if subject != "" {
-        mut subject_help = "call the function or format its result"
-        if part_type^.kind == types.TypeKind.STRUCT && part_type^.name != "" { subject_help = "format fields individually (e.g. \"\${v.field}\")" }
-        if part_type^.kind == types.TypeKind.POINTER { subject_help = "dereference with ^ or format the pointee explicitly" }
-        add_diagnostic_help(checker, "E3202", error_registry.registry_message_formatted("E3202", {subject}), subject_help, node^.tok.file, node^.tok.line, node^.tok.col)
+    // A func reference has no printed form; println rejects it too.
+    if function_in_printed_type(checker, part_type, 0) {
+        add_diagnostic_help(checker, "E3202", error_registry.registry_message_formatted("E3202", {"a function reference"}), "call the function or format its result", node^.tok.file, node^.tok.line, node^.tok.col)
     }
 }
 
@@ -3629,7 +3621,8 @@ fn resolve_postfix_expr(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayT
         }
 
         report_write_to_module_variable(checker, node, node^.postfix^.left)
-        root = assignment_target_root_name(node^.postfix^.left)
+        mut root = assignment_target_root_name(node^.postfix^.left)
+        if report_write_to_handle_member(checker, node, node^.postfix^.left) { root = "" }
         if root != "" {
             symbol = scope.scope_lookup(checker^.current_scope, root)
             if symbol != nil {
@@ -3738,7 +3731,9 @@ fn member_of_type(checker ^TypeChecker, node ^ast.AstNode, obj_t ^types.GrayType
             add_diagnostic(checker, "E3010", message, node^.tok.file, node^.tok.line, node^.tok.col)
         }
     } otherwise {
-        if obj_t^.kind == types.TypeKind.POINTER {
+        if obj_t^.kind == types.TypeKind.POINTER && checker_type_from_name(checker, obj_t^.element_type)^.kind == types.TypeKind.ERROR {
+            result = resolve_error_field(checker, node, member)
+        } or obj_t^.kind == types.TypeKind.POINTER {
             result = struct_field_type(checker, obj_t^.element_type, member)
             if result^.kind == types.TypeKind.UNKNOWN && !(len(member) > 0 && member[0] == 'v') {
                 // The pointee has no such field: an error for a struct, an error when it is not a struct
@@ -4435,6 +4430,7 @@ fn mutable_chain_root(expression ^ast.AstNode) -> ^ast.AstNode {
 // nor a field or element of a constant or a temporary.
 fn check_mutable_argument(checker ^TypeChecker, argument ^ast.AstNode, parameter_description string, function_display string) {
     if report_write_through_const_pointer(checker, argument, argument) { return }
+    if report_write_to_handle_member(checker, argument, argument) { return }
     if argument^.kind == ast.NodeKind.LABEL {
         symbol = scope.scope_lookup(checker^.current_scope, argument^.label^.value)
         if symbol != nil && !symbol^.mutable {
@@ -4721,6 +4717,48 @@ fn resolve_wrapping_call(checker ^TypeChecker, node ^ast.AstNode, display_name s
 
 // True when `expression` names a place that has an address: a variable (not a
 // type name), or a member, element or dereference of one.
+// E3219: a write, or an address taken, through a member of a handle type,
+// UUID, SourceLocation, FileInfo or ExecResult. Those members are read-only;
+// `builder.value = text` is the exception, see report_builder_value_write.
+fn report_write_to_handle_member(checker ^TypeChecker, report_node ^ast.AstNode, target ^ast.AstNode) -> bool {
+    mut current = target
+    as_long_as current != nil {
+        if current^.kind == ast.NodeKind.MEMBER_EXPR {
+            object_type = resolve_expression(checker, current^.member^.object)
+            mut type_name = ""
+            if object_type^.kind == types.TypeKind.STRUCT { type_name = object_type^.name }
+            if object_type^.kind == types.TypeKind.POINTER { type_name = object_type^.element_type }
+            if arrays.contains({"UUID", "Builder", "Channel", "Thread", "Arena", "Database", "Router", "Socket", "Listener", "FileInfo", "ExecResult"}, type_name) && stdlib_opaque_type_available(checker, type_name) || type_name == "SourceLocation" {
+                add_diagnostic(checker, "E3219", error_registry.registry_message_formatted("E3219", {current^.member^.member, type_name}), report_node^.tok.file, report_node^.tok.line, report_node^.tok.col)
+                return true
+            }
+            if object_type^.kind == types.TypeKind.ERROR || (object_type^.kind == types.TypeKind.POINTER && checker_type_from_name(checker, type_name)^.kind == types.TypeKind.ERROR) {
+                current^.member^.is_error_write = true
+            }
+            current = current^.member^.object
+        } or current^.kind == ast.NodeKind.INDEX_EXPR {
+            current = current^.index_data^.left
+        } or current^.kind == ast.NodeKind.POSTFIX_EXPR {
+            current = current^.postfix^.left
+        } otherwise {
+            break
+        }
+    }
+    return false
+}
+
+// W3008: `builder.value = text` is allowed, and warns. False when `target` is not that.
+fn report_builder_value_write(checker ^TypeChecker, report_node ^ast.AstNode, target ^ast.AstNode) -> bool {
+    if target^.kind != ast.NodeKind.MEMBER_EXPR || target^.member^.member != "value" { return false }
+    object_type = resolve_expression(checker, target^.member^.object)
+    mut type_name = ""
+    if object_type^.kind == types.TypeKind.STRUCT { type_name = object_type^.name }
+    if object_type^.kind == types.TypeKind.POINTER { type_name = object_type^.element_type }
+    if type_name != "Builder" || !stdlib_opaque_type_available(checker, type_name) { return false }
+    add_diagnostic(checker, "W3008", error_registry.registry_message("W3008"), report_node^.tok.file, report_node^.tok.line, report_node^.tok.col)
+    return true
+}
+
 fn is_assignment_target(checker ^TypeChecker, expression ^ast.AstNode) -> bool {
     if expression == nil { return false }
     when expression^.kind {
@@ -4800,6 +4838,7 @@ fn resolve_address_call(checker ^TypeChecker, node ^ast.AstNode, name string) ->
     }
     if name == "addr" { report_write_to_module_variable(checker, node, argument) }
     if !is_resolved { argument_type = resolve_expression(checker, argument) }
+    _ = report_write_to_handle_member(checker, node, argument)
     return types.type_pointer(checker^.pool, types.type_display_name(argument_type))
 }
 
@@ -5060,6 +5099,7 @@ fn resolve_builtin_call(checker ^TypeChecker, node ^ast.AstNode, name string) ->
         // A pointer type that keeps the full source type; a variable bound to it reads
         // through it again (Symbol.is_ref)
         place_type = resolve_expression(checker, place)
+        _ = report_write_to_handle_member(checker, node, place)
         mut pointee_name = types.type_display_name(place_type)
         if place_type^.kind == types.TypeKind.ARRAY {
             pointee_name = "[${place_type^.element_type}]"
@@ -5134,7 +5174,8 @@ fn resolve_builtin_call(checker ^TypeChecker, node ^ast.AstNode, name string) ->
             return checker^.pool^.type_unknown
         }
         return copied_type
-    }    if is_scalar_argument_builtin(name) { return resolve_scalar_argument_builtin(checker, node, name) }
+    }
+    if is_scalar_argument_builtin(name) { return resolve_scalar_argument_builtin(checker, node, name) }
     if name == "from_c_string" { return resolve_from_c_string(checker, node) }
     if name == "flush" {
         if len(node^.call^.args) != 0 {
@@ -5161,7 +5202,7 @@ fn resolve_builtin_call(checker ^TypeChecker, node ^ast.AstNode, name string) ->
         if print_type^.kind == types.TypeKind.C_FUNCTION {
             add_diagnostic(checker, "E3168", error_registry.registry_message("E3168"), node^.tok.file, node^.tok.line, node^.tok.col)
         }
-        if print_type^.kind == types.TypeKind.FUNCTION {
+        if function_in_printed_type(checker, print_type, 0) {
             add_diagnostic(checker, "E5028", error_registry.registry_message_formatted("E5028", {name}), node^.tok.file, node^.tok.line, node^.tok.col)
         }
         if print_type^.kind == types.TypeKind.ENUM && print_type^.name != "" && enum_is_tagged(checker, print_type^.name) {
@@ -6507,6 +6548,28 @@ fn tagged_enum_in_printed_type(checker ^TypeChecker, printed_type ^types.GrayTyp
     return ""
 }
 
+// True when a printed value is or contains a func reference: itself, an array element, a map
+// value, or a struct field, at any depth. A bare `func` is a nameless struct type. A pointer
+// prints as an address and is not followed.
+fn function_in_printed_type(checker ^TypeChecker, printed_type ^types.GrayType, depth i64) -> bool {
+    if printed_type == nil || depth > MAX_TYPE_DISPLAY_DEPTH { return false }
+    if printed_type^.kind == types.TypeKind.FUNCTION { return true }
+    if printed_type^.kind == types.TypeKind.ARRAY && printed_type^.element_type != "" {
+        return function_in_printed_type(checker, checker_type_from_name(checker, printed_type^.element_type), depth + 1)
+    }
+    if printed_type^.kind == types.TypeKind.MAP && printed_type^.value_type != "" {
+        return function_in_printed_type(checker, checker_type_from_name(checker, printed_type^.value_type), depth + 1)
+    }
+    if printed_type^.kind != types.TypeKind.STRUCT { return false }
+    if printed_type^.name == "" { return true }
+    info = find_struct(checker, printed_type^.name)
+    if info == nil { return false }
+    for_each field_type in info^.field_types {
+        if function_in_printed_type(checker, field_type, depth + 1) { return true }
+    }
+    return false
+}
+
 // The module variable or constant a qualified `mod.NAME` reference names: the
 // resolver rewrote it to a label holding the mangled name and kept the qualifier.
 fn qualified_module_symbol(checker ^TypeChecker, expression ^ast.AstNode) -> ^scope.Symbol {
@@ -6766,13 +6829,14 @@ fn is_ref_variable(checker ^TypeChecker, value ^ast.AstNode) -> bool {
 // pointer-to-const check.
 fn check_mutable_receiver(checker ^TypeChecker, node ^ast.AstNode, signature ^FuncSig, receiver_symbol ^scope.Symbol, receiver ^ast.AstNode, struct_name string, function_member string) {
     if signature^.decl == nil || len(signature^.decl^.params) == 0 || !signature^.decl^.params[0].is_mutable { return }
-    is_dereferenced_receiver bool = receiver^.kind == ast.NodeKind.POSTFIX_EXPR || receiver_symbol != nil && receiver_symbol^.sym_type^.kind == types.TypeKind.POINTER
+    is_pointer_receiver bool = receiver_symbol != nil && viewed_type(checker, receiver_symbol)^.kind == types.TypeKind.POINTER
+    is_dereferenced_receiver bool = receiver^.kind == ast.NodeKind.POSTFIX_EXPR || is_pointer_receiver
     if receiver_symbol != nil && !receiver_symbol^.mutable && !is_dereferenced_receiver {
         add_diagnostic(checker, "E3027", error_registry.registry_message_formatted("E3027", {"a constant", "the mutable self parameter", "${struct_display_name(checker, struct_name)}.${function_member}"}), node^.tok.file, node^.tok.line, node^.tok.col)
     } otherwise {
         // A pointer receiver is passed dereferenced, so the write goes through it
         mut written_place = receiver
-        if receiver_symbol != nil && receiver_symbol^.sym_type^.kind == types.TypeKind.POINTER && receiver^.kind != ast.NodeKind.POSTFIX_EXPR {
+        if is_pointer_receiver && receiver^.kind != ast.NodeKind.POSTFIX_EXPR {
             deref_data = new(ast.PostfixData)
             deref_data^.left = receiver
             deref_data^.op = token.TokenKind.CARET
@@ -8270,9 +8334,11 @@ fn resolve_call_expr_unchecked(checker ^TypeChecker, node ^ast.AstNode) -> ^type
         if symbol != nil {
             sym_was_used = symbol^.used
             symbol^.used = true
+            // A ref() receiver is the value it views, not the pointer holding it
+            receiver_type = viewed_type(checker, symbol)
             mut struct_name = ""
-            if symbol^.sym_type^.kind == types.TypeKind.STRUCT { struct_name = symbol^.sym_type^.name }
-            if symbol^.sym_type^.kind == types.TypeKind.POINTER { struct_name = symbol^.sym_type^.element_type }
+            if receiver_type^.kind == types.TypeKind.STRUCT { struct_name = receiver_type^.name }
+            if receiver_type^.kind == types.TypeKind.POINTER { struct_name = receiver_type^.element_type }
             if struct_name != "" {
                 signature = find_func(checker, fmt.sprintf("%s_%s", {struct_name, member}))
                 reject_private_struct_function(checker, node, signature, struct_name, member)
@@ -8306,7 +8372,7 @@ fn resolve_call_expr_unchecked(checker ^TypeChecker, node ^ast.AstNode) -> ^type
                     result = check_call_against_sig(checker, node, fmt.sprintf("%s.%s", {struct_display_name(checker, struct_name), member}), signature, 1)
                     receiver = callee^.member^.object
                     if receiver^.kind == ast.NodeKind.LABEL { mark_label_scope(checker, receiver) }
-                    retarget_instance_call(node, receiver, struct_name, types.type_display_name(symbol^.sym_type))
+                    retarget_instance_call(node, receiver, struct_name, types.type_display_name(receiver_type))
                     check_mutable_receiver(checker, node, signature, symbol, receiver, struct_name, member)
                     return result
                 }
@@ -8610,7 +8676,8 @@ fn check_for_statement(checker ^TypeChecker, node ^ast.AstNode) {
     set_binding_line(loop_scope, node^.for_stmt^.var_name, node^.tok.line)
     check_range_bounds(checker, node)
     enter_loop(checker, node)
-    premark_loop_body(checker, node^.for_stmt^.body, node^.for_stmt^.body)    check_block(checker, node^.for_stmt^.body)
+    premark_loop_body(checker, node^.for_stmt^.body, node^.for_stmt^.body)
+    check_block(checker, node^.for_stmt^.body)
     leave_loop(checker)
     report_unused_in_scope(checker, loop_scope)
     checker^.current_scope = outer
@@ -8940,7 +9007,10 @@ fn declare_variable_symbol(checker ^TypeChecker, node ^ast.AstNode, declared ^ty
     // reported upstream, and declaring it would cascade. A call or member value, or
     // a value derived from a generic-typed one, is declared anyway.
     initial_value = node^.var_decl^.value
-    if declared^.kind == types.TypeKind.UNKNOWN && !strings.contains(declared^.name, "?") && !(initial_value != nil && (initial_value^.kind == ast.NodeKind.CALL_EXPR || initial_value^.kind == ast.NodeKind.MEMBER_EXPR || (initial_value^.kind == ast.NodeKind.LABEL && initial_value^.label^.qualifier != ""))) {
+    // A declaration with neither a type nor a value (E3218) is registered, so a later use of
+    // the name is not also reported as undefined
+    has_type_source bool = initial_value != nil || node^.var_decl^.type_name != ""
+    if has_type_source && declared^.kind == types.TypeKind.UNKNOWN && !strings.contains(declared^.name, "?") && !(initial_value != nil && (initial_value^.kind == ast.NodeKind.CALL_EXPR || initial_value^.kind == ast.NodeKind.MEMBER_EXPR || (initial_value^.kind == ast.NodeKind.LABEL && initial_value^.label^.qualifier != ""))) {
         mut generic_propagation = false
         if initial_value != nil && initial_value^.kind == ast.NodeKind.LABEL {
             source = scope.scope_lookup(checker^.current_scope, initial_value^.label^.value)
@@ -8966,30 +9036,7 @@ fn declare_variable_symbol(checker ^TypeChecker, node ^ast.AstNode, declared ^ty
     // A new() result (or an alias of one) lives in the heap arena, which outlives
     // every function scope
     initializer = node^.var_decl^.value
-    // A variable bound from ref() is a transparent reference
-    if initializer != nil && initializer^.kind == ast.NodeKind.CALL_EXPR && initializer^.call^.function^.kind == ast.NodeKind.LABEL && initializer^.call^.function^.label^.value == "ref" {
-        symbol^.is_ref = true
-        // A mutable reference to a const source contradicts the source's immutability
-        if node^.var_decl^.is_mutable && len(initializer^.call^.args) == 1 {
-            source_argument = initializer^.call^.args[0]
-            if source_argument^.kind == ast.NodeKind.LABEL {
-                source_symbol = scope.scope_lookup(checker^.current_scope, source_argument^.label^.value)
-                if source_symbol != nil && !source_symbol^.mutable && find_func(checker, source_argument^.label^.value) == nil {
-                    add_diagnostic(checker, "E3079", error_registry.registry_message_formatted("E3079", {source_argument^.label^.value, node^.var_decl^.name}), node^.tok.file, node^.tok.line, node^.tok.col)
-                }
-            } or source_argument^.kind == ast.NodeKind.MEMBER_EXPR || source_argument^.kind == ast.NodeKind.INDEX_EXPR {
-                if !report_write_through_const_pointer(checker, node, source_argument) {
-                    root_node = mutable_chain_root(source_argument)
-                    if root_node != nil {
-                        root_symbol = scope.scope_lookup(checker^.current_scope, root_node^.label^.value)
-                        if root_symbol != nil && !root_symbol^.mutable && root_symbol^.sym_type^.kind != types.TypeKind.POINTER {
-                            add_diagnostic(checker, "E3079", error_registry.registry_message_formatted("E3079", {root_node^.label^.value, node^.var_decl^.name}), node^.tok.file, node^.tok.line, node^.tok.col)
-                        }
-                    }
-                }
-            }
-        }
-    }
+    mark_reference_symbol(checker, node, symbol, initializer, node^.var_decl^.name, node^.var_decl^.is_mutable)
     if initializer != nil && initializer^.kind == ast.NodeKind.NEW_EXPR {
         symbol^.is_heap = true
     } or initializer != nil && initializer^.kind == ast.NodeKind.LABEL {
@@ -9389,6 +9436,10 @@ fn check_variable_declaration_annotation(checker ^TypeChecker, node ^ast.AstNode
     // A const needs a value
     if !variable_data^.is_mutable && value == nil {
         add_diagnostic(checker, "E2011", error_registry.registry_message_formatted("E2011", {display}), file, line, col)
+    }
+    // A variable takes its type from the annotation or from the value
+    if variable_data^.is_mutable && value == nil && variable_data^.type_name == "" {
+        add_diagnostic(checker, "E3218", error_registry.registry_message_formatted("E3218", {display}), file, line, col)
     }
     // A type name used as the value
     if value != nil && value^.kind == ast.NodeKind.LABEL && reserved.is_reserved_type_name(value^.label^.value) {
@@ -10986,6 +11037,40 @@ fn expression_origin(checker ^TypeChecker, value ^ast.AstNode) -> (i64, string) 
     return 0, ""
 }
 
+// The type a name reads as: a ref() variable reads through its address.
+fn viewed_type(checker ^TypeChecker, symbol ^scope.Symbol) -> ^types.GrayType {
+    declared = symbol^.sym_type
+    if symbol^.is_ref && declared^.kind == types.TypeKind.POINTER && declared^.element_type != "" {
+        return checker_type_from_name(checker, declared^.element_type)
+    }
+    return declared
+}
+
+// A name bound from ref() is a transparent reference. A mutable one to a const
+// source contradicts the source's immutability.
+fn mark_reference_symbol(checker ^TypeChecker, node ^ast.AstNode, symbol ^scope.Symbol, initializer ^ast.AstNode, name string, is_mutable bool) {
+    if initializer == nil || initializer^.kind != ast.NodeKind.CALL_EXPR || initializer^.call^.function^.kind != ast.NodeKind.LABEL || initializer^.call^.function^.label^.value != "ref" { return }
+    symbol^.is_ref = true
+    if !is_mutable || len(initializer^.call^.args) != 1 { return }
+    source_argument = initializer^.call^.args[0]
+    if source_argument^.kind == ast.NodeKind.LABEL {
+        source_symbol = scope.scope_lookup(checker^.current_scope, source_argument^.label^.value)
+        if source_symbol != nil && !source_symbol^.mutable && find_func(checker, source_argument^.label^.value) == nil {
+            add_diagnostic(checker, "E3079", error_registry.registry_message_formatted("E3079", {source_argument^.label^.value, name}), node^.tok.file, node^.tok.line, node^.tok.col)
+        }
+    } or source_argument^.kind == ast.NodeKind.MEMBER_EXPR || source_argument^.kind == ast.NodeKind.INDEX_EXPR {
+        if !report_write_through_const_pointer(checker, node, source_argument) {
+            root_node = mutable_chain_root(source_argument)
+            if root_node != nil {
+                root_symbol = scope.scope_lookup(checker^.current_scope, root_node^.label^.value)
+                if root_symbol != nil && !root_symbol^.mutable && root_symbol^.sym_type^.kind != types.TypeKind.POINTER {
+                    add_diagnostic(checker, "E3079", error_registry.registry_message_formatted("E3079", {root_node^.label^.value, name}), node^.tok.file, node^.tok.line, node^.tok.col)
+                }
+            }
+        }
+    }
+}
+
 // Records on a freshly bound variable the origin its initializer carries.
 fn record_symbol_origin(checker ^TypeChecker, symbol ^scope.Symbol, initializer ^ast.AstNode) {
     if symbol == nil { return }
@@ -11162,6 +11247,7 @@ fn check_assign_statement(checker ^TypeChecker, node ^ast.AstNode) {
             symbol = scope.scope_lookup_local(checker^.current_scope, name)
             symbol^.def_line = node^.tok.line
             symbol^.def_column = node^.tok.col
+            mark_reference_symbol(checker, node, symbol, ad^.value, name, true)
             record_symbol_origin(checker, symbol, ad^.value)
             ad^.is_decl = true
             return
@@ -11240,7 +11326,8 @@ fn check_assign_statement(checker ^TypeChecker, node ^ast.AstNode) {
     // A field write through a pointer auto-dereferences, so the pointer
     // itself is not modified.
     // The chain stops at a dereference: the memory behind a pointer is not the constant
-    const_root_name = assignment_target_root_name(target)
+    mut const_root_name = assignment_target_root_name(target)
+    if !report_builder_value_write(checker, node, target) && report_write_to_handle_member(checker, node, target) { const_root_name = "" }
     if const_root_name != "" {
         symbol = scope.scope_lookup(checker^.current_scope, const_root_name)
         if symbol != nil && symbol_is_const_write_target(symbol) {
@@ -12098,7 +12185,8 @@ fn check_for_each_statement(checker ^TypeChecker, node ^ast.AstNode) {
     if fe^.var_name != "" { propagate_const_source(checker, scope.scope_lookup_local(loop_scope, fe^.var_name), fe^.collection) }
 
     enter_loop(checker, node)
-    premark_loop_body(checker, fe^.body, fe^.body)    check_block(checker, fe^.body)
+    premark_loop_body(checker, fe^.body, fe^.body)
+    check_block(checker, fe^.body)
     leave_loop(checker)
     report_unused_in_scope(checker, loop_scope)
     checker^.current_scope = outer
@@ -12119,7 +12207,8 @@ fn check_while_statement(checker ^TypeChecker, node ^ast.AstNode) {
     while_scope = scope.scope_create(outer)
     checker^.current_scope = while_scope
     enter_loop(checker, node)
-    premark_loop_body(checker, wd^.body, wd^.body)    check_block(checker, wd^.body)
+    premark_loop_body(checker, wd^.body, wd^.body)
+    check_block(checker, wd^.body)
     leave_loop(checker)
     report_unused_in_scope(checker, while_scope)
     checker^.current_scope = outer
@@ -13086,6 +13175,30 @@ fn register_stdlib_structs(checker ^TypeChecker) {
     }
     if program_imports_module(checker, "uuid") {
         register_struct(checker, "UUID", "UUID", {"value"}, {pool^.type_string})
+    }
+    // Handle types with readable members. Codegen reads them through runtime
+    // accessors; the members are read-only (E3219).
+    if program_imports_module(checker, "strings") {
+        register_struct(checker, "Builder", "Builder", {"value"}, {pool^.type_string})
+    }
+    if program_imports_module(checker, "channels") {
+        register_struct(checker, "Channel", "Channel", {"capacity", "count", "is_closed"}, {pool^.type_i64, pool^.type_i64, pool^.type_bool})
+    }
+    if program_imports_module(checker, "threads") {
+        register_struct(checker, "Thread", "Thread", {"is_alive"}, {pool^.type_bool})
+    }
+    if program_imports_module(checker, "mem") {
+        register_struct(checker, "Arena", "Arena", {"size", "used", "is_destroyed"}, {pool^.type_i64, pool^.type_i64, pool^.type_bool})
+    }
+    if program_imports_module(checker, "sqlite") {
+        register_struct(checker, "Database", "Database", {"path", "is_open"}, {pool^.type_string, pool^.type_bool})
+    }
+    if program_imports_module(checker, "server") {
+        register_struct(checker, "Router", "Router", {"route_count", "middleware_count", "cors_origin"}, {pool^.type_i64, pool^.type_i64, pool^.type_string})
+    }
+    if program_imports_module(checker, "net") {
+        register_struct(checker, "Socket", "Socket", {"remote_host", "remote_port", "is_open"}, {pool^.type_string, pool^.type_i64, pool^.type_bool})
+        register_struct(checker, "Listener", "Listener", {"host", "port", "is_open"}, {pool^.type_string, pool^.type_i64, pool^.type_bool})
     }
     if program_imports_module(checker, "io") {
         register_struct(checker, "FileInfo", "FileInfo", {"size", "mode", "mod_time", "is_dir", "is_file", "is_symlink"}, {pool^.type_i64, pool^.type_i64, pool^.type_i64, pool^.type_bool, pool^.type_bool, pool^.type_bool})
@@ -14373,7 +14486,7 @@ fn mark_written_type_module_used(checker ^TypeChecker, type_name string) {
         for_each component_name in components.names { mark_written_type_module_used(checker, component_name) }
         return
     }
-    mark_type_module_used(checker, type_name)
+    mark_type_module_used(checker, strip_stdlib_qualifiers(checker, type_name))
 }
 
 // The type a call through a func-typed struct field produces: the first return type of the field's

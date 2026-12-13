@@ -1,0 +1,74 @@
+/*
+ * ref_struct_function_call.gray
+ * A ref() of a struct dispatches struct functions like the struct itself,
+ * whatever receiver they take, and is the same reference however it is
+ * declared.
+ */
+
+const Point struct {
+    name string
+
+    do by_pointer(point ^Point) -> string {
+        return point.name
+    }
+
+    do by_value(point Point) -> string {
+        return point.name
+    }
+
+    do rename(&point Point, name string) {
+        point.name = name
+    }
+}
+
+do take_reference(&point Point, name string) {
+    point.name = name
+}
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut point = Point{name: "n"}
+
+    implicit = ref(point)
+    mut declared = ref(point)
+    const viewed = ref(point)
+
+    mut read = implicit.by_pointer() + implicit.by_value() + declared.by_pointer() + declared.by_value() + viewed.by_pointer() + viewed.by_value()
+    if read == "nnnnnn" {
+        println("  [PASS] struct functions read through ref()")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${read}")
+        failed += 1
+    }
+
+    implicit.rename("a")
+    mut first = point.name
+    declared.rename("b")
+    if first == "a" && point.name == "b" && viewed.by_value() == "b" {
+        println("  [PASS] a mutable receiver writes through ref()")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${first} ${point.name}")
+        failed += 1
+    }
+
+    take_reference(declared, "c")
+    take_reference(implicit, "d")
+    if point.name == "d" {
+        println("  [PASS] a & parameter writes through ref()")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${point.name}")
+        failed += 1
+    }
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

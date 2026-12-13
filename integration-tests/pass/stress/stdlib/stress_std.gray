@@ -14,13 +14,13 @@ do main() {
     if len(empty_arr) == 0 && len(empty_str) == 0 {
         println("  [PASS] len() on empty collections")
         passed += 1
-    } otherwise { println("  [FAIL] len() empty") failed += 1 }
+    } otherwise { println("  [FAIL] len() empty"); failed += 1 }
 
     // type_of() exhaustive
     if type_of(42) == "i64" && type_of(3.14) == "f64" && type_of("hi") == "string" && type_of(true) == "bool" && type_of('A') == "char" {
         println("  [PASS] type_of() on primitives")
         passed += 1
-    } otherwise { println("  [FAIL] type_of()") failed += 1 }
+    } otherwise { println("  [FAIL] type_of()"); failed += 1 }
 
     // type_of() on sized types
     mut si8 i8 = 1
@@ -30,7 +30,7 @@ do main() {
     if type_of(si8) == "i8" && type_of(si32) == "i32" && type_of(su16) == "u16" && type_of(sf32) == "f32" {
         println("  [PASS] type_of() on sized types")
         passed += 1
-    } otherwise { println("  [FAIL] type_of() sized") failed += 1 }
+    } otherwise { println("  [FAIL] type_of() sized"); failed += 1 }
 
     // copy() deep independence — array
     mut orig [i64] = {1, 2, 3}
@@ -39,14 +39,14 @@ do main() {
     if orig[0] == 1 && dup[0] == 99 {
         println("  [PASS] copy() array deep independence")
         passed += 1
-    } otherwise { println("  [FAIL] copy() array") failed += 1 }
+    } otherwise { println("  [FAIL] copy() array"); failed += 1 }
 
     // error() and nil
     mut e Error = error(.Unknown, "test error")
     if e != nil {
         println("  [PASS] error() creates non-nil error")
         passed += 1
-    } otherwise { println("  [FAIL] error()") failed += 1 }
+    } otherwise { println("  [FAIL] error()"); failed += 1 }
 
     // assert() passing
     assert(true, "this should not fail")
@@ -59,7 +59,7 @@ do main() {
     if i == 3 {
         println("  [PASS] cast(f64, i64) truncates")
         passed += 1
-    } otherwise { println("  [FAIL] cast f64->i64 — got ${i}") failed += 1 }
+    } otherwise { println("  [FAIL] cast f64->i64 — got ${i}"); failed += 1 }
 
     // println with all types (just verify no crash)
     println("  i64: ${42}")

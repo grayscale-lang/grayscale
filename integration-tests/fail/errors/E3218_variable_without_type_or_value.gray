@@ -1,0 +1,13 @@
+/*
+ * Error Test: E3218 - a variable needs a type or a value
+ */
+// expect-error: E3218
+// expect-error-count: 2
+// expect-not: E4001
+
+mut total
+
+do main() {
+    mut x
+    println(x)
+}

@@ -50,7 +50,7 @@ do main() {
     if result == "MED" {
         println("  [PASS] when on function return value")
         passed += 1
-    } otherwise { println("  [FAIL] when on func return") failed += 1 }
+    } otherwise { println("  [FAIL] when on func return"); failed += 1 }
 
     // Array of structs, iterate with for_each
     mut animals [Animal] = {
@@ -65,7 +65,7 @@ do main() {
     if total_legs == 12 {
         println("  [PASS] for_each over array of structs")
         passed += 1
-    } otherwise { println("  [FAIL] for_each structs — got ${total_legs}") failed += 1 }
+    } otherwise { println("  [FAIL] for_each structs — got ${total_legs}"); failed += 1 }
 
     // Pointer to struct, modify field, verify
     mut pt = new(Animal)
@@ -74,7 +74,7 @@ do main() {
     if pt^.name == "dog" && pt^.legs == 4 {
         println("  [PASS] pointer to struct, modify and verify")
         passed += 1
-    } otherwise { println("  [FAIL] pointer modify") failed += 1 }
+    } otherwise { println("  [FAIL] pointer modify"); failed += 1 }
 
     // cast() result used as array index
     mut idx_arr [string] = {"zero", "one", "two", "three"}
@@ -83,7 +83,7 @@ do main() {
     if idx_arr[idx] == "two" {
         println("  [PASS] cast() result as array index")
         passed += 1
-    } otherwise { println("  [FAIL] cast as index") failed += 1 }
+    } otherwise { println("  [FAIL] cast as index"); failed += 1 }
 
     // Nested for_each over [[i64]] is affected by Bug #5 (codegen types
     // inner row as int64_t). Skipping until fixed. Testing nested for loop instead.
@@ -96,7 +96,7 @@ do main() {
     if nested_sum == 18 {
         println("  [PASS] nested for loops interaction")
         passed += 1
-    } otherwise { println("  [FAIL] nested for — got ${nested_sum}") failed += 1 }
+    } otherwise { println("  [FAIL] nested for — got ${nested_sum}"); failed += 1 }
 
     // Recursive function with multiple return values
     // (classify is already tested above, test the values)
@@ -105,7 +105,7 @@ do main() {
     if l1 == "small" && v1 == 5 && l2 == "big" && v2 == 200 {
         println("  [PASS] multi-return function with branching")
         passed += 1
-    } otherwise { println("  [FAIL] multi-return branching") failed += 1 }
+    } otherwise { println("  [FAIL] multi-return branching"); failed += 1 }
 
     // Mutable param modifying array, verify original changed
     mut data [i64] = {1, 2, 3}
@@ -113,7 +113,7 @@ do main() {
     if s == 6 {
         println("  [PASS] mutable param array access")
         passed += 1
-    } otherwise { println("  [FAIL] mutable param array — got ${s}") failed += 1 }
+    } otherwise { println("  [FAIL] mutable param array — got ${s}"); failed += 1 }
 
     // String interpolation with multi-return
     mut tag string, num i64 = classify(42)
@@ -121,7 +121,7 @@ do main() {
     if msg == "medium: 42" {
         println("  [PASS] interpolation with multi-return values")
         passed += 1
-    } otherwise { println("  [FAIL] interpolation multi-return — got ${msg}") failed += 1 }
+    } otherwise { println("  [FAIL] interpolation multi-return — got ${msg}"); failed += 1 }
 
     // Enum in if/or/otherwise chain
     mut prio = Priority.HIGH
@@ -136,7 +136,7 @@ do main() {
     if prio_label == "high" {
         println("  [PASS] enum in if/or/otherwise")
         passed += 1
-    } otherwise { println("  [FAIL] enum branching — got ${prio_label}") failed += 1 }
+    } otherwise { println("  [FAIL] enum branching — got ${prio_label}"); failed += 1 }
 
     // Summary
     println("")

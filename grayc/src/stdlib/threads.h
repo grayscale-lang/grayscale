@@ -38,6 +38,22 @@
 #  endif
 #endif
 
+/*@man Thread
+ *@module threads
+ *@group Types
+ *@kind type
+ *@field is_alive bool
+ *@desc A handle to a spawned thread. is_alive is whether it is still running; it is read-only, and false once join() or detach() has taken the handle.
+ *@example
+ *   import @threads
+ *   do worker() {}
+ *   unsafe {
+ *       mut t Thread = threads.spawn(()worker)
+ *       println(t.is_alive)
+ *       threads.join(t)
+ *   }
+ *@end
+ */
 typedef struct {
     void *_internal; /* points to an internal {pthread_t, alive flag} */
 } GrayThread;
@@ -127,6 +143,9 @@ void gray_threads_detach(GrayThread *thread);
 /* True while the thread's entry function has not returned. Safe to call
  * before join() (and meaningless after). Not valid after detach(). */
 bool gray_threads_is_alive(GrayThread thread);
+
+/* Members of a Thread value, read by generated code. */
+bool gray_member_Thread_is_alive(GrayThread thread);
 
 /*@man get_id
  *@module threads

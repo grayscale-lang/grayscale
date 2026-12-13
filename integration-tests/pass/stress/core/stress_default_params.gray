@@ -29,13 +29,13 @@ do main() {
     if greet() == "Hello, World!" && greet("Alice") == "Hello, Alice!" {
         println("  [PASS] single default param")
         passed += 1
-    } otherwise { println("  [FAIL] single default") failed += 1 }
+    } otherwise { println("  [FAIL] single default"); failed += 1 }
 
     // Multiple defaults
     if add(1) == 111 && add(1, 2) == 103 && add(1, 2, 3) == 6 {
         println("  [PASS] multiple default params")
         passed += 1
-    } otherwise { println("  [FAIL] multiple defaults") failed += 1 }
+    } otherwise { println("  [FAIL] multiple defaults"); failed += 1 }
 
     // Mutable i64 param
     mut x i64 = 5
@@ -43,7 +43,7 @@ do main() {
     if x == 10 {
         println("  [PASS] mutable i64 param (&n)")
         passed += 1
-    } otherwise { println("  [FAIL] mutable i64 — got ${x}") failed += 1 }
+    } otherwise { println("  [FAIL] mutable i64 — got ${x}"); failed += 1 }
 
     // Mutable array param
     mut arr [i64] = {1, 2, 3}
@@ -51,7 +51,7 @@ do main() {
     if len(arr) == 4 && arr[3] == 99 {
         println("  [PASS] mutable array param (&arr)")
         passed += 1
-    } otherwise { println("  [FAIL] mutable array") failed += 1 }
+    } otherwise { println("  [FAIL] mutable array"); failed += 1 }
 
     // Summary
     println("")

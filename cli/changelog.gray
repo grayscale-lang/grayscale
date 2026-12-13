@@ -301,6 +301,23 @@ do clean_changelog_item(text string) -> string {
     return strings.trim(item)
 }
 
+// release_section is the part of CHANGELOG.md about tag, from its "## " heading
+// to the next one, or "" when the file has none.
+do release_section(changelog_text string, tag string) -> string {
+    heading string = "## ${tag}"
+    mut section [string] = {}
+    mut inside bool = false
+    for_each line in strings.split(changelog_text, "\n") {
+        if strings.starts_with(line, "## ") {
+            inside = strings.trim(line) == heading || strings.starts_with(line, heading + " ")
+        }
+        if inside {
+            arrays.append(section, line)
+        }
+    }
+    return strings.trim(strings.join(section, "\n"))
+}
+
 // parse_release_body extracts the Features and Bug Fixes lists of a release body.
 do parse_release_body(body string) -> ParsedChangelog {
     mut result ParsedChangelog = ParsedChangelog{features: {}, bug_fixes: {}}

@@ -49,9 +49,9 @@ do return_in_loop() {
 
 do return_in_when(val i64) {
     when val {
-        is 1 { note(20) return }
-        is 2 { note(21) return }
-        default { note(22) return }
+        is 1 { note(20); return }
+        is 2 { note(21); return }
+        default { note(22); return }
     }
 }
 

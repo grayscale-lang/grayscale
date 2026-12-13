@@ -1,0 +1,29 @@
+/*
+ * builder_value_assignment.gray - Builder.value can be assigned, with a
+ * warning.
+ */
+
+import @strings
+
+do reset(pointer ^strings.Builder) {
+    pointer.value = "pointer"
+}
+
+do main() {
+    mut builder = strings.builder()
+    strings.builder_append(builder, "hello")
+    builder.value = "bye"
+    replaced = builder.value
+    builder.value += " now"
+    appended = builder.value
+    builder.value = builder.value
+    kept = builder.value
+    reset(addr(builder))
+    strings.builder_append(builder, "!")
+    through = builder.value
+
+    if replaced != "bye" || appended != "bye now" || kept != "bye now" || through != "pointer!" {
+        panic("builder_value_assignment failed: ${replaced} | ${appended} | ${kept} | ${through}")
+    }
+    println("passed: 4, failed: 0")
+}

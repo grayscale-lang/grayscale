@@ -1,11 +1,10 @@
 /*
  * if_block_watermark_in_loop.gray - if/otherwise nested in a loop
  *
- * An if inside a loop no longer heap-allocates a private arena on entry:
- * it watermarks the enclosing iteration arena (gray_scope_save/restore).
- * These cases check that the watermark restore reclaims only branch-local
- * temporaries and never clobbers a value that escaped to an outer scope,
- * and that break / continue / return out of such a branch stay correct.
+ * An if inside a loop opens no scope: its temporaries are freed with the
+ * iteration arena. These cases check that a value that escaped to an outer
+ * scope survives, and that break / continue / return out of such a branch
+ * stay correct.
  */
 
 import @strings

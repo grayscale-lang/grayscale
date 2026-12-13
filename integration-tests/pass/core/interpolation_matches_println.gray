@@ -1,0 +1,27 @@
+/*
+ * Interpolating an array or map gives the text println prints, including for
+ * string enums and error codes.
+ */
+
+const Name enum { A = "aa"; B = "bb" }
+
+do expect(got string, want string) {
+    if got != want {
+        println("FAIL: expected '${want}', got '${got}'")
+        exit(1)
+    }
+}
+
+do main() {
+    mut names [Name] = {Name.B}
+    expect("${names}", "{\"bb\"}")
+    mut codes [ErrorCode] = {ErrorCode.NotFound}
+    expect("${codes}", "{NotFound}")
+    mut table map[string:Name] = {"a": Name.A}
+    expect("${table}", "{\"a\": \"aa\"}")
+    mut words [string] = {"w"}
+    expect("${words}", "{\"w\"}")
+    mut empty map[string:i64] = {:}
+    expect("${empty}", "{:}")
+    println("ALL TESTS PASSED")
+}

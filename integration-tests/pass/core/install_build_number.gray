@@ -1,0 +1,29 @@
+/*
+ * gray install takes only a build number and shows that build's section of
+ * CHANGELOG.md.
+ */
+
+import changelog "../../../cli/changelog"
+import versions "../../../cli/versions"
+
+do main() {
+    for_each accepted in {"build1", "build8", "build100"} {
+        assert(versions.is_build_argument(accepted), accepted)
+    }
+    for_each rejected in {"", "build", "8", "v0.14.1", "grayscale: v0.14.1", "build8a", "Build8", "experimental-20261122-build8"} {
+        assert(!versions.is_build_argument(rejected), rejected)
+    }
+
+    number, is_build = versions.build_number("experimental-20261209-build11")
+    assert(is_build && number == 11, "build number")
+    _, numbered_is_build = versions.build_number("grayscale-v0.14.1")
+    assert(!numbered_is_build, "numbered release")
+    _, dev_is_build = versions.build_number("dev")
+    assert(!dev_is_build, "dev")
+
+    text string = "# Changelog\n\n## experimental-20261209-build10 (2026-12-09)\n\n* ten\n\n## experimental-20261109-build1 (2026-11-09)\n\n### Features\n\n* one\n"
+    assert(changelog.release_section(text, "experimental-20261109-build1") == "## experimental-20261109-build1 (2026-11-09)\n\n### Features\n\n* one", "last section")
+    assert(changelog.release_section(text, "experimental-20261209-build10") == "## experimental-20261209-build10 (2026-12-09)\n\n* ten", "first section")
+    assert(changelog.release_section(text, "experimental-20261209-build1") == "", "no section")
+    println("ALL TESTS PASSED")
+}

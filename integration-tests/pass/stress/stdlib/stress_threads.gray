@@ -21,7 +21,7 @@ unsafe do main() {
     if thread_result == 42 {
         println("  [PASS] spawn + join — thread set value")
         passed += 1
-    } otherwise { println("  [FAIL] spawn/join — got ${thread_result}") failed += 1 }
+    } otherwise { println("  [FAIL] spawn/join — got ${thread_result}"); failed += 1 }
 
     println("  [PASS] basic thread test complete")
     passed += 1

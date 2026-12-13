@@ -2679,6 +2679,78 @@ static bool report_write_through_const_pointer(TypeChecker *checker,
     return true;
 }
 
+#define HANDLE_MAX_MEMBERS 3
+typedef struct {
+    const char *type_name;
+    const char *module_name;
+    const char *member_names[HANDLE_MAX_MEMBERS];
+    const char *member_types[HANDLE_MAX_MEMBERS];
+} HandleMemberStruct;
+
+static const HandleMemberStruct handle_member_structs[] = {
+    {"Builder", "strings", {"value"}, {"string"}},
+    {"Channel", "channels", {"capacity", "count", "is_closed"}, {"i64", "i64", "bool"}},
+    {"Thread", "threads", {"is_alive"}, {"bool"}},
+    {"Arena", "mem", {"size", "used", "is_destroyed"}, {"i64", "i64", "bool"}},
+    {"Database", "sqlite", {"path", "is_open"}, {"string", "bool"}},
+    {"Router", "server", {"route_count", "middleware_count", "cors_origin"}, {"i64", "i64", "string"}},
+    {"Socket", "net", {"remote_host", "remote_port", "is_open"}, {"string", "i64", "bool"}},
+    {"Listener", "net", {"host", "port", "is_open"}, {"string", "i64", "bool"}},
+};
+
+static bool is_stdlib_opaque_type_available(TypeChecker *checker, const char *bare_name);
+
+/* E3219: a write, or an address taken, through a member of a handle type,
+ * UUID, SourceLocation, FileInfo or ExecResult. Those members are read-only;
+ * `builder.value = text` is the exception, see report_builder_value_write. */
+static bool report_write_to_handle_member(TypeChecker *checker, AstNode *report_node, AstNode *target) {
+    for (AstNode *current = target; current; ) {
+        if (current->kind == NODE_MEMBER_EXPRESSION) {
+            GrayType *object_type = type_table_get(checker->type_table, current->data.member.object);
+            const char *type_name_text = !object_type ? NULL :
+                object_type->kind == TYPE_KIND_STRUCT ? object_type->name :
+                object_type->kind == TYPE_KIND_POINTER ? object_type->element_type : NULL;
+            bool is_handle = type_name_text && (strcmp(type_name_text, "UUID") == 0 ||
+                strcmp(type_name_text, "FileInfo") == 0 || strcmp(type_name_text, "ExecResult") == 0);
+            for (size_t i = 0; type_name_text && i < sizeof(handle_member_structs) / sizeof(handle_member_structs[0]); i++)
+                if (strcmp(type_name_text, handle_member_structs[i].type_name) == 0) is_handle = true;
+            /* SourceLocation belongs to no module, so it is always available */
+            if ((is_handle && is_stdlib_opaque_type_available(checker, type_name_text)) ||
+                (type_name_text && strcmp(type_name_text, "SourceLocation") == 0)) {
+                NODE_ERROR_FORMATTED(checker, report_node, "E3219", current->data.member.member, type_name_text);
+                return true;
+            }
+            if (object_type && (object_type->kind == TYPE_KIND_ERROR ||
+                (object_type->kind == TYPE_KIND_POINTER && type_name_text &&
+                 typechecker_type_from_name(checker, type_name_text)->kind == TYPE_KIND_ERROR)))
+                current->data.member.is_error_write = true;
+            current = current->data.member.object;
+        } else if (current->kind == NODE_INDEX_EXPRESSION) {
+            current = current->data.index_expression.left;
+        } else if (current->kind == NODE_POSTFIX_EXPRESSION) {
+            current = current->data.postfix.left;
+        } else {
+            break;
+        }
+    }
+    return false;
+}
+
+/* W3008: `builder.value = text` is allowed, and warns. False when `target` is
+ * not that. */
+static bool report_builder_value_write(TypeChecker *checker, AstNode *report_node, AstNode *target) {
+    if (target->kind != NODE_MEMBER_EXPRESSION || strcmp(target->data.member.member, "value") != 0) return false;
+    GrayType *object_type = type_table_get(checker->type_table, target->data.member.object);
+    const char *type_name_text = !object_type ? NULL :
+        object_type->kind == TYPE_KIND_STRUCT ? object_type->name :
+        object_type->kind == TYPE_KIND_POINTER ? object_type->element_type : NULL;
+    if (!type_name_text || strcmp(type_name_text, "Builder") != 0 ||
+        !is_stdlib_opaque_type_available(checker, type_name_text)) return false;
+    diagnostic_warning_code(checker->diagnostics, "W3008", NODE_FILE(checker, report_node),
+        report_node->token.line, report_node->token.column, 0);
+    return true;
+}
+
 /* --- pointer_checker_mem_walk: cross-function @mem summary --- */
 
 static void pointer_checker_ensure_mem_summary(TypeChecker *checker, FunctionSignature *function_signature);
@@ -7488,6 +7560,7 @@ static void check_mutable_argument(TypeChecker *checker, AstNode *argument,
                                const char *parameter_description, const char *function_display) {
     const char *qualifier = ast_member_qualifier(argument);
     if (report_write_through_const_pointer(checker, argument, argument)) return;
+    if (report_write_to_handle_member(checker, argument, argument)) return;
     if (argument->kind == NODE_LABEL) {
         Symbol *symbol = scope_lookup(checker->current_scope, argument->data.label.value);
         if (symbol && !symbol->is_mutable) {
@@ -8636,6 +8709,9 @@ static bool type_argument_names_a_type(TypeChecker *checker, const char *name) {
     if (generic_bindings_find(&checker->generics, name) >= 0) return true;
     if (typechecker_is_builtin(name) && type_from_name(name) != &TYPE_UNKNOWN)
         return true;
+    /* Error is not a builtin function, and Mutex and SpinLock are not
+     * registered structs. */
+    if (strcmp(name, "Error") == 0 || is_stdlib_opaque_type_available(checker, name)) return true;
     const char *resolved = resolve_type_alias(checker,
         checker_resolve_type_name(checker, name));
     if (!resolved || strcmp(resolved, name) == 0) return false;
@@ -9139,10 +9215,15 @@ static GrayType *resolve_struct_or_module_call(TypeChecker *checker, AstNode *no
             /* Check if 'module_name' is a variable with a struct type —
              * user wrote instance.func() instead of Type.func(). */
             Symbol *symbol = scope_lookup(checker->current_scope, raw_module_name);
-            if (symbol && symbol->type && (symbol->type->kind == TYPE_KIND_STRUCT ||
-                symbol->type->kind == TYPE_KIND_POINTER)) {
-                const char *struct_name = symbol->type->kind == TYPE_KIND_POINTER
-                    ? symbol->type->element_type : symbol->type->name;
+            /* A ref() receiver is the value it views, not the pointer holding it. */
+            GrayType *receiver_type = symbol ? symbol->type : NULL;
+            if (receiver_type && symbol->is_reference && receiver_type->kind == TYPE_KIND_POINTER &&
+                receiver_type->element_type)
+                receiver_type = type_from_name(receiver_type->element_type);
+            if (receiver_type && (receiver_type->kind == TYPE_KIND_STRUCT ||
+                receiver_type->kind == TYPE_KIND_POINTER)) {
+                const char *struct_name = receiver_type->kind == TYPE_KIND_POINTER
+                    ? receiver_type->element_type : receiver_type->name;
                 /* A receiver typed by a type parameter no call has bound has no
                  * struct to look in; each instantiation dispatches it. */
                 if (type_name_has_unbound_generic(struct_name)) {
@@ -9244,7 +9325,7 @@ static GrayType *resolve_struct_or_module_call(TypeChecker *checker, AstNode *no
                      * For &self (mutable), codegen cancels the deref
                      * with the address-of, emitting just the pointer. */
                     const char *first_parameter_type_name = struct_function_signature->declaration->data.function_declaration.parameters[0].type_name;
-                    if (symbol->type->kind == TYPE_KIND_POINTER &&
+                    if (receiver_type->kind == TYPE_KIND_POINTER &&
                         self_parameter_names_struct(checker, struct_function_signature->declaration, first_parameter_type_name, struct_name)) {
                         AstNode *deref = xcalloc(1, sizeof(AstNode));
                         deref->kind = NODE_POSTFIX_EXPRESSION;
@@ -9252,7 +9333,7 @@ static GrayType *resolve_struct_or_module_call(TypeChecker *checker, AstNode *no
                         deref->data.postfix.left = self_argument;
                         deref->data.postfix.operator = TOKEN_CARET;
                         new_arguments[0] = deref;
-                    } else if (symbol->type->kind == TYPE_KIND_STRUCT && first_parameter_type_name[0] == '^') {
+                    } else if (receiver_type->kind == TYPE_KIND_STRUCT && first_parameter_type_name[0] == '^') {
                         new_arguments[0] = wrap_receiver_in_addr(self_argument, node->token);
                     } else {
                         new_arguments[0] = self_argument;
@@ -9835,7 +9916,26 @@ static const char *tagged_enum_in_printed_type(TypeChecker *checker, GrayType *t
     return NULL;
 }
 
-static void report_missing_pointee_field(TypeChecker *checker, AstNode *node, const char *pointee, const char *member);
+/* True when a printed value is or contains a func reference: itself, an array
+ * element, a map value, or a struct field, at any depth. A bare `func` is a
+ * nameless struct type. A pointer prints as an address and is not followed. */
+static bool function_in_printed_type(TypeChecker *checker, GrayType *type, int depth) {
+    if (!type || depth > 8) return false;
+    if (type->kind == TYPE_KIND_FUNCTION) return true;
+    if (type->kind == TYPE_KIND_ARRAY && type->element_type)
+        return function_in_printed_type(checker, typechecker_type_from_name(checker, type->element_type), depth + 1);
+    if (type->kind == TYPE_KIND_MAP && type->value_type)
+        return function_in_printed_type(checker, typechecker_type_from_name(checker, type->value_type), depth + 1);
+    if (type->kind != TYPE_KIND_STRUCT) return false;
+    if (!type->name) return true;
+    StructInfo *struct_info = find_struct(checker, type->name);
+    if (!struct_info) return false;
+    for (int i = 0; i < struct_info->field_count; i++)
+        if (function_in_printed_type(checker, struct_info->field_types[i], depth + 1)) return true;
+    return false;
+}
+
+static GrayType *resolve_pointee_field(TypeChecker *checker, AstNode *node, const char *pointee, const char *member);
 
 /* The handle type a copied value reaches through struct fields, array
  * elements or map values, or NULL. A handle shares its state with every copy;
@@ -9926,7 +10026,7 @@ static void check_print_argument(TypeChecker *checker, AstNode *node, const char
     if (argument_type->kind == TYPE_KIND_C_FUNCTION) {
         NODE_ERROR(checker, node, "E3168");
     }
-    if (argument_type->kind == TYPE_KIND_FUNCTION) {
+    if (function_in_printed_type(checker, argument_type, 0)) {
         NODE_ERROR_FORMATTED(checker, node, "E5028", function_name);
     }
     if (argument_type->kind == TYPE_KIND_ENUM && argument_type->name && typechecker_enum_is_tagged(checker, argument_type->name)) {
@@ -9963,6 +10063,7 @@ static GrayType *resolve_builtin_call(TypeChecker *checker, AstNode *node, const
         }
         report_write_to_module_variable(checker, node, argument);
         GrayType *argument_type = resolve_expression(checker, argument);
+        report_write_to_handle_member(checker, node, argument);
         result = type_pointer(type_name(argument_type));
     } else if (strcmp(function_name, "raw") == 0 && node->data.call.argument_count == 1) {
         AstNode *argument = node->data.call.arguments[0];
@@ -9972,6 +10073,7 @@ static GrayType *resolve_builtin_call(TypeChecker *checker, AstNode *node, const
             NODE_ERROR_FORMATTED(checker, node, "E3012", "raw", "the address");
         }
         GrayType *argument_type = resolve_expression(checker, argument);
+        report_write_to_handle_member(checker, node, argument);
         result = type_pointer(type_name(argument_type));
     } else if (is_wrapping_builtin_name(function_name)) {
         char display_name[MESSAGE_BUFFER_SIZE];
@@ -10037,6 +10139,7 @@ static GrayType *resolve_builtin_call(TypeChecker *checker, AstNode *node, const
              * For arrays, type_name returns the element type ("i64"),
              * so reconstruct the full name ("[i64]"). */
             GrayType *argument_type = resolve_expression(checker, argument);
+            report_write_to_handle_member(checker, node, argument);
             const char *pointee_name = type_name(argument_type);
             if (argument_type->kind == TYPE_KIND_ARRAY) {
                 pointee_name = typechecker_format(checker, "[%s]", argument_type->element_type);
@@ -12802,10 +12905,7 @@ static GrayType *resolve_member_expression(TypeChecker *checker, AstNode *node) 
             }
         } else if (symbol && symbol->type->kind == TYPE_KIND_POINTER) {
             /* Pointer auto-deref field access */
-            result = struct_field_type(checker, symbol->type->element_type, member);
-            if (result->kind == TYPE_KIND_UNKNOWN && member[0] != 'v') {
-                report_missing_pointee_field(checker, node, symbol->type->element_type, member);
-            }
+            result = resolve_pointee_field(checker, node, symbol->type->element_type, member);
         } else if (symbol && symbol->type->kind == TYPE_KIND_ERROR) {
             result = resolve_error_field(checker, node, member);
         } else if (symbol && symbol->type->kind != TYPE_KIND_UNKNOWN &&
@@ -12911,10 +13011,7 @@ static GrayType *resolve_member_expression(TypeChecker *checker, AstNode *node) 
             }
         } else if (object_type && object_type->kind == TYPE_KIND_POINTER) {
             /* Auto-deref pointer field: a.next.val where a.next is ^Node */
-            result = struct_field_type(checker, object_type->element_type, member);
-            if (result->kind == TYPE_KIND_UNKNOWN && member[0] != 'v') {
-                report_missing_pointee_field(checker, node, object_type->element_type, member);
-            }
+            result = resolve_pointee_field(checker, node, object_type->element_type, member);
         } else if (object_type && object_type->kind == TYPE_KIND_ERROR) {
             result = resolve_error_field(checker, node, member);
         } else if (object_type && object_type->kind != TYPE_KIND_UNKNOWN && object_type->kind != TYPE_KIND_STRUCT) {
@@ -12930,10 +13027,7 @@ static GrayType *resolve_member_expression(TypeChecker *checker, AstNode *node) 
             }
         } else if (object_type && object_type->kind == TYPE_KIND_POINTER && object_type->element_type) {
             /* Auto-deref pointer from expression (array index, map index, call) */
-            result = struct_field_type(checker, object_type->element_type, member);
-            if (result->kind == TYPE_KIND_UNKNOWN && member[0] != 'v') {
-                report_missing_pointee_field(checker, node, object_type->element_type, member);
-            }
+            result = resolve_pointee_field(checker, node, object_type->element_type, member);
         } else if (object_type && object_type->kind == TYPE_KIND_ERROR) {
             /* Error from an expression: errs[0].code, m["k"].msg, f().code */
             result = resolve_error_field(checker, node, member);
@@ -12946,14 +13040,20 @@ static GrayType *resolve_member_expression(TypeChecker *checker, AstNode *node) 
     return result;
 }
 
-/* A field read through a pointer whose pointee has no such field: E3010 for a
- * struct, E3013 when the pointee is not a struct and has no fields at all. */
-static void report_missing_pointee_field(TypeChecker *checker, AstNode *node, const char *pointee, const char *member) {
+/* The type of a member read through a pointer: a struct field or an Error
+ * member. A pointee with no such member is E3010 for a struct, E3191 for an
+ * Error, and E3013 when it has no members at all. */
+static GrayType *resolve_pointee_field(TypeChecker *checker, AstNode *node, const char *pointee, const char *member) {
     GrayType *pointee_type = typechecker_type_from_name(checker, pointee);
+    if (pointee_type && pointee_type->kind == TYPE_KIND_ERROR)
+        return resolve_error_field(checker, node, member);
+    GrayType *result = struct_field_type(checker, pointee, member);
+    if (result->kind != TYPE_KIND_UNKNOWN || member[0] == 'v') return result;
     if (pointee_type && pointee_type->kind != TYPE_KIND_STRUCT && pointee_type->kind != TYPE_KIND_UNKNOWN)
         NODE_ERROR_FORMATTED(checker, node, "E3013", type_name(pointee_type));
     else
         NODE_ERROR_FORMATTED(checker, node, "E3010", named_type_display_name(checker, pointee), member);
+    return result;
 }
 
 /* A struct literal field value that does not fit its field: the kinds differ,
@@ -13013,10 +13113,10 @@ static GrayType *resolve_struct_value(TypeChecker *checker, AstNode *node) {
         if (is_stdlib_opaque_type_available(checker, opaque_bare)) {
             /* The name resolves to the stdlib opaque type unless a user
              * struct/enum shadows it (only possible when the module is not
-             * imported — but be defensive). A compiler-declared entry is
-             * `external`; a user declaration is not. */
+             * imported — but be defensive). Only a user declaration has a
+             * source node. */
             DeclarationEntry *entry_declaration = checker_resolve_entry(checker, struct_name);
-            if (!entry_declaration || entry_declaration->is_external) {
+            if (!entry_declaration || !entry_declaration->ast_node) {
                 typechecker_error_undefined_type(checker, node, opaque_bare);
                 return &TYPE_UNKNOWN;
             }
@@ -13370,7 +13470,6 @@ static GrayType *resolve_expression_inner(TypeChecker *checker, AstNode *node) {
              * location instead. */
             int line = node->token.line;
             int column = node->token.column;
-            bool is_function_type = (parameter_type->kind == TYPE_KIND_FUNCTION);
             if (parameter_type->kind == TYPE_KIND_VOID) {
                 diagnostic_error_code_formatted(checker->diagnostics, "E3187",
                     NODE_FILE(checker, node), line, column, 0,
@@ -13397,31 +13496,17 @@ static GrayType *resolve_expression_inner(TypeChecker *checker, AstNode *node) {
                     NODE_FILE(checker, node), line, column, 0,
                     "use when/is to destructure the payload first",
                     "a map", enum_display_name(checker, parameter_type->value_type));
-            } else if (parameter_type->kind == TYPE_KIND_STRUCT ||
-                       parameter_type->kind == TYPE_KIND_POINTER ||
-                       is_function_type) {
-                /* interpolation codegen only handles scalars,
-                 * strings, arrays, and maps. Structs, pointers, and
-                 * func references fall through to a `%lld` + long-long
-                 * cast in the generated C, which clang rejects. Catch
-                 * it here with a targeted E3041 instead of leaking a
-                 * raw C error, and nudge the user at the workaround
-                 * (interpolate individual fields for structs). */
-                const char *subject;
-                const char *help;
-                if (parameter_type->kind == TYPE_KIND_STRUCT && parameter_type->name) {
-                    subject = typechecker_format(checker, "a struct value of type '%s'",
-                        type_display_name(checker, parameter_type));
-                    help = "format fields individually (e.g. \"${v.field}\")";
-                } else if (parameter_type->kind == TYPE_KIND_POINTER) {
-                    subject = "a pointer value";
-                    help = "dereference with ^ or format the pointee explicitly";
-                } else {
-                    subject = "a function reference";
-                    help = "call the function or format its result";
-                }
+            } else if (function_in_printed_type(checker, parameter_type, 0)) {
+                /* A func reference has no printed form; println rejects it too. */
                 diagnostic_error_code_formatted_help(checker->diagnostics, "E3202",
-                    NODE_FILE(checker, node), line, column, 0, help, subject);
+                    NODE_FILE(checker, node), line, column, 0,
+                    "call the function or format its result", "a function reference");
+            } else if (parameter_type->kind != TYPE_KIND_ENUM &&
+                       tagged_enum_in_printed_type(checker, parameter_type, 0)) {
+                diagnostic_error_code_formatted_help(checker->diagnostics, "E3041",
+                    NODE_FILE(checker, node), line, column, 0,
+                    "use when/is to destructure the payload first", "a value holding a value",
+                    enum_display_name(checker, tagged_enum_in_printed_type(checker, parameter_type, 0)));
             }
         }
         result = &TYPE_STRING;
@@ -13729,7 +13814,7 @@ static GrayType *resolve_expression_inner(TypeChecker *checker, AstNode *node) {
             }
             /* ++ and -- only valid on mutable numeric types.
              * Walk nested member/index chains so that e.g. p.x++ is caught. */
-            {
+            if (!report_write_to_handle_member(checker, node, node->data.postfix.left)) {
                 const char *root = target_root_display(checker, node->data.postfix.left);
                 if (root) {
                     Symbol *symbol = target_root_module_reference(checker, node->data.postfix.left)
@@ -15390,6 +15475,11 @@ static void check_variable_declaration_annotation(TypeChecker *checker, AstNode 
     if (!node->data.variable_declaration.is_mutable && !node->data.variable_declaration.value) {
         NODE_ERROR_FORMATTED(checker, node, "E2011", VARIABLE_DISPLAY_NAME(node));
     }
+    /* A variable takes its type from the annotation or from the value. */
+    if (node->data.variable_declaration.is_mutable && !node->data.variable_declaration.value &&
+        !node->data.variable_declaration.type_name) {
+        NODE_ERROR_FORMATTED(checker, node, "E3218", VARIABLE_DISPLAY_NAME(node));
+    }
     /* W1004: a mut-class declaration with a type but no value silently
      * zero-initializes. State the fact so a dropped '= value' is visible.
      * Skip synthetic decls and '_'; guard against the generic re-check
@@ -15885,6 +15975,46 @@ static void report_shadowed_module(TypeChecker *checker, AstNode *node, const ch
     }
 }
 
+/* A name bound from ref() is a transparent reference. E3079: a mutable
+ * reference to a const source is a contradiction — the source promised
+ * immutability and the reference would let writes through. Allow:
+ *   const r = ref(const_var)   (read-only view)
+ *   const r = ref(mut_var)     (read-only view of mutable)
+ *   mut r   = ref(mut_var)     (full mutable alias, as is `r = ref(mut_var)`)
+ * Reject:
+ *   mut r   = ref(const_var)
+ */
+static void mark_reference_symbol(TypeChecker *checker, AstNode *node, Symbol *symbol,
+                                  AstNode *initializer, const char *name, bool is_mutable) {
+    if (!initializer || initializer->kind != NODE_CALL_EXPRESSION) return;
+    AstNode *function_node = initializer->data.call.function;
+    if (function_node->kind != NODE_LABEL || strcmp(function_node->data.label.value, "ref") != 0) return;
+    if (symbol) symbol->is_reference = true;
+    if (!is_mutable || initializer->data.call.argument_count != 1) return;
+
+    AstNode *source_argument = initializer->data.call.arguments[0];
+    if (source_argument->kind == NODE_LABEL) {
+        Symbol *source_symbol = scope_lookup(checker->current_scope, source_argument->data.label.value);
+        if (source_symbol && !source_symbol->is_mutable &&
+            !find_function(checker, source_argument->data.label.value)) {
+            NODE_ERROR_FORMATTED(checker, node, "E3079", source_argument->data.label.value, name);
+        }
+    } else if (source_argument->kind == NODE_MEMBER_EXPRESSION ||
+               source_argument->kind == NODE_INDEX_EXPRESSION) {
+        /* A field or element of a const value is as immutable as the value;
+         * one reached through a pointer is the pointee's, which only a
+         * pointer to a const variable makes immutable. */
+        if (!report_write_through_const_pointer(checker, node, source_argument)) {
+            Symbol *root_symbol = target_root_symbol(checker, source_argument);
+            if (root_symbol && !root_symbol->is_mutable &&
+                !(root_symbol->type && root_symbol->type->kind == TYPE_KIND_POINTER)) {
+                NODE_ERROR_FORMATTED(checker, node, "E3079",
+                    target_root_display(checker, source_argument), name);
+            }
+        }
+    }
+}
+
 /* Name-conflict checks for a named (non-`_`) var decl, then bind its symbol
  * and record the origin/reference tracking later checks read. */
 static void declare_variable_symbol(TypeChecker *checker, AstNode *node, GrayType *declared) {
@@ -15978,7 +16108,10 @@ static void declare_variable_symbol(TypeChecker *checker, AstNode *node, GrayTyp
          * import_files[]'s own NULL-means-main-file convention. */
         report_shadowed_module(checker, node, node->data.variable_declaration.name, VARIABLE_DISPLAY_NAME(node));
         } /* end: name != "main" */
-        if (declared->kind == TYPE_KIND_UNKNOWN && !type_name_has_unbound_generic(declared->name) &&
+        /* A declaration with neither a type nor a value (E3218) is registered,
+         * so a later use of the name is not also reported as undefined. */
+        bool has_type_source = node->data.variable_declaration.value || node->data.variable_declaration.type_name;
+        if (has_type_source && declared->kind == TYPE_KIND_UNKNOWN && !type_name_has_unbound_generic(declared->name) &&
             !(node->data.variable_declaration.value &&
               (node->data.variable_declaration.value->kind == NODE_CALL_EXPRESSION ||
                node->data.variable_declaration.value->kind == NODE_MEMBER_EXPRESSION))) {
@@ -16046,47 +16179,10 @@ static void declare_variable_symbol(TypeChecker *checker, AstNode *node, GrayTyp
         if (node->data.variable_declaration.value &&
             node->data.variable_declaration.value->kind == NODE_CALL_EXPRESSION) {
             AstNode *function_node = node->data.variable_declaration.value->data.call.function;
-            if (function_node->kind == NODE_LABEL && strcmp(function_node->data.label.value, "ref") == 0) {
-                Symbol *symbol = scope_lookup_local(checker->current_scope,
-                    node->data.variable_declaration.name);
-                if (symbol) symbol->is_reference = true;
-                /* E3079: a mutable reference to a const source is a
-                 * contradiction — the source promised immutability and
-                 * the reference would let writes through. Allow:
-                 *   const r = ref(const_var)   (read-only view)
-                 *   const r = ref(mut_var)     (read-only view of mutable)
-                 *   mut r   = ref(mut_var)     (full mutable alias)
-                 * Reject:
-                 *   mut r   = ref(const_var)
-                 */
-                if (node->data.variable_declaration.is_mutable &&
-                    node->data.variable_declaration.value->data.call.argument_count == 1) {
-                    AstNode *source_argument = node->data.variable_declaration.value->data.call.arguments[0];
-                    if (source_argument->kind == NODE_LABEL) {
-                        Symbol *source_symbol = scope_lookup(checker->current_scope,
-                            source_argument->data.label.value);
-                        if (source_symbol && !source_symbol->is_mutable &&
-                            !find_function(checker, source_argument->data.label.value)) {
-                            NODE_ERROR_FORMATTED(checker, node, "E3079",
-                                source_argument->data.label.value, node->data.variable_declaration.name);
-                        }
-                    } else if (source_argument->kind == NODE_MEMBER_EXPRESSION ||
-                               source_argument->kind == NODE_INDEX_EXPRESSION) {
-                        /* A field or element of a const value is as immutable
-                         * as the value; one reached through a pointer is the
-                         * pointee's, which only a pointer to a const variable
-                         * makes immutable. */
-                        if (!report_write_through_const_pointer(checker, node, source_argument)) {
-                            Symbol *root_symbol = target_root_symbol(checker, source_argument);
-                            if (root_symbol && !root_symbol->is_mutable &&
-                                !(root_symbol->type && root_symbol->type->kind == TYPE_KIND_POINTER)) {
-                                NODE_ERROR_FORMATTED(checker, node, "E3079",
-                                    target_root_display(checker, source_argument), node->data.variable_declaration.name);
-                            }
-                        }
-                    }
-                }
-            }
+            mark_reference_symbol(checker, node,
+                scope_lookup_local(checker->current_scope, node->data.variable_declaration.name),
+                node->data.variable_declaration.value, node->data.variable_declaration.name,
+                node->data.variable_declaration.is_mutable);
             /* Store multi-return types for temp variables from calls.
              * For generic functions, substitute the type arguments
              * so destructured slots get concrete types instead of
@@ -16632,6 +16728,7 @@ static void check_assign_statement(TypeChecker *checker, AstNode *node) {
                 if (new_symbol) {
                     new_symbol->definition_line = node->token.line;
                     new_symbol->definition_column = node->token.column;
+                    mark_reference_symbol(checker, node, new_symbol, initializer, name, true);
                     /* Same lifetime origin a `mut` declaration records, so a
                      * later return or store of this name is still an escape. */
                     const char *origin_name = NULL;
@@ -16782,7 +16879,8 @@ static void check_assign_statement(TypeChecker *checker, AstNode *node) {
      * Uses assignment_target_root_name() to walk arbitrarily nested
      * member/index chains so that e.g. o.inner.value = 999 is caught. */
     const char *const_name = NULL;
-    {
+    if (report_builder_value_write(checker, node, target) ||
+        !report_write_to_handle_member(checker, node, target)) {
         const char *root = target_root_display(checker, target);
         if (root && !was_e6008_reported) {
             Symbol *symbol = target_root_symbol(checker, target);
@@ -21907,6 +22005,22 @@ void typechecker_check(TypeChecker *checker, AstNode *program) {
         field_names[0] = "value";
         field_types[0] = &TYPE_STRING;
         register_struct(checker, "UUID", "UUID", field_names, field_types, 1);
+    }
+
+    /* Handle types with readable members. Codegen reads them through runtime
+     * accessors; the members are read-only (E3219). */
+    for (size_t i = 0; i < sizeof(handle_member_structs) / sizeof(handle_member_structs[0]); i++) {
+        const HandleMemberStruct *handle = &handle_member_structs[i];
+        if (!program_imports_module(checker, handle->module_name)) continue;
+        int member_count = 0;
+        while (member_count < HANDLE_MAX_MEMBERS && handle->member_names[member_count]) member_count++;
+        const char **field_names = arena_allocate(checker->arena, sizeof(const char *) * member_count);
+        GrayType **field_types = arena_allocate(checker->arena, sizeof(GrayType *) * member_count);
+        for (int member = 0; member < member_count; member++) {
+            field_names[member] = handle->member_names[member];
+            field_types[member] = type_from_name(handle->member_types[member]);
+        }
+        register_struct(checker, handle->type_name, handle->type_name, field_names, field_types, member_count);
     }
 
     /* Collect 'using' and 'import and use' module names */

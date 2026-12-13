@@ -153,6 +153,18 @@
  *@end
  */
 
+/*@man UUID
+ *@module uuid
+ *@group Types
+ *@kind type
+ *@field value string
+ *@desc A UUID. value is its canonical 36-character form and is read-only.
+ *@example
+ *   import @uuid
+ *   mut id UUID = uuid.generate()
+ *   println(id.value)
+ *@end
+ */
 typedef struct {
     GrayString value;
 } GrayUUID;

@@ -1,0 +1,15 @@
+/*
+ * Error Test: E3202 - a value holding a func reference cannot be interpolated
+ * Expected: compile-time error
+ */
+
+const Box struct {
+    call func()
+}
+
+do one() {}
+
+do main() {
+    box = Box{call: ()one}
+    println("${box}")
+}

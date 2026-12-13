@@ -1,0 +1,42 @@
+/*
+ * generic_provided_type_argument.gray - Error, Mutex and SpinLock can be
+ * passed for a `generic` parameter.
+ */
+
+import @atomic
+import @sync
+
+do same_text(T generic, item T, want string) -> bool {
+    return "${item}" == want
+}
+
+do main() {
+    mut passed = 0
+    mut failed = 0
+
+    mut lock = sync.mutex()
+    mut spin = atomic.spinlock()
+    failure = error(.NotFound, "x")
+
+    checks = {
+        same_text(Mutex, lock, "${lock}"),
+        same_text(SpinLock, spin, "${spin}"),
+        same_text(Error, failure, "Error{code: NotFound, msg: \"x\"}")
+    }
+    for i in range(0, len(checks)) {
+        if checks[i] {
+            passed += 1
+        } otherwise {
+            println("FAIL: check ${i}")
+            failed += 1
+        }
+    }
+
+    sync.destroy(lock)
+    atomic.spinlock_destroy(spin)
+
+    println("passed: ${passed}, failed: ${failed}")
+    if failed > 0 {
+        panic("generic_provided_type_argument failed")
+    }
+}

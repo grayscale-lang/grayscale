@@ -145,6 +145,10 @@ typedef struct {
 /* Create an error on the default arena */
 GrayError *gray_error_new(GrayArena *arena, int64_t code, GrayString message);
 
+/* The Error in `slot`, for a write to one of its members. A nil slot first gets
+ * an Unknown error with an empty message, on the heap arena. */
+GrayError *gray_error_for_write(GrayError **slot);
+
 /* Map a C errno value to the closest builtin ErrorCode slot. */
 int64_t gray_errno_code(int error_number);
 

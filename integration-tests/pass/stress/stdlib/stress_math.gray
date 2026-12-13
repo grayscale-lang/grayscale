@@ -13,14 +13,14 @@ do main() {
     if math.abs(-5) == 5 && math.abs(0) == 0 && math.abs(3) == 3 {
         println("  [PASS] abs on i64")
         passed += 1
-    } otherwise { println("  [FAIL] abs i64") failed += 1 }
+    } otherwise { println("  [FAIL] abs i64"); failed += 1 }
 
     // abs f64
     mut af = math.abs(-3.14)
     if af > 3.13 && af < 3.15 {
         println("  [PASS] abs on f64")
         passed += 1
-    } otherwise { println("  [FAIL] abs f64") failed += 1 }
+    } otherwise { println("  [FAIL] abs f64"); failed += 1 }
 
     // sqrt
     mut s4 = math.sqrt(4.0)
@@ -28,7 +28,7 @@ do main() {
     if s4 == 2.0 && s0 == 0.0 {
         println("  [PASS] sqrt(4)=2, sqrt(0)=0")
         passed += 1
-    } otherwise { println("  [FAIL] sqrt") failed += 1 }
+    } otherwise { println("  [FAIL] sqrt"); failed += 1 }
 
     // pow
     mut p1 = math.pow(2.0, 10.0)
@@ -36,7 +36,7 @@ do main() {
     if p1 == 1024.0 && p2 == 1.0 {
         println("  [PASS] pow(2,10)=1024, pow(2,0)=1")
         passed += 1
-    } otherwise { println("  [FAIL] pow") failed += 1 }
+    } otherwise { println("  [FAIL] pow"); failed += 1 }
 
     // sin/cos at 0
     mut sin0 = math.sin(0.0)
@@ -44,13 +44,13 @@ do main() {
     if sin0 == 0.0 && cos0 == 1.0 {
         println("  [PASS] sin(0)=0, cos(0)=1")
         passed += 1
-    } otherwise { println("  [FAIL] trig at 0") failed += 1 }
+    } otherwise { println("  [FAIL] trig at 0"); failed += 1 }
 
     // PI
     if math.PI > 3.14 && math.PI < 3.15 {
         println("  [PASS] math.PI in range")
         passed += 1
-    } otherwise { println("  [FAIL] PI") failed += 1 }
+    } otherwise { println("  [FAIL] PI"); failed += 1 }
 
     // floor/ceil
     mut fl = math.floor(3.7)
@@ -58,7 +58,7 @@ do main() {
     if fl == 3.0 && ce == 4.0 {
         println("  [PASS] floor/ceil")
         passed += 1
-    } otherwise { println("  [FAIL] floor/ceil") failed += 1 }
+    } otherwise { println("  [FAIL] floor/ceil"); failed += 1 }
 
     // min/max (use i64 to avoid i64/f64 comparison issues)
     mut mn = math.min(3, 5)
@@ -66,7 +66,7 @@ do main() {
     if mn == 3 && mx == 5 {
         println("  [PASS] min/max")
         passed += 1
-    } otherwise { println("  [FAIL] min/max") failed += 1 }
+    } otherwise { println("  [FAIL] min/max"); failed += 1 }
 
     // factorial
     mut f0 = math.factorial(0)
@@ -74,7 +74,7 @@ do main() {
     if f0 == 1 && f5 == 120 {
         println("  [PASS] factorial(0,5)")
         passed += 1
-    } otherwise { println("  [FAIL] factorial") failed += 1 }
+    } otherwise { println("  [FAIL] factorial"); failed += 1 }
 
     // Summary
     println("")

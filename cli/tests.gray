@@ -1759,7 +1759,7 @@ unsafe do main() {
         failed++
     }
 
-    if "${eh_e2}" == "divide by 0" {
+    if "${eh_e2.msg}" == "divide by 0" {
         println("  [PASS] error message interpolates in a string")
         passed++
     } otherwise {

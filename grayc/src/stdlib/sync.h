@@ -15,6 +15,17 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+/*@man Mutex
+ *@module sync
+ *@group Types
+ *@kind type
+ *@desc A mutual exclusion lock. It has no members; printing one gives Mutex{0x...}, or Mutex{nil} when it was never created or was destroyed.
+ *@example
+ *   import @sync
+ *   mut m Mutex = sync.mutex()
+ *   println(m)
+ *@end
+ */
 typedef struct {
     void *_internal; /* pthread_mutex_t* */
 } GrayMutex;
@@ -81,5 +92,9 @@ void gray_sync_lock(GrayMutex mutex);
 void gray_sync_unlock(GrayMutex mutex);
 bool gray_sync_try_lock(GrayMutex mutex);
 void gray_sync_destroy(GrayMutex *mutex);
+
+/* Members of a Mutex value, read by generated code. */
+/* NULL for a mutex that was never created or was destroyed. */
+void *gray_member_Mutex_address(GrayMutex mutex);
 
 #endif

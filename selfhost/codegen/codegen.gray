@@ -53,12 +53,6 @@ const ESCAPE_LENGTH i64 = 2
 const HEX_ESCAPE_ONE_DIGIT_LENGTH i64 = 3
 const NUL_HEX_ESCAPE_LENGTH i64 = 4
 // The kind tag the runtime uses to print a value in an interpolation.
-const INTERPOLATION_KIND_INTEGER i64 = 0
-const INTERPOLATION_KIND_FLOAT i64 = 1
-const INTERPOLATION_KIND_STRING i64 = 2
-const INTERPOLATION_KIND_BOOL i64 = 3
-const INTERPOLATION_KIND_CHAR i64 = 6
-const INTERPOLATION_KIND_ENUM i64 = 7
 // The largest shift of a 128-bit and of a 256-bit integer.
 const MAX_SHIFT_128 i64 = 127
 const MAX_SHIFT_256 i64 = 255
@@ -822,10 +816,11 @@ fn gen_func_value_call(generator ^CodeGen, node ^ast.AstNode, callee string) -> 
         if i < len(declared_parameters) && strings.starts_with(strings.trim(declared_parameters[i]), "&") {
             mutable_type = strings.slice(strings.trim(declared_parameters[i]), 1, len(strings.trim(declared_parameters[i])))
             arrays.append(parameter_types, "${ctype(generator, mutable_type)} *")
-            if strings.starts_with(expr_type(generator, arguments[i]), "^") {
+            if strings.starts_with(expr_type(generator, arguments[i]), "^") && !strings.starts_with(eff(generator, mutable_type), "^") {
+                // a pointer passed to a & value parameter already is the address
                 arrays.append(argument_texts, gen_expr(generator, arguments[i]))
             } otherwise {
-                arrays.append(argument_texts, "&${gen_expr(generator, arguments[i])}")
+                arrays.append(argument_texts, address_of_arg(generator, arguments[i]))
             }
         } or i < len(declared_parameters) && strings.trim(declared_parameters[i]) != "" && len(generator^.generics.names) == 0 {
             // the function type's own parameter type, which the argument is converted to
@@ -887,18 +882,48 @@ fn gen_member(generator ^CodeGen, node ^ast.AstNode) -> string {
         if qualified_constant != "" && !object^.label^.is_local_reference { return qualified_constant }
     }
     // a multi-value call's temporary: its slots are v0, v1, ...
-    if object^.kind == ast.NodeKind.LABEL && strings.starts_with(object^.label^.value, "_gray_tmp") && strings.starts_with(member, "v") { return "${object^.label^.value}.${member}" }
+    if object^.kind == ast.NodeKind.LABEL && (strings.starts_with(object^.label^.value, ast.SYNTH_TMP) || strings.starts_with(object^.label^.value, ast.SYNTH_OR)) && strings.starts_with(member, "v") { return "${object^.label^.value}.${member}" }
     // extern.NAME: a constant or variable of a C header
     if object^.kind == ast.NodeKind.LABEL && object^.label^.value == "extern" { return member }
     // ErrorCode.VARIANT: a slot of the program-wide open enum
     if object^.kind == ast.NodeKind.LABEL && object^.label^.value == "ErrorCode" && !maps.contains_key(generator^.enums, "ErrorCode") {
         return "GrayErrorCode_${member}"
     }
+    // A written Error member: the Error is created first when nil
+    if node^.member^.is_error_write {
+        mut written_field = member
+        if member == "message" { written_field = "msg" }
+        mut slot = ""
+        if strings.starts_with(expr_type(generator, object), "^") && !is_deref(object) {
+            slot = gen_expr(generator, object)
+            // a ref() variable is already read through its address; a `&` parameter is not
+            is_ref_variable = object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.ref_params, object^.label^.value) && !arrays.contains(generator^.current_params, object^.label^.value)
+            if is_ref_variable {
+                slot = "&${slot}"
+            } or !(object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.raw_names, object^.label^.value)) {
+                slot = "(GrayError **)gray_ptr_check((void *)(${slot}), ${location_args(generator, node)})"
+            }
+        } otherwise {
+            slot = address_of_arg(generator, object)
+        }
+        return "gray_error_for_write(${slot})->${written_field}"
+    }
     // An Error is a GrayError * that is NULL on the success path: reading a field is guarded
-    if expr_type(generator, object) == "Error" {
+    is_error_pointer = expr_type(generator, object) == "^Error" && !is_deref(object)
+    if expr_type(generator, object) == "Error" || is_error_pointer {
         mut field = member
         if member == "message" { field = "msg" }
-        return "({ __auto_type _err_v = ${gen_expr(generator, object)}; if (!_err_v) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0115\", \"read of '%s' on a nil Error; check the error is non-nil before reading its fields\", \"${member}\"); } _err_v->${field}; })"
+        mut error_text = gen_expr(generator, object)
+        if is_error_pointer {
+            // a ref() variable is already read through its address; a `&` parameter is not
+            is_ref_variable = object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.ref_params, object^.label^.value) && !arrays.contains(generator^.current_params, object^.label^.value)
+            if object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.raw_names, object^.label^.value) {
+                error_text = "*${error_text}"
+            } or !is_ref_variable {
+                error_text = deref_text(generator, error_text, "^Error", node)
+            }
+        }
+        return "({ __auto_type _err_v = ${error_text}; if (!_err_v) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0115\", \"read of '%s' on a nil Error; check the error is non-nil before reading its fields\", \"${member}\"); } _err_v->${field}; })"
     }
     if object^.kind == ast.NodeKind.LABEL && is_tagged_enum(generator, object^.label^.value) {
         return unit_variant_value(object^.label^.value, member)
@@ -910,8 +935,28 @@ fn gen_member(generator ^CodeGen, node ^ast.AstNode) -> string {
     if object^.kind == ast.NodeKind.LABEL && expr_type(generator, node) != "" && maps.contains_key(generator^.enums, expr_type(generator, node)) && (object^.label^.value == "io" || object^.label^.value == "os") {
         return "GrayEnum_${expr_type(generator, node)}_${member}"
     }
+    // A handle's member is read through its runtime accessor
+    object_type = expr_type(generator, object)
+    is_through_pointer = strings.starts_with(object_type, "^")
+    mut handle_name = object_type
+    if is_through_pointer { handle_name = strings.slice(object_type, 1, len(object_type)) }
+    handle_name = unqualified_type_name(handle_name)
+    handle_names, _ = handle_members(generator, handle_name)
+    if arrays.contains(handle_names, member) {
+        mut handle = gen_expr(generator, object)
+        if is_through_pointer && !is_deref(object) {
+            if object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.raw_names, object^.label^.value) {
+                handle = "*${handle}"
+            } otherwise {
+                handle = deref_text(generator, handle, object_type, node)
+            }
+        }
+        return "gray_member_${handle_name}_${member}(${handle})"
+    }
     // A pointer reached with `.` dereferences implicitly
-    if strings.starts_with(expr_type(generator, object), "^") && !is_deref(object) {
+    // a ref() variable is already read through its address; a `&` parameter is not
+    is_reference_local = object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.ref_params, object^.label^.value) && !arrays.contains(generator^.current_params, object^.label^.value)
+    if strings.starts_with(expr_type(generator, object), "^") && !is_deref(object) && !is_reference_local {
         pointer_text = gen_expr(generator, object)
         if object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.raw_names, object^.label^.value) { return "${pointer_text}->${member}" }
         pointee_c = ctype(generator, strings.slice(expr_type(generator, object), 1, len(expr_type(generator, object))))
@@ -1435,61 +1480,18 @@ fn gen_part_as_string(generator ^CodeGen, part ^ast.AstNode) -> string {
         return "gray_builtin_format_floating_point(gray_default_arena, ${gen_expr(generator, part)}, ${bits})"
     }
     if part_type == "char" { return "gray_builtin_char_to_utf8(gray_default_arena, ${gen_expr(generator, part)})" }
-    if is_array_type(part_type) || is_map_type(part_type) {
-        if interpolated_container_needs_value_print(generator, part_type) {
-            // printed the way println prints it, collected into a string
-            id = next_print_id(generator)
-            mut container_c = "GrayArray"
-            if is_map_type(part_type) { container_c = "GrayMap" }
-            first_line = "({ GrayFmtOut _gray_fo${id} = {0}; ${container_c} _gray_pv${id} = ${gen_expr(generator, part)};\n"
-            return "${first_line}${indent_print_block(generator, value_print(generator, "_gray_pv${id}", part_type, "&_gray_fo${id}", false), 0)}gray_fmt_out_finish(gray_default_arena, &_gray_fo${id}); })"
-        }
-        mut element = array_element_type(part_type)
-        if is_map_type(part_type) { element = map_value_type(part_type) }
-        mut kind_tag i64 = INTERPOLATION_KIND_INTEGER
-        if is_float_name(element) {
-            kind_tag = INTERPOLATION_KIND_FLOAT
-        } or element == "string" {
-            kind_tag = INTERPOLATION_KIND_STRING
-        } or element == "bool" {
-            kind_tag = INTERPOLATION_KIND_BOOL
-        } or element == "char" {
-            kind_tag = INTERPOLATION_KIND_CHAR
-        } or maps.contains_key(generator^.enums, eff(generator, element)) {
-            kind_tag = INTERPOLATION_KIND_ENUM
-            if is_string_enum(generator, element) { kind_tag = INTERPOLATION_KIND_STRING }
-        }
-        if is_map_type(part_type) { return "({ GrayMap _interp_map = ${gen_expr(generator, part)}; gray_builtin_map_to_string(gray_default_arena, &_interp_map, ${kind_tag}); })" }
-        return "({ GrayArray _interp_arr = ${gen_expr(generator, part)}; gray_builtin_array_to_string(gray_default_arena, &_interp_arr, ${kind_tag}); })"
-    }
-    if part_type == "Error" {
-        first = gen_expr(generator, part)
-        second = gen_expr(generator, part)
-        return "${first} ? ${second}->msg : gray_string_lit(\"nil\")"
-    }
+    if is_array_type(part_type) || is_map_type(part_type) { return interpolated_value(generator, part, part_type) }
+    if is_composite_print_type(generator, part_type) && !maps.contains_key(generator^.enums, eff(generator, part_type)) { return interpolated_value(generator, part, part_type) }
     if is_unsigned_int_name(part_type) { return "gray_string_format(gray_default_arena, \"%llu\", (unsigned long long)(${gen_expr(generator, part)}))" }
-    if part_type == "UUID" { return "${gen_expr(generator, part)}.value" }
     if is_error_code_type(generator, part_type) { return "gray_string_lit(gray_error_code_name((int64_t)(${gen_expr(generator, part)})))" }
     return "gray_string_format(gray_default_arena, \"%lld\", (long long)(${gen_expr(generator, part)}))"
 }
 
-// True when an array or map interpolated into a string needs the statement-sequence printer: it
-// holds structs, arrays, maps or pointers, or it is a map with a key that is not a string.
-fn interpolated_container_needs_value_print(generator ^CodeGen, type_name string) -> bool {
-    mut nested = ""
-    if is_array_type(type_name) {
-        nested = array_element_type(type_name)
-    } or is_map_type(type_name) {
-        nested = map_value_type(type_name)
-        key_type = map_key_type(type_name)
-        if key_type != "string" && !is_string_enum(generator, key_type) { return true }
-    } otherwise {
-        return false
-    }
-    inner = eff(generator, nested)
-    if inner == "" { return false }
-    if maps.contains_key(generator^.structs, inner) { return true }
-    return is_array_type(inner) || is_map_type(inner) || strings.starts_with(inner, "^")
+// An interpolated value printed the way println prints it, collected into a string.
+fn interpolated_value(generator ^CodeGen, part ^ast.AstNode, part_type string) -> string {
+    id = next_print_id(generator)
+    first_line = "({ GrayFmtOut _gray_fo${id} = {0}; __auto_type _gray_pv${id} = ${gen_expr(generator, part)};\n"
+    return "${first_line}${indent_print_block(generator, value_print(generator, "_gray_pv${id}", part_type, "&_gray_fo${id}", false), 0)}gray_fmt_out_finish(gray_default_arena, &_gray_fo${id}); })"
 }
 
 // True for an enum whose variants are string values: a GrayString at the C level.
@@ -2298,9 +2300,8 @@ fn gen_stored(generator ^CodeGen, written_type string, node ^ast.AstNode) -> str
 // True when the printer for a value of this type is a statement sequence
 // rather than a single runtime call.
 fn is_composite_print_type(generator ^CodeGen, type_name string) -> bool {
-    if type_name == "UUID" { return false }
-    if is_array_type(type_name) || is_map_type(type_name) || strings.starts_with(type_name, "^") { return true }
-    return maps.contains_key(generator^.structs, type_name) || type_name == "SourceLocation" || is_handle_type(type_name)
+    if type_name == "Error" || is_array_type(type_name) || is_map_type(type_name) || strings.starts_with(type_name, "^") { return true }
+    return maps.contains_key(generator^.structs, type_name) || compiler_struct_name(type_name) != "" || is_handle_type(unqualified_type_name(type_name))
 }
 
 // True for the stdlib HttpResponse, written bare or through a module (`server.HttpResponse`).
@@ -2310,7 +2311,101 @@ fn is_http_response_type(type_name string) -> bool {
     return strings.ends_with(type_name, ".HttpResponse") && !strings.contains(type_name, "(")
 }
 
-// The runtime handle types, which print as an empty struct.
+// A type written through its module (`sync.Mutex`) as its bare name. A container or pointer
+// spelling is returned unchanged.
+fn unqualified_type_name(type_name string) -> string {
+    if !strings.contains(type_name, ".") || strings.contains(type_name, "[") || strings.contains(type_name, "(") || strings.starts_with(type_name, "^") { return type_name }
+    return strings.slice(type_name, strings.last_index_of(type_name, ".") + 1, len(type_name))
+}
+
+// The name of a struct with visible fields that the compiler registers itself, written bare
+// or through its module (`io.FileInfo`); "" for any other type. A program's own struct of
+// the same name is found in generator^.structs first.
+fn compiler_struct_name(type_name string) -> string {
+    bare_name = unqualified_type_name(type_name)
+    if arrays.contains({"SourceLocation", "ExecResult", "FileInfo", "HttpRequest", "HttpResponse", "UUID"}, bare_name) { return bare_name }
+    return ""
+}
+
+// The C field names and types of a compiler_struct_name, in declaration order.
+fn compiler_struct_fields(struct_name string) -> ([string], [string]) {
+    mut names [string] = {}
+    mut field_types [string] = {}
+    when struct_name {
+        is "SourceLocation" {
+            names = {"file", "line", "column"}
+            field_types = {"string", "i64", "i64"}
+        }
+        is "ExecResult" {
+            names = {"exit_code", "_gray_stdout", "_gray_stderr", "signal"}
+            field_types = {"i64", "string", "string", "i64"}
+        }
+        is "FileInfo" {
+            names = {"size", "mode", "mod_time", "is_dir", "is_file", "is_symlink"}
+            field_types = {"i64", "i64", "i64", "bool", "bool", "bool"}
+        }
+        is "HttpRequest" {
+            names = {"method", "path", "body", "query", "headers", "params"}
+            field_types = {"string", "string", "string", "map[string:string]", "map[string:string]", "map[string:string]"}
+        }
+        is "HttpResponse" {
+            names = {"status", "body", "headers"}
+            field_types = {"i64", "string", "map[string:string]"}
+        }
+        is "UUID" {
+            names = {"value"}
+            field_types = {"string"}
+        }
+        default {}
+    }
+    return names, field_types
+}
+
+// The members of a handle type, read through the runtime accessors
+// gray_member_<Type>_<member>. A program's own struct of the same name has none.
+fn handle_members(generator ^CodeGen, type_name string) -> ([string], [string]) {
+    mut names [string] = {}
+    mut member_types [string] = {}
+    if maps.contains_key(generator^.structs, type_name) { return names, member_types }
+    when type_name {
+        is "Builder" {
+            names = {"value"}
+            member_types = {"string"}
+        }
+        is "Channel" {
+            names = {"capacity", "count", "is_closed"}
+            member_types = {"i64", "i64", "bool"}
+        }
+        is "Thread" {
+            names = {"is_alive"}
+            member_types = {"bool"}
+        }
+        is "Arena" {
+            names = {"size", "used", "is_destroyed"}
+            member_types = {"i64", "i64", "bool"}
+        }
+        is "Database" {
+            names = {"path", "is_open"}
+            member_types = {"string", "bool"}
+        }
+        is "Router" {
+            names = {"route_count", "middleware_count", "cors_origin"}
+            member_types = {"i64", "i64", "string"}
+        }
+        is "Socket" {
+            names = {"remote_host", "remote_port", "is_open"}
+            member_types = {"string", "i64", "bool"}
+        }
+        is "Listener" {
+            names = {"host", "port", "is_open"}
+            member_types = {"string", "i64", "bool"}
+        }
+        default {}
+    }
+    return names, member_types
+}
+
+// The runtime handle types.
 fn is_handle_type(type_name string) -> bool {
     return arrays.contains({"Builder", "Channel", "Mutex", "SpinLock", "Thread", "Database", "Router", "Socket", "Listener", "Arena"}, type_name)
 }
@@ -2318,12 +2413,15 @@ fn is_handle_type(type_name string) -> bool {
 // C statements writing `value` (a C expression of Grayscale type `type_name`)
 // to `stream`.
 fn value_print(generator ^CodeGen, value string, written_name string, stream string, in_container bool) -> string {
-    type_name = eff(generator, written_name)
+    mut type_name = eff(generator, written_name)
+    // A struct field keeps the spelling it was declared with, so `sync.Mutex` arrives qualified
+    bare_name = unqualified_type_name(type_name)
+    if !maps.contains_key(generator^.structs, type_name) && is_handle_type(bare_name) { type_name = bare_name }
     if type_name == "" || type_name == "unknown" { return "gray_out_printf(${stream}, \"%lld\", (long long)(${value}));\n" }
     if is_wide_name(type_name) {
         return "{ GrayString _bs = ${wide_prefix(type_name)}_to_string(gray_default_arena, ${value}); gray_out_printf(${stream}, \"%.*s\", (int)_bs.len, _bs.data); }\n"
     }
-    if type_name == "string" {
+    if type_name == "string" || is_string_enum(generator, type_name) {
         if in_container { return "gray_out_printf(${stream}, \"\\\"%.*s\\\"\", (int)(${value}).len, (${value}).data);\n" }
         return "gray_out_printf(${stream}, \"%.*s\", (int)(${value}).len, (${value}).data);\n"
     }
@@ -2336,11 +2434,10 @@ fn value_print(generator ^CodeGen, value string, written_name string, stream str
         return "{ ${convert} gray_out_write(_cs.data, 1, (size_t)_cs.len, ${stream}); }\n"
     }
     if type_name == "nil" { return "gray_out_printf(${stream}, \"nil\");\n" }
-    if is_string_enum(generator, type_name) { return "gray_out_printf(${stream}, \"%.*s\", (int)(${value}).len, (${value}).data);\n" }
     if is_error_code_type(generator, type_name) { return "gray_out_printf(${stream}, \"%s\", gray_error_code_name((int64_t)(${value})));\n" }
     if type_name == "Error" {
         id = next_id(generator)
-        return "{ GrayError *_pe${id} = (${value}); if (_pe${id}) gray_out_printf(${stream}, \"%.*s\", (int)_pe${id}->msg.len, _pe${id}->msg.data); else gray_out_printf(${stream}, \"nil\"); }\n"
+        return "{ GrayError *_pe${id} = (${value}); if (_pe${id}) gray_out_printf(${stream}, \"Error{code: %s, msg: \\\"%.*s\\\"}\", gray_error_code_name(_pe${id}->code), (int)_pe${id}->msg.len, _pe${id}->msg.data); else gray_out_printf(${stream}, \"nil\"); }\n"
     }
     if is_float_name(type_name) {
         bits = F64_BITS
@@ -2353,7 +2450,8 @@ fn value_print(generator ^CodeGen, value string, written_name string, stream str
     if strings.starts_with(type_name, "^") {
         return "if ((${value}) == NULL) {\ngray_out_printf(${stream}, \"nil\");\n} else {\ngray_out_printf(${stream}, \"0x%\" PRIxPTR, (uintptr_t)(${value}));\n}\n"
     }
-    if maps.contains_key(generator^.structs, type_name) || type_name == "SourceLocation" || type_name == "UUID" || is_handle_type(type_name) { return struct_print(generator, value, type_name, stream) }
+    if maps.contains_key(generator^.structs, type_name) || compiler_struct_name(type_name) != "" { return struct_print(generator, value, type_name, stream) }
+    if is_handle_type(type_name) { return handle_print(generator, value, type_name, stream) }
     return "gray_out_printf(${stream}, \"%lld\", (long long)(${value}));\n"
 }
 
@@ -2390,14 +2488,14 @@ fn struct_print(generator ^CodeGen, value string, type_name string, stream strin
             arrays.append(names, declared.name)
             arrays.append(field_types, declared.type_name)
         }
-    } or type_name == "SourceLocation" {
-        names = {"file", "line", "column"}
-        field_types = {"string", "i64", "i64"}
-    } or type_name == "Builder" {
-        _ = arrays.remove_last(generator^.printing)
-        return "gray_out_printf(${stream}, \"Builder{\\\"%.*s\\\"}\", (${value}) ? (int)(${value})->len : 0, (${value}) ? (${value})->data : \"\");\n"
+    } or compiler_struct_name(type_name) != "" {
+        builtin_names, builtin_types = compiler_struct_fields(compiler_struct_name(type_name))
+        names = builtin_names
+        field_types = builtin_types
     }
-    mut text = "gray_out_printf(${stream}, \"${display_type_name(generator, type_name)}{\");\n"
+    mut shown_type = display_type_name(generator, type_name)
+    if !maps.contains_key(generator^.structs, type_name) && compiler_struct_name(type_name) != "" { shown_type = compiler_struct_name(type_name) }
+    mut text = "gray_out_printf(${stream}, \"${shown_type}{\");\n"
     for i in range(0, len(names)) {
         if i > 0 { text = "${text}gray_out_printf(${stream}, \", \");\n" }
         // a field named like a C keyword is spelled `_gray_NAME` in C and printed by its own name
@@ -2409,7 +2507,22 @@ fn struct_print(generator ^CodeGen, value string, type_name string, stream strin
     return "${text}gray_out_printf(${stream}, \"}\");\n"
 }
 
-// A print of a struct, array, map or pointer: a block that evaluates the
+// A handle prints its members, or its address when it has none.
+fn handle_print(generator ^CodeGen, value string, type_name string, stream string) -> string {
+    names, member_types = handle_members(generator, type_name)
+    mut text = "gray_out_printf(${stream}, \"${type_name}{\");\n"
+    if len(names) == 0 {
+        id = next_print_id(generator)
+        text = "${text}{ void *_gray_pa${id} = gray_member_${type_name}_address(${value}); if (_gray_pa${id}) gray_out_printf(${stream}, \"0x%\" PRIxPTR, (uintptr_t)_gray_pa${id}); else gray_out_printf(${stream}, \"nil\"); }\n"
+    }
+    for i in range(0, len(names)) {
+        if i > 0 { text = "${text}gray_out_printf(${stream}, \", \");\n" }
+        text = "${text}gray_out_printf(${stream}, \"${names[i]}: \");\n${value_print(generator, "gray_member_${type_name}_${names[i]}(${value})", member_types[i], stream, true)}"
+    }
+    return "${text}gray_out_printf(${stream}, \"}\");\n"
+}
+
+// A print of a struct, array, map, pointer or Error: a block that evaluates the
 // argument once and writes it to the stream.
 fn composite_print(generator ^CodeGen, variant string, arg ^ast.AstNode) -> string {
     type_name = expr_type(generator, arg)
@@ -2447,10 +2560,8 @@ fn indent_print_block(generator ^CodeGen, text string, extra_level i64) -> strin
 
 // The runtime print function for a value of this type.
 fn print_call(generator ^CodeGen, variant string, argument string, type_name string) -> string {
-    if type_name == "Error" { return "gray_builtin_${variant}_str((${argument}) ? (${argument})->msg : gray_string_lit(\"nil\"))" }
     if is_error_code_type(generator, type_name) { return "gray_builtin_${variant}_str(gray_string_lit(gray_error_code_name((int64_t)(${argument}))))" }
     if is_string_enum(generator, type_name) { return "gray_builtin_${variant}_str(${argument})" }
-    if type_name == "UUID" { return "gray_builtin_${variant}_str(gray_string_lit(\"UUID{}\"))" }
     if is_wide_name(type_name) { return "gray_builtin_${variant}_str(${wide_prefix(type_name)}_to_string(gray_default_arena, ${argument}))" }
     if type_name == "string" { return "gray_builtin_${variant}_str(${argument})" }
     if type_name == "bool" { return "gray_builtin_${variant}_bool(${argument})" }
@@ -2634,7 +2745,8 @@ fn gen_declared_call(generator ^CodeGen, node ^ast.AstNode, name string, argumen
         if i < len(declared_params) && declared_params[i].is_mutable {
             if arguments[i]^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.ref_params, arguments[i]^.label^.value) {
                 arrays.append(pieces, arguments[i]^.label^.value)
-            } or strings.starts_with(expr_type(generator, arguments[i]), "^") {
+            } or strings.starts_with(expr_type(generator, arguments[i]), "^") && !strings.starts_with(eff(generator, ast.generic_bindings_substitute(callee_bindings, declared_params[i].type_name)), "^") {
+                // a pointer passed to a & value parameter already is the address
                 arrays.append(pieces, gen_expr(generator, arguments[i]))
             } or arguments[i]^.kind == ast.NodeKind.POSTFIX_EXPR && arguments[i]^.postfix^.op == token.TokenKind.CARET {
                 // &(p^) is p
@@ -2813,7 +2925,7 @@ fn gen_call(generator ^CodeGen, node ^ast.AstNode) -> string {
             if len(arguments) == 0 && name == "println" { return "putchar('\\n')" }
             if len(arguments) == 0 { return "fputc('\\n', stderr)" }
             if arguments[0]^.kind == ast.NodeKind.NIL_VALUE { return "gray_builtin_${name}_str(gray_string_lit(\"nil\"))" }
-            if (is_composite_print_type(generator, expr_type(generator, arguments[0])) || expr_type(generator, arguments[0]) == "UUID") && !maps.contains_key(generator^.enums, expr_type(generator, arguments[0])) {
+            if is_composite_print_type(generator, expr_type(generator, arguments[0])) && !maps.contains_key(generator^.enums, expr_type(generator, arguments[0])) {
                 return composite_print(generator, name, arguments[0])
             }
             return print_call(generator, name, gen_expr(generator, arguments[0]), expr_type(generator, arguments[0]))
@@ -4242,6 +4354,20 @@ fn gen_assign(generator ^CodeGen, node ^ast.AstNode) {
         member_checks = enclosing_iteration_checks(generator, node, data^.target)
         if member_checks != "" { emit_line_prefix(generator, member_checks) }
     }
+    if gen_builder_value_assignment(generator, node) { return }
+    // A member of an Error. The value is worked out before the Error is created, and a message
+    // is copied to the heap arena, which outlives every scope the Error may be in.
+    if data^.target^.kind == ast.NodeKind.MEMBER_EXPR && data^.target^.member^.is_error_write {
+        if data^.target^.member^.member == "code" {
+            emit_line(generator, "${gen_expr(generator, data^.target)} ${assign_operator_text(data^.op)} ${gen_expr(generator, data^.value)};")
+            return
+        }
+        stored = gen_expr(generator, data^.value)
+        mut combined = "gray_string_new(gray_heap_arena, _ev.data, _ev.len)"
+        if data^.op == token.TokenKind.PLUS_ASSIGN { combined = "gray_string_concat(gray_heap_arena, *_et, _ev)" }
+        emit_line(generator, "{ GrayString _ev = ${stored}; GrayString *_et = &(${gen_expr(generator, data^.target)}); *_et = ${combined}; }")
+        return
+    }
     if data^.target^.kind == ast.NodeKind.INDEX_EXPR && is_array_type(expr_type(generator, data^.target^.index_data^.left)) {
         element_left = data^.target^.index_data^.left
         element_checks = enclosing_iteration_checks(generator, node, element_left)
@@ -4333,6 +4459,33 @@ fn gen_assign(generator ^CodeGen, node ^ast.AstNode) {
         is token.TokenKind.PERCENT_ASSIGN { emit_line(generator, "${target} = ${compound_value(generator, node, target, value, token.TokenKind.PERCENT)};") }
         default { emit_line(generator, "${target} = ${value};") }
     }
+}
+
+// `builder.value = text` replaces the builder's contents and `+=` appends to them.
+// False when the target is not a Builder's value.
+fn gen_builder_value_assignment(generator ^CodeGen, node ^ast.AstNode) -> bool {
+    data = node^.assign
+    if data^.target^.kind != ast.NodeKind.MEMBER_EXPR || data^.target^.member^.member != "value" { return false }
+    object = data^.target^.member^.object
+    object_type = expr_type(generator, object)
+    is_through_pointer = strings.starts_with(object_type, "^")
+    mut handle_name = object_type
+    if is_through_pointer { handle_name = strings.slice(object_type, 1, len(object_type)) }
+    handle_name = unqualified_type_name(handle_name)
+    handle_names, _ = handle_members(generator, handle_name)
+    if handle_name != "Builder" || !arrays.contains(handle_names, "value") { return false }
+    mut handle = gen_expr(generator, object)
+    if is_through_pointer && !is_deref(object) {
+        if object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.raw_names, object^.label^.value) {
+            handle = "*${handle}"
+        } otherwise {
+            handle = deref_text(generator, handle, object_type, node)
+        }
+    }
+    mut clear_text = "gray_strings_builder_clear(_bw); "
+    if data^.op == token.TokenKind.PLUS_ASSIGN { clear_text = "" }
+    emit_line(generator, "{ GrayStringsBuilder *_bw = ${handle}; GrayString _bv = ${gen_expr(generator, data^.value)}; if (!_bw) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0080\", \"nil pointer dereference\"); } ${clear_text}gray_strings_builder_append(_bw, _bv); }")
+    return true
 }
 
 // The C operator of an assignment.
@@ -5102,36 +5255,25 @@ fn ensure_cleanup(generator ^CodeGen) -> string {
 }
 
 fn gen_if(generator ^CodeGen, node ^ast.AstNode) {
-    // An if that allocates nothing has no temporaries to free and opens no scope. Otherwise its
-    // branches free their temporaries on exit: nested inside a loop or another scope the enclosing
-    // scratch arena is only watermarked; a top-level if keeps a private arena of its own, since it
-    // shares its arena with the outer one that escaping writes go to.
+    // A top-level if that allocates runs in a private arena, so its branches free their temporaries
+    // on exit. A nested if opens no scope: rewinding the enclosing arena would also free whatever a
+    // container declared there grew into during the branch, and the enclosing scope frees the
+    // temporaries.
     id = next_id(generator)
-    is_scoped = !current_function_uses_caller_arena(generator) && !statement_allocation_free(generator, node)
-    is_watermark = is_scoped && generator^.loop_scope_depth > 0
-    mut outer_declaration = ""
-    if is_scoped && generator^.loop_scope_depth == 0 { outer_declaration = "GrayArena *_gray_outer_arena = gray_default_arena; " }
-    if !is_scoped {
-        emit_line(generator, "{ ")
-    } or is_watermark {
-        emit_line(generator, "{ ${outer_declaration}GrayScopeMark _if_mark_${id} = gray_scope_save(gray_default_arena);")
-    } otherwise {
-        emit_line(generator, "{ ${outer_declaration}GrayArena *_if_arena_${id} = gray_capped_arena_create(4096); GrayArena *_if_saved_${id} = gray_default_arena; gray_default_arena = _if_arena_${id};")
-    }
+    is_scoped = !current_function_uses_caller_arena(generator) && generator^.loop_scope_depth == 0 && !statement_allocation_free(generator, node)
     if is_scoped {
+        emit_line(generator, "{ GrayArena *_gray_outer_arena = gray_default_arena; GrayArena *_if_arena_${id} = gray_capped_arena_create(4096); GrayArena *_if_saved_${id} = gray_default_arena; gray_default_arena = _if_arena_${id};")
         generator^.loop_scope_depth = generator^.loop_scope_depth + 1
-        if !is_watermark { scope_arena_push(generator, "_if_arena_${id}", "_if_saved_${id}") }
+        scope_arena_push(generator, "_if_arena_${id}", "_if_saved_${id}")
+    } otherwise {
+        emit_line(generator, "{ ")
     }
     gen_if_chain(generator, node)
     mut closing = ""
     if is_scoped {
         generator^.loop_scope_depth = generator^.loop_scope_depth - 1
-        if is_watermark {
-            closing = "gray_scope_restore(gray_default_arena, _if_mark_${id}); "
-        } otherwise {
-            scope_arena_pop(generator)
-            closing = "gray_default_arena = _if_saved_${id}; gray_arena_destroy(_if_arena_${id}, __FILE__, __LINE__); free(_if_arena_${id}); "
-        }
+        scope_arena_pop(generator)
+        closing = "gray_default_arena = _if_saved_${id}; gray_arena_destroy(_if_arena_${id}, __FILE__, __LINE__); free(_if_arena_${id}); "
     }
     emit_line(generator, "${closing}}")
 }

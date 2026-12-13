@@ -8,7 +8,7 @@
  * Licensed under the MIT License. See LICENSE for details.
  */
 
-import @strings, @arrays, @strconv
+import @strings
 
 const RELEASE_TAG_PREFIX string = "grayscale-"
 const EXPERIMENTAL_TAG_PREFIX string = "experimental-"
@@ -19,22 +19,41 @@ do is_release_tag(tag string) -> bool {
     return strings.starts_with(tag, RELEASE_TAG_PREFIX) || strings.starts_with(tag, EXPERIMENTAL_TAG_PREFIX)
 }
 
+// is_build_argument reports whether text names a build, such as "build8".
+do is_build_argument(text string) -> bool {
+    return strings.starts_with(text, "build") && is_digit_text(strings.remove_prefix(text, "build"))
+}
+
+// build_number is the build number of an experimental release tag.
+do build_number(tag string) -> (i64, bool) {
+    marker string = "-build"
+    cut i64 = strings.last_index_of(tag, marker)
+    if !strings.starts_with(tag, EXPERIMENTAL_TAG_PREFIX) || cut < 0 {
+        return 0, false
+    }
+    digits string = strings.slice(tag, cut + len(marker), len(tag))
+    if !is_digit_text(digits) {
+        return 0, false
+    }
+    number, _ = scan_integer(digits)
+    return number, true
+}
+
 // VersionInfo holds the derived pieces of the version string baked in at
 // build time.
 const VersionInfo struct {
-    display string         // e.g. "v3.0.0-alpha.6", the git-describe trailer stripped
-    channel string         // "stable", "pre-release", "experimental" or "dev"
+    display string         // e.g. "v0.13.0", the git-describe trailer stripped
+    channel string         // "stable", "experimental" or "dev"
     commit string          // git short hash, empty if not a dev build
     commits_ahead i64      // commits past the base tag
     dirty bool             // the working tree was dirty at build time
 }
 
-// Semver is a version split into its numeric parts and its pre-release label.
+// Semver is a version split into its numeric parts.
 const Semver struct {
     major i64
     minor i64
     patch i64
-    pre string             // empty for a stable version
 }
 
 // GitDescribe is a "-4-g0cbcb58" or "-4-g0cbcb58-dirty" trailer, as `git
@@ -101,9 +120,8 @@ do find_git_describe(text string) -> (GitDescribe, bool) {
     return GitDescribe{start: start, commits_ahead: commits_ahead, commit: commit, dirty: dirty}, true
 }
 
-// scan_integer reads the integer a text starts with, as fmt.Sscanf("%d")
-// does: an optional sign and digits, stopping at the first other character.
-// ok is false when the text does not start with an integer.
+// scan_integer reads the integer a text starts with: an optional sign and
+// digits, stopping at the first other character. ok is false when the text does not start with an integer.
 do scan_integer(text string) -> (i64, bool) {
     mut index i64 = 0
     mut negative bool = false
@@ -135,49 +153,31 @@ do version_info(version string) -> VersionInfo {
         info.commit = describe.commit
         info.dirty = describe.dirty
         info.display = strings.slice(version, 0, describe.start)
+    } or strings.ends_with(version, "-dirty") {
+        info.dirty = true
+        info.display = strings.remove_suffix(version, "-dirty")
     }
-    semver Semver = parse_semver(info.display)
     if version == "dev" {
         info.channel = "dev"
-    } or info.commit != "" {
+    } or info.commit != "" || info.dirty {
         info.channel = "dev"
     } or strings.starts_with(info.display, EXPERIMENTAL_TAG_PREFIX) {
         info.channel = "experimental"
-    } or semver.pre != "" {
-        info.channel = "pre-release"
     } otherwise {
         info.channel = "stable"
     }
     return info
 }
 
-// parse_semver parses a version like "v3.0.0-beta.2" or "0.16.10" into its
-// numeric parts and its raw pre-release label (empty for stable). Build
-// metadata after '+' is dropped. A git-describe trailer on the label is
-// stripped back to the real identifier so a local build orders correctly
-// against upstream tags.
+// parse_semver parses a version like "grayscale-v0.13.0" or "0.16.10" into its
+// numeric parts. Anything after a part's digits, such as build metadata or a
+// git-describe trailer, is ignored.
 do parse_semver(version string) -> Semver {
     mut rest string = strings.remove_prefix(version, RELEASE_TAG_PREFIX)
     rest = strings.remove_prefix(rest, "v")
-    plus_index i64 = strings.index_of(rest, "+")
-    if plus_index != -1 {
-        rest = strings.slice(rest, 0, plus_index)
-    }
 
-    mut base string = rest
-    mut pre string = ""
-    dash_index i64 = strings.index_of(rest, "-")
-    if dash_index != -1 {
-        base = strings.slice(rest, 0, dash_index)
-        pre = strings.slice(rest, dash_index + 1, len(rest))
-        describe, found = find_git_describe(pre)
-        if found {
-            pre = strings.slice(pre, 0, describe.start)
-        }
-    }
-
-    parts [string] = strings.split(base, ".")
-    mut semver Semver = Semver{major: 0, minor: 0, patch: 0, pre: pre}
+    parts [string] = strings.split(rest, ".")
+    mut semver Semver = Semver{major: 0, minor: 0, patch: 0}
     if len(parts) >= 1 {
         number, _ = scan_integer(parts[0])
         semver.major = number
@@ -204,51 +204,8 @@ do compare_numbers(first i64, second i64) -> i64 {
     return 0
 }
 
-// is_canonical_number reports whether an identifier is a number as the
-// language prints it: no sign, no leading zeros.
-do is_canonical_number(text string) -> bool {
-    number, ok = scan_integer(text)
-    return ok && strconv.from_i64(number) == text
-}
-
-// compare_pre_identifiers compares two dot-separated pre-release label lists
-// by SemVer 2.0 rule 11.4: numeric identifiers compare numerically,
-// alphanumerics compare as ASCII, numeric is lower than alphanumeric, and a
-// shorter list with equal leading fields is lower. It returns -1, 0 or 1.
-do compare_pre_identifiers(first string, second string) -> i64 {
-    first_ids [string] = strings.split(first, ".")
-    second_ids [string] = strings.split(second, ".")
-    mut shared i64 = len(first_ids)
-    if len(second_ids) < shared {
-        shared = len(second_ids)
-    }
-    for index in range(0, shared) {
-        first_is_number bool = is_canonical_number(first_ids[index])
-        second_is_number bool = is_canonical_number(second_ids[index])
-        if first_is_number && second_is_number {
-            first_number, _ = scan_integer(first_ids[index])
-            second_number, _ = scan_integer(second_ids[index])
-            if first_number != second_number {
-                return compare_numbers(first_number, second_number)
-            }
-            continue
-        }
-        if first_is_number != second_is_number {
-            if first_is_number {
-                return -1
-            }
-            return 1
-        }
-        if first_ids[index] != second_ids[index] {
-            return strings.compare(first_ids[index], second_ids[index])
-        }
-    }
-    return compare_numbers(len(first_ids), len(second_ids))
-}
-
 // compare_semver compares two versions: -1 if first is lower, 0 if equal, 1 if
-// higher. A version without a pre-release label is higher than the same
-// version with one, and labels compare field by field.
+// higher.
 do compare_semver(first string, second string) -> i64 {
     left Semver = parse_semver(first)
     right Semver = parse_semver(second)
@@ -258,19 +215,7 @@ do compare_semver(first string, second string) -> i64 {
     if left.minor != right.minor {
         return compare_numbers(left.minor, right.minor)
     }
-    if left.patch != right.patch {
-        return compare_numbers(left.patch, right.patch)
-    }
-    if left.pre == "" && right.pre == "" {
-        return 0
-    }
-    if left.pre == "" {
-        return 1
-    }
-    if right.pre == "" {
-        return -1
-    }
-    return compare_pre_identifiers(left.pre, right.pre)
+    return compare_numbers(left.patch, right.patch)
 }
 
 // compare_release_versions orders two release tags. Experimental builds carry a
@@ -287,7 +232,7 @@ do compare_release_versions(first string, second string) -> i64 {
 }
 
 // is_newer_version reports whether remote is higher than local by SemVer
-// precedence, pre-release labels included.
+// precedence.
 do is_newer_version(local string, remote string) -> bool {
     return compare_release_versions(remote, local) > 0
 }

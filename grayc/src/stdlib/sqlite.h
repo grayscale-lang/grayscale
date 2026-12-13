@@ -99,8 +99,22 @@
  *@end
  */
 
+/*@man Database
+ *@module sqlite
+ *@group Types
+ *@kind type
+ *@field path string
+ *@field is_open bool
+ *@desc A database handle. path is what open() was given and is_open is false once it is closed. Members are read-only.
+ *@example
+ *   import @sqlite
+ *   mut db, err = sqlite.open(":memory:")
+ *   println(db.path)
+ *@end
+ */
 typedef struct {
     void *handle; /* sqlite3* */
+    GrayString path; /* as given to sqlite.open() */
 } GraySqlite;
 
 /* sqlite.open(path) — open or create database */
@@ -108,6 +122,10 @@ GraySqlite *gray_sqlite_open(GrayArena *arena, GrayString path);
 
 /* sqlite.close(db) — close database */
 void gray_sqlite_close(GraySqlite *database);
+
+/* Members of a Database value, read by generated code. */
+GrayString gray_member_Database_path(GraySqlite *database);
+bool gray_member_Database_is_open(GraySqlite *database);
 
 /* sqlite.query(db, sql) — execute query, return array of maps */
 

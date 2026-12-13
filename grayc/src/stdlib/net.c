@@ -600,3 +600,42 @@ GrayResult_string gray_net_resolve_result(GrayArena *arena, GrayString hostname)
     }
     return result;
 }
+
+/* The address of one end of an open socket; false for a closed handle. */
+static bool net_address(GraySocket sock, bool is_peer, struct sockaddr_in *address) {
+    int file_descriptor;
+    memset(address, 0, sizeof(*address));
+    if (!net_acquire(sock, &file_descriptor)) return false;
+    gray_socklen_t length = sizeof(*address);
+    int result = is_peer ? getpeername(file_descriptor, (struct sockaddr *)address, &length)
+                         : getsockname(file_descriptor, (struct sockaddr *)address, &length);
+    bool closed = net_release(sock);
+    return result == 0 && !closed;
+}
+
+static GrayString net_address_host(GraySocket sock, bool is_peer) {
+    struct sockaddr_in address;
+    char ip_buffer[INET_ADDRSTRLEN] = "";
+    if (net_address(sock, is_peer, &address))
+        inet_ntop(AF_INET, &address.sin_addr, ip_buffer, sizeof(ip_buffer));
+    return gray_string_new(gray_default_arena, ip_buffer, (int32_t)strlen(ip_buffer));
+}
+
+static int64_t net_address_port(GraySocket sock, bool is_peer) {
+    struct sockaddr_in address;
+    return net_address(sock, is_peer, &address) ? (int64_t)ntohs(address.sin_port) : 0;
+}
+
+static bool net_is_open(GraySocket sock) {
+    pthread_mutex_lock(&net_table_lock);
+    bool open = net_slot_of(sock.id) != NULL;
+    pthread_mutex_unlock(&net_table_lock);
+    return open;
+}
+
+GrayString gray_member_Socket_remote_host(GraySocket sock) { return net_address_host(sock, true); }
+int64_t gray_member_Socket_remote_port(GraySocket sock) { return net_address_port(sock, true); }
+bool gray_member_Socket_is_open(GraySocket sock) { return net_is_open(sock); }
+GrayString gray_member_Listener_host(GraySocket listener) { return net_address_host(listener, false); }
+int64_t gray_member_Listener_port(GraySocket listener) { return net_address_port(listener, false); }
+bool gray_member_Listener_is_open(GraySocket listener) { return net_is_open(listener); }

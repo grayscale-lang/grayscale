@@ -7,7 +7,7 @@ do main() {
         exit(1)
     }
 
-    if string(err) != "${err}" {
+    if string(err) != "${err.msg}" {
         println("FAIL: string(err) and interpolation disagree")
         exit(1)
     }

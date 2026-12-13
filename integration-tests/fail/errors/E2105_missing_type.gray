@@ -1,0 +1,12 @@
+/*
+ * Error Test: E2105 - a struct field with no type on the line of its name
+ */
+// expect-error: E2105
+
+const Foo struct {
+    name, age
+    location string
+}
+
+do main() {
+}

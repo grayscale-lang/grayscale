@@ -738,3 +738,16 @@ GrayHttpResponse gray_server_html(GrayArena *arena, int64_t status, GrayString b
 GrayHttpResponse gray_server_redirect(GrayArena *arena, int64_t status, GrayString location) {
     return response_with_header(arena, status, gray_string_lit(""), "Location", location);
 }
+
+int64_t gray_member_Router_route_count(GrayRouter router) {
+    return router.count;
+}
+
+int64_t gray_member_Router_middleware_count(GrayRouter router) {
+    return router.middleware_count;
+}
+
+GrayString gray_member_Router_cors_origin(GrayRouter router) {
+    const char *origin = router.cors_origin ? router.cors_origin : "";
+    return gray_string_new(gray_default_arena, origin, (int32_t)strlen(origin));
+}

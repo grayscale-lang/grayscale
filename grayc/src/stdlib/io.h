@@ -179,7 +179,7 @@ bool gray_io_is_directory(GrayString path);
  *@field is_dir bool
  *@field is_file bool
  *@field is_symlink bool
- *@desc The metadata returned by stat: size in bytes, permission bits, modification time in seconds since the Unix epoch, and the entry type. FileInfo is reserved as a type name while io is imported.
+ *@desc The metadata returned by stat: size in bytes, permission bits, modification time in seconds since the Unix epoch, and the entry type. FileInfo is reserved as a type name while io is imported. Members are read-only.
  *@example
  *   import @io
  *   mut info, err = io.stat("data.txt")

@@ -107,7 +107,9 @@
     GRAY_ERROR("E2100", "syntax", "%d names but %d values in declaration; give one value per name, or a single value for all of them") \
     GRAY_ERROR("E2101", "syntax", "a declaration with a list of values takes one shared type after the last name; per-name types are not supported") \
     GRAY_ERROR("E2102", "syntax", "'or_default' needs a binding to substitute into; write 'mut value = call() or_default fallback'") \
-    GRAY_ERROR("E2103", "syntax", "a label can only be placed before a loop; '%s' is followed by something that is not 'for', 'for_each', 'as_long_as' or 'loop'")
+    GRAY_ERROR("E2103", "syntax", "a label can only be placed before a loop; '%s' is followed by something that is not 'for', 'for_each', 'as_long_as' or 'loop'") \
+    GRAY_ERROR("E2104", "syntax", "statements on the same line must be separated by ';'; add ';' between them or start the next statement on a new line") \
+    GRAY_ERROR("E2105", "syntax", "expected a type; write it on the same line, after the name, and separate names that share a type with ','")
 
 /* --- E3xxx: Type Problems (Typechecker) --- */
 #define GRAY_TYPE_ERRORS \
@@ -307,7 +309,9 @@
     GRAY_ERROR("E3214", "types", "-define:%s: '%s' is not a valid %s value") \
     GRAY_ERROR("E3215", "types", "'distinct alias %s' must target a primitive type (an integer, f32, f64, bool, char, or string), not '%s'") \
     GRAY_ERROR("E3216", "safety", "cannot pass a string to '%s'; the C function keeps the pointer past the string's scope. Pass to_c_string(...) instead") \
-    GRAY_ERROR("E3217", "types", "'%s' nests types more than %d levels deep")
+    GRAY_ERROR("E3217", "types", "'%s' nests types more than %d levels deep") \
+    GRAY_ERROR("E3218", "types", "variable '%s' needs a type or a value") \
+    GRAY_ERROR("E3219", "types", "member '%s' of '%s' is read-only")
 
 /* --- E4xxx: Name Problems (References) --- */
 #define GRAY_REFERENCE_ERRORS \
@@ -641,7 +645,8 @@
     GRAY_WARNING("W3003", "safety", "fixed-size array %s initialized with only %d of %d elements; remaining will be zero-valued") \
     GRAY_WARNING("W3005", "safety", "when statement matches on enum values without #strict and no default; exhaustiveness is not checked") \
     GRAY_WARNING("W3006", "safety", "empty default branch in when statement; unmatched values are silently ignored") \
-    GRAY_WARNING("W3007", "deprecation", "%s '%s' is deprecated")
+    GRAY_WARNING("W3007", "deprecation", "%s '%s' is deprecated") \
+    GRAY_WARNING("W3008", "safety", "value of strings.Builder set directly; use strings.builder_clear and strings.builder_append")
 
 /* Look up the canonical message for a code like "E3050" or "W2001".
  * Returns NULL if the code is unknown. The returned pointer is a

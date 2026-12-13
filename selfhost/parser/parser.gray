@@ -115,6 +115,9 @@ const Parser struct {
     lex ^lexer.Lexer
     cur_token token.Token
     peek_token token.Token
+    // Where the token before cur_token was, and the column just past it
+    prev_line i64
+    prev_end_col i64
     file string
     depth i64
     no_struct_literal bool
@@ -133,6 +136,8 @@ const ParserSnapshot struct {
     lex_col i64
     cur_tok token.Token
     peek_tok token.Token
+    prev_line i64
+    prev_end_col i64
 }
 
 // --- Constructor ---
@@ -158,6 +163,8 @@ fn parser_create(source_lexer ^lexer.Lexer, file string) -> ^Parser {
 fn advance(parser ^Parser) {
     // Force deep-copy literals when moving between pointer-accessed fields
     // to work around an arena inheritance bug
+    parser^.prev_line = parser^.cur_token.line
+    parser^.prev_end_col = parser^.cur_token.col + len(parser^.cur_token.literal)
     prev token.Token = parser^.peek_token
     prev.literal = fmt.sprintf("%s", {prev.literal})
     parser^.cur_token = prev
@@ -307,7 +314,9 @@ fn save_snapshot(parser ^Parser) -> ParserSnapshot {
         lex_line: parser^.lex^.line,
         lex_col: parser^.lex^.col,
         cur_tok: parser^.cur_token,
-        peek_tok: parser^.peek_token
+        peek_tok: parser^.peek_token,
+        prev_line: parser^.prev_line,
+        prev_end_col: parser^.prev_end_col
     }
 }
 
@@ -319,6 +328,8 @@ fn restore_snapshot(parser ^Parser, snap ParserSnapshot) {
     parser^.lex^.col = snap.lex_col
     parser^.cur_token = snap.cur_tok
     parser^.peek_token = snap.peek_tok
+    parser^.prev_line = snap.prev_line
+    parser^.prev_end_col = snap.prev_end_col
 }
 
 // --- Type parsing ---
@@ -342,16 +353,37 @@ fn reject_generic_type(parser ^Parser) -> string {
     return "generic"
 }
 
+// A type is expected and there is none. It is reported at the current token, or
+// just after the previous one when the current token is on a later line.
+#[discard]
+fn report_missing_type(parser ^Parser) -> string {
+    mut line i64 = parser^.cur_token.line
+    mut col i64 = parser^.cur_token.col
+    if line != parser^.prev_line {
+        line = parser^.prev_line
+        col = parser^.prev_end_col
+    }
+    report_at(parser, "E2105", line, col)
+    return TYPE_FAILED
+}
+
+// Whether the current token is a word, or one the lexer already reported.
+fn current_can_name_type(parser ^Parser) -> bool {
+    return cur_is(parser, token.TokenKind.IDENT) || cur_is(parser, token.TokenKind.ILLEGAL) || is_keyword_token(parser^.cur_token.kind)
+}
+
 // A type name: simple (i64, Person) or qualified (models.Task). The qualifier
 // stays attached as written; it is resolved against the symbol table later.
 fn read_type_name(parser ^Parser) -> string {
     if cur_is(parser, token.TokenKind.GENERIC) {
         return reject_generic_type(parser)
     }
+    if !current_can_name_type(parser) { return report_missing_type(parser) }
     name string = parser^.cur_token.literal
     if peek_is(parser, token.TokenKind.DOT) {
         advance(parser)
         advance(parser)
+        if !current_can_name_type(parser) { return report_missing_type(parser) }
         return fmt.sprintf("%s.%s", {name, parser^.cur_token.literal})
     }
     return name
@@ -389,6 +421,7 @@ fn parse_bracketed_type(parser ^Parser) -> string {
         // The size may be a const of another module, written module.NAME
         mut size_text string = parser^.cur_token.literal
         if cur_is(parser, token.TokenKind.IDENT) { size_text = read_type_name(parser) }
+        if size_text == TYPE_FAILED { return TYPE_FAILED }
         if !expect_peek(parser, token.TokenKind.RBRACKET) { return TYPE_FAILED }
         return fmt.sprintf("[%s,%s]", {element_type, size_text})
     }
@@ -443,6 +476,7 @@ fn parse_complex_type_unbounded(parser ^Parser) -> string {
         advance(parser)
         advance(parser)
         key_type string = read_type_name(parser)
+        if key_type == TYPE_FAILED { return TYPE_FAILED }
         if !expect_peek(parser, token.TokenKind.COLON) { return TYPE_FAILED }
         advance(parser)
         if reject_typed_func_element(parser) { return TYPE_FAILED }
@@ -1398,6 +1432,42 @@ fn parse_expression(parser ^Parser, prec i64) -> ^ast.AstNode {
 
 // --- Statement parsing: block ---
 
+// The line the current token ends on: a raw string can span several.
+fn current_token_end_line(parser ^Parser) -> i64 {
+    mut end_line i64 = parser^.cur_token.line
+    if parser^.cur_token.kind == token.TokenKind.RAW_STRING {
+        end_line = end_line + strings.count(parser^.cur_token.literal, "\n")
+    }
+    return end_line
+}
+
+// Steps past the last token of a statement. The next one may not start on the
+// same line without a ';' between them. A statement that reported an error may
+// have stopped early, so it is not checked.
+fn advance_past_statement(parser ^Parser, statement ^ast.AstNode, errors_before i64) {
+    last_token token.Token = parser^.cur_token
+    end_line i64 = current_token_end_line(parser)
+    advance(parser)
+    if len(parser^.errors) != errors_before || last_token.kind == token.TokenKind.SEMICOLON { return }
+    if cur_is(parser, token.TokenKind.SEMICOLON) || cur_is(parser, token.TokenKind.RBRACE) ||
+       cur_is(parser, token.TokenKind.EOF) || parser^.cur_token.line != end_line { return }
+    // `retrun 5` is a misspelled statement word followed by its operand, and
+    // `retrun x + 1` reads as a declaration of `retrun` cut off at `+`
+    mut word string = ""
+    if statement^.kind == ast.NodeKind.EXPR_STMT && statement^.expr_stmt^.expr != nil && statement^.expr_stmt^.expr^.kind == ast.NodeKind.LABEL {
+        word = statement^.expr_stmt^.expr^.label^.value
+    } or statement^.kind == ast.NodeKind.VAR_DECL && statement^.var_decl^.value == nil && get_token_precedence(parser^.cur_token.kind) > PREC_LOWEST {
+        word = statement^.var_decl^.name
+    }
+    mut suggestion string = ""
+    if word != "" { suggestion = suggest.suggest_statement_name(word) }
+    if suggestion == "" {
+        report(parser, "E2104")
+        return
+    }
+    report_help_at(parser, "E2104", "did you mean '${suggestion}'?", parser^.cur_token.line, parser^.cur_token.col)
+}
+
 fn parse_block_statement(parser ^Parser) -> ^ast.AstNode {
     parser^.depth = parser^.depth + 1
     if parser^.depth > MAX_PARSE_DEPTH {
@@ -1417,6 +1487,7 @@ fn parse_block_statement(parser ^Parser) -> ^ast.AstNode {
             continue
         }
         parser^.seen_attribute_mask = 0
+        errors_before i64 = len(parser^.errors)
         statement = parse_statement(parser)
         if statement != nil {
             arrays.append(stmts, statement)
@@ -1426,7 +1497,7 @@ fn parse_block_statement(parser ^Parser) -> ^ast.AstNode {
             if cur_is(parser, token.TokenKind.RBRACE) { break }
             continue
         }
-        advance(parser)
+        advance_past_statement(parser, statement, errors_before)
     }
 
     bd^.stmts = stmts
@@ -2034,6 +2105,8 @@ fn parse_discard_statement(parser ^Parser) -> ^ast.AstNode {
 
 // True when the parser's peek token can begin a type annotation.
 fn peek_starts_type(parser ^Parser) -> bool {
+    // A type is written on its name's line; a name on the next line starts a statement
+    if parser^.peek_token.line != parser^.cur_token.line { return false }
     return peek_is(parser, token.TokenKind.IDENT) || peek_is(parser, token.TokenKind.CARET) || peek_is(parser, token.TokenKind.LBRACKET) ||
            peek_is(parser, token.TokenKind.STRUCT) || peek_is(parser, token.TokenKind.ENUM) || peek_is(parser, token.TokenKind.GENERIC)
 }
@@ -2423,6 +2496,10 @@ fn parse_func_declaration(parser ^Parser) -> ^ast.AstNode {
                     param.type_name = "generic"
                     param.is_type_param = true
                 } otherwise {
+                    if parser^.cur_token.line != parser^.prev_line {
+                        report_missing_type(parser)
+                        return nil
+                    }
                     param.type_name = parse_complex_type(parser)
                     if param.type_name == TYPE_FAILED { return nil }
                 }
@@ -2548,7 +2625,9 @@ fn parse_func_declaration(parser ^Parser) -> ^ast.AstNode {
                         return nil
                     }
                     arrays.append(return_names, return_name)
-                    arrays.append(return_types, type_or_empty(parse_complex_type(parser)))
+                    listed_type string = parse_complex_type(parser)
+                    if listed_type == TYPE_FAILED { return nil }
+                    arrays.append(return_types, listed_type)
                 } or cur_is(parser, token.TokenKind.IDENT) && peek_is(parser, token.TokenKind.COMMA) && !is_type {
                     // Shared type: (x, y i64); collect the names, assign one type
                     mut shared_names [string] = {parser^.cur_token.literal}
@@ -2586,7 +2665,9 @@ fn parse_func_declaration(parser ^Parser) -> ^ast.AstNode {
                                 return nil
                             }
                             arrays.append(return_names, "")
-                            arrays.append(return_types, type_or_empty(parse_complex_type(parser)))
+                            listed_type string = parse_complex_type(parser)
+                            if listed_type == TYPE_FAILED { return nil }
+                            arrays.append(return_types, listed_type)
                         }
                     } or peek_is(parser, token.TokenKind.IDENT) {
                         // the current token is the last name, peek is the shared type
@@ -2597,7 +2678,9 @@ fn parse_func_declaration(parser ^Parser) -> ^ast.AstNode {
                                 return nil
                             }
                             arrays.append(return_names, shared_name)
-                            arrays.append(return_types, read_type_name(parser))
+                            listed_type string = read_type_name(parser)
+                            if listed_type == TYPE_FAILED { return nil }
+                            arrays.append(return_types, listed_type)
                         }
                     }
                 } otherwise {
@@ -2608,7 +2691,9 @@ fn parse_func_declaration(parser ^Parser) -> ^ast.AstNode {
                         return nil
                     }
                     arrays.append(return_names, "")
-                    arrays.append(return_types, type_or_empty(parse_complex_type(parser)))
+                    listed_type string = parse_complex_type(parser)
+                    if listed_type == TYPE_FAILED { return nil }
+                    arrays.append(return_types, listed_type)
                 }
                 if peek_is(parser, token.TokenKind.COMMA) {
                     advance(parser)
@@ -2923,17 +3008,26 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
     advance(parser)
     if !expect_peek(parser, token.TokenKind.LBRACE) { return nil }
     advance(parser)
-    as_long_as cur_is(parser, token.TokenKind.SEMICOLON) { advance(parser) }
 
     mut sfields [ast.StructField] = {}
     mut funcs [ast.StructFunc] = {}
     mut has_pending_discard bool = false
     mut has_pending_deprecated bool = false
     mut pending_deprecated_message = ""
-    mut previous_field_line i64 = -1
-    mut field_separated bool = false
+    // Line the last member ended on; -1 once a ';' or its E2069 accounts for it
+    mut member_end_line i64 = -1
 
     as_long_as !cur_is(parser, token.TokenKind.RBRACE) && !cur_is(parser, token.TokenKind.EOF) {
+        // ';' separates members on one line
+        if cur_is(parser, token.TokenKind.SEMICOLON) {
+            member_end_line = -1
+            advance(parser)
+            continue
+        }
+        // Members on the same line must be separated by ';'
+        if parser^.cur_token.line == member_end_line { report(parser, "E2069") }
+        member_end_line = -1
+
         // A non-attribute token starts the next struct member; clear the
         // per-declaration attribute set so duplicates are scoped to one member
         // ('private' and '#test' are not real starts, so they don't reset).
@@ -3004,6 +3098,7 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
                 }
                 arrays.append(funcs, ast.StructFunc{func_decl: fdecl, is_private: false})
             }
+            member_end_line = current_token_end_line(parser)
             advance(parser)
             continue
         }
@@ -3026,6 +3121,7 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
                 }
                 arrays.append(funcs, ast.StructFunc{func_decl: fdecl, is_private: true})
             }
+            member_end_line = current_token_end_line(parser)
             advance(parser)
             continue
         }
@@ -3049,13 +3145,6 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
             has_pending_deprecated = false
             pending_deprecated_message = ""
         }
-
-        // Fields on the same line must be separated by ';'
-        if previous_field_line >= 0 && parser^.cur_token.line == previous_field_line && !field_separated {
-            add_error(parser, "E2069", "struct fields on the same line must be separated by ';'; add ';' between them or start the next field on a new line", parser^.cur_token.line, parser^.cur_token.col)
-        }
-        field_separated = false
-        previous_field_line = parser^.cur_token.line
 
         // One or more comma-separated field names, then the shared type,
         // backfilled (mirrors the parameter grouping): `x, y, z f64` is three
@@ -3091,9 +3180,24 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
         // name and cascade a false error.
         if was_field_name_rejected { continue }
 
-        // The current token is the type; parse it and backfill the group
-        type_name string = parse_complex_type(parser)
-        if type_name == TYPE_FAILED { return nil }
+        // The current token is the type, on the line of the last name; parse it
+        // and backfill the group
+        mut type_name string = TYPE_FAILED
+        if parser^.cur_token.line == parser^.prev_line {
+            type_name = parse_complex_type(parser)
+        } otherwise {
+            report_missing_type(parser)
+        }
+        if type_name == TYPE_FAILED {
+            // Drop the group and the rest of its line, stopping at the '}'
+            failed_line i64 = parser^.prev_line
+            as_long_as !cur_is(parser, token.TokenKind.RBRACE) && !cur_is(parser, token.TokenKind.EOF) && parser^.cur_token.line == failed_line {
+                advance(parser)
+            }
+            sfields = sfields_prefix(sfields, group_start)
+            continue
+        }
+        member_end_line = current_token_end_line(parser)
         for i in range(group_start, len(sfields)) {
             sfields[i].type_name = type_name
         }
@@ -3110,6 +3214,7 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
             } otherwise {
                 sfields[group_start].json_tag = parser^.cur_token.literal
             }
+            member_end_line = current_token_end_line(parser)
             advance(parser)
         }
 
@@ -3120,16 +3225,12 @@ fn parse_struct_declaration(parser ^Parser) -> ^ast.AstNode {
             for i in range(group_start, len(sfields)) {
                 sfields[i].default_value = default_value
             }
+            member_end_line = current_token_end_line(parser)
             advance(parser)
         }
 
         // Skip an optional trailing comma after a field type
         if cur_is(parser, token.TokenKind.COMMA) { advance(parser) }
-        // ';' separates fields on one line
-        as_long_as cur_is(parser, token.TokenKind.SEMICOLON) {
-            field_separated = true
-            advance(parser)
-        }
     }
 
     data^.struct_fields = sfields
@@ -3162,8 +3263,7 @@ fn parse_enum_declaration(parser ^Parser) -> ^ast.AstNode {
     as_long_as cur_is(parser, token.TokenKind.SEMICOLON) { advance(parser) }
 
     mut values [ast.EnumVal] = {}
-    mut previous_variant_line i64 = -1
-    mut variant_separated bool = false
+    mut variant_end_line i64 = -1
 
     as_long_as !cur_is(parser, token.TokenKind.RBRACE) && !cur_is(parser, token.TokenKind.EOF) {
         // None of these attributes is meaningful on a variant; each used to be
@@ -3205,11 +3305,9 @@ fn parse_enum_declaration(parser ^Parser) -> ^ast.AstNode {
         }
 
         // Variants on the same line must be separated by ';'
-        if previous_variant_line >= 0 && parser^.cur_token.line == previous_variant_line && !variant_separated {
+        if parser^.cur_token.line == variant_end_line {
             add_error(parser, "E2069", "enum variants on the same line must be separated by ';'; add ';' between them or start the next variant on a new line", parser^.cur_token.line, parser^.cur_token.col)
         }
-        variant_separated = false
-        previous_variant_line = parser^.cur_token.line
 
         ev = ast.EnumVal{name: parser^.cur_token.literal}
 
@@ -3244,11 +3342,12 @@ fn parse_enum_declaration(parser ^Parser) -> ^ast.AstNode {
 
         // Skip an optional trailing comma
         if peek_is(parser, token.TokenKind.COMMA) { advance(parser) }
+        variant_end_line = current_token_end_line(parser)
         advance(parser)
 
         // ';' separates variants on one line
         as_long_as cur_is(parser, token.TokenKind.SEMICOLON) {
-            variant_separated = true
+            variant_end_line = -1
             advance(parser)
         }
     }
@@ -3781,22 +3880,6 @@ fn parse_statement(parser ^Parser) -> ^ast.AstNode {
     }
 }
 
-// True for `name operand <operator> ...` on one line where `name` is a near
-// miss of a statement word: no declaration can continue with an operator, so
-// this is a misspelled statement over an expression such as `retrun x + 1`.
-fn is_misspelled_statement_before_operand(parser ^Parser) -> bool {
-    if !cur_is(parser, token.TokenKind.IDENT) || !peek_is(parser, token.TokenKind.IDENT) || parser^.peek_token.line != parser^.cur_token.line {
-        return false
-    }
-    if suggest.suggest_statement_name(parser^.cur_token.literal) == "" { return false }
-    snapshot = save_snapshot(parser)
-    advance(parser)
-    following token.TokenKind = parser^.peek_token.kind
-    is_operator bool = parser^.peek_token.line == parser^.cur_token.line && following != token.TokenKind.LT && get_token_precedence(following) > PREC_LOWEST && get_token_precedence(following) < PREC_CALL
-    restore_snapshot(parser, snapshot)
-    return is_operator
-}
-
 // `name: for ...`: a label before a loop. The current token is the name.
 fn parse_labeled_statement(parser ^Parser) -> ^ast.AstNode {
     label_token token.Token = parser^.cur_token
@@ -3835,17 +3918,6 @@ fn parse_loop_jump_statement(parser ^Parser, kind ast.NodeKind) -> ^ast.AstNode 
 fn parse_expression_or_bare_declaration(parser ^Parser) -> ^ast.AstNode {
     if cur_is(parser, token.TokenKind.IDENT) && peek_is(parser, token.TokenKind.COLON) {
         return parse_labeled_statement(parser)
-    }
-    if is_misspelled_statement_before_operand(parser) {
-        // `retrun x + 1`: the typechecker reports the misspelled name, so keep
-        // it as the statement and drop the rest of the line.
-        misspelled = ast.ast_alloc(ast.NodeKind.EXPR_STMT, parser^.cur_token)
-        misspelled_data = new(ast.ExprStmtData)
-        misspelled_data^.expr = parse_expression(parser, PREC_LOWEST)
-        misspelled^.expr_stmt = misspelled_data
-        statement_line i64 = parser^.cur_token.line
-        as_long_as !peek_is(parser, token.TokenKind.EOF) && parser^.peek_token.line == statement_line { advance(parser) }
-        return misspelled
     }
     // Bare variable declaration: also array types (`x [i64] = {1,2,3}`).
     // Whitespace before '[' disambiguates from an index expression.
@@ -3914,6 +3986,7 @@ fn parse_program(parser ^Parser) -> ^ast.AstNode {
             continue
         }
         parser^.seen_attribute_mask = 0
+        errors_before i64 = len(parser^.errors)
         statement = parse_statement(parser)
         if statement != nil && statement^.kind == ast.NodeKind.BLOCK_STMT && !statement^.block^.is_unsafe {
             // `A, B i64 = 1, 2` at file scope: one global per name
@@ -3925,7 +3998,7 @@ fn parse_program(parser ^Parser) -> ^ast.AstNode {
             synchronize(parser)
             continue
         }
-        advance(parser)
+        advance_past_statement(parser, statement, errors_before)
     }
 
     pd^.stmts = stmts

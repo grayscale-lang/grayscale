@@ -14,7 +14,7 @@ do main() {
     if r1 == 1 {
         println("  [PASS] simple if true")
         passed += 1
-    } otherwise { println("  [FAIL] simple if true") failed += 1 }
+    } otherwise { println("  [FAIL] simple if true"); failed += 1 }
 
     // Simple if false (no effect)
     mut r2 i64 = 0
@@ -22,7 +22,7 @@ do main() {
     if r2 == 0 {
         println("  [PASS] simple if false")
         passed += 1
-    } otherwise { println("  [FAIL] simple if false") failed += 1 }
+    } otherwise { println("  [FAIL] simple if false"); failed += 1 }
 
     // if/otherwise
     mut r3 string = ""
@@ -30,7 +30,7 @@ do main() {
     if r3 == "no" {
         println("  [PASS] if/otherwise")
         passed += 1
-    } otherwise { println("  [FAIL] if/otherwise") failed += 1 }
+    } otherwise { println("  [FAIL] if/otherwise"); failed += 1 }
 
     // if/or/otherwise with 3 branches
     mut val i64 = 2
@@ -39,7 +39,7 @@ do main() {
     if r4 == "two" {
         println("  [PASS] if/or/otherwise 3 branches")
         passed += 1
-    } otherwise { println("  [FAIL] 3 branches") failed += 1 }
+    } otherwise { println("  [FAIL] 3 branches"); failed += 1 }
 
     // 5 branches
     mut v5 i64 = 4
@@ -48,7 +48,7 @@ do main() {
     if r5 == "d" {
         println("  [PASS] 5 branches")
         passed += 1
-    } otherwise { println("  [FAIL] 5 branches") failed += 1 }
+    } otherwise { println("  [FAIL] 5 branches"); failed += 1 }
 
     // Nested if
     mut r6 string = ""
@@ -62,7 +62,7 @@ do main() {
     if r6 == "inner-otherwise" {
         println("  [PASS] nested if")
         passed += 1
-    } otherwise { println("  [FAIL] nested if") failed += 1 }
+    } otherwise { println("  [FAIL] nested if"); failed += 1 }
 
     // Complex condition
     mut a i64 = 5
@@ -70,7 +70,7 @@ do main() {
     if a > 0 && b > 0 && a < b {
         println("  [PASS] complex condition")
         passed += 1
-    } otherwise { println("  [FAIL] complex condition") failed += 1 }
+    } otherwise { println("  [FAIL] complex condition"); failed += 1 }
 
     // Summary
     println("")

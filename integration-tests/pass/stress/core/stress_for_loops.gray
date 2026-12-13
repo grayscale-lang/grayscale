@@ -24,7 +24,7 @@ do main() {
     if count0 == 1 {
         println("  [PASS] range(0, 1) runs once")
         passed += 1
-    } otherwise { println("  [FAIL] range(0,1)") failed += 1 }
+    } otherwise { println("  [FAIL] range(0,1)"); failed += 1 }
 
     // range(0, 100)
     mut sum100 i64 = 0
@@ -34,7 +34,7 @@ do main() {
     if sum100 == 4950 {
         println("  [PASS] range(0, 100) sums to 4950")
         passed += 1
-    } otherwise { println("  [FAIL] range sum — got ${sum100}") failed += 1 }
+    } otherwise { println("  [FAIL] range sum — got ${sum100}"); failed += 1 }
 
     // Parenthesized range
     mut sum_paren i64 = 0
@@ -44,7 +44,7 @@ do main() {
     if sum_paren == 10 {
         println("  [PASS] for (i in range) with parens")
         passed += 1
-    } otherwise { println("  [FAIL] parens range") failed += 1 }
+    } otherwise { println("  [FAIL] parens range"); failed += 1 }
 
     // Nested for loops: 2 deep
     mut product i64 = 0
@@ -56,7 +56,7 @@ do main() {
     if product == 9 {
         println("  [PASS] nested for loops 2 deep (3x3=9)")
         passed += 1
-    } otherwise { println("  [FAIL] nested — got ${product}") failed += 1 }
+    } otherwise { println("  [FAIL] nested — got ${product}"); failed += 1 }
 
     // Break inside for
     mut break_val i64 = 0
@@ -67,7 +67,7 @@ do main() {
     if break_val == 4 {
         println("  [PASS] break inside for")
         passed += 1
-    } otherwise { println("  [FAIL] break — got ${break_val}") failed += 1 }
+    } otherwise { println("  [FAIL] break — got ${break_val}"); failed += 1 }
 
     // Continue inside for
     mut skip_sum i64 = 0
@@ -78,7 +78,7 @@ do main() {
     if skip_sum == 25 {
         println("  [PASS] continue skips even numbers (sum odd 1-9 = 25)")
         passed += 1
-    } otherwise { println("  [FAIL] continue — got ${skip_sum}") failed += 1 }
+    } otherwise { println("  [FAIL] continue — got ${skip_sum}"); failed += 1 }
 
     // Break in nested loops — only breaks inner
     mut outer_count i64 = 0
@@ -91,14 +91,14 @@ do main() {
     if outer_count == 3 {
         println("  [PASS] break in inner loop only")
         passed += 1
-    } otherwise { println("  [FAIL] break inner — got ${outer_count}") failed += 1 }
+    } otherwise { println("  [FAIL] break inner — got ${outer_count}"); failed += 1 }
 
     // Return from inside for
     mut rv i64 = early_return()
     if rv == 5 {
         println("  [PASS] return from inside for loop")
         passed += 1
-    } otherwise { println("  [FAIL] return from for — got ${rv}") failed += 1 }
+    } otherwise { println("  [FAIL] return from for — got ${rv}"); failed += 1 }
 
     // Summary
     println("")

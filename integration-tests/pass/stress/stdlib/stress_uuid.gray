@@ -15,20 +15,20 @@ do main() {
     if len(id_str) == 36 {
         println("  [PASS] generate() returns 36-char UUID")
         passed += 1
-    } otherwise { println("  [FAIL] generate() — len ${len(id_str)}") failed += 1 }
+    } otherwise { println("  [FAIL] generate() — len ${len(id_str)}"); failed += 1 }
 
     // generate_compact() strips hyphens to 32 chars
     mut compact string = uuid.generate_compact(id)
     if len(compact) == 32 {
         println("  [PASS] generate_compact() returns 32 chars")
         passed += 1
-    } otherwise { println("  [FAIL] generate_compact() — len ${len(compact)}") failed += 1 }
+    } otherwise { println("  [FAIL] generate_compact() — len ${len(compact)}"); failed += 1 }
 
     // is_valid
     if uuid.is_valid(id_str) && !uuid.is_valid("not-a-uuid") {
         println("  [PASS] is_valid on valid and invalid")
         passed += 1
-    } otherwise { println("  [FAIL] is_valid") failed += 1 }
+    } otherwise { println("  [FAIL] is_valid"); failed += 1 }
 
     // Two UUIDs should be different
     mut id1 UUID = uuid.generate()
@@ -36,7 +36,7 @@ do main() {
     if uuid.to_string(id1) != uuid.to_string(id2) {
         println("  [PASS] two UUIDs are different")
         passed += 1
-    } otherwise { println("  [FAIL] UUIDs identical") failed += 1 }
+    } otherwise { println("  [FAIL] UUIDs identical"); failed += 1 }
 
     // Summary
     println("")

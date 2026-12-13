@@ -1,0 +1,27 @@
+/*
+ * The gray CLI's invalid bool flag error and the usage line of each
+ * completion command.
+ */
+
+import @strings
+import args "../../../cli/args"
+
+do main() {
+    mut parsed args.ParsedFlags = args.ParsedFlags{positional: {}, flag_values: {:}, changed: {:}, dash_index: -1}
+    flag_err Error = args.set_flag(args.bool_flag("json", "", "print JSON"), "maybe", parsed)
+    assert(flag_err != nil, "maybe is not a bool")
+    assert(flag_err.message == "invalid argument \"maybe\" for \"--json\" flag: expected true or false", "bool flag error")
+
+    commands [args.CommandSpec] = args.build_commands()
+    mut checked i64 = 0
+    for_each spec in commands {
+        for_each shell in {"bash", "zsh", "fish", "powershell"} {
+            if spec.command_path == "completion ${shell}" {
+                assert(strings.contains(args.help_text(commands, spec), "gray completion ${shell} [flags]\n"), "usage line")
+                checked = checked + 1
+            }
+        }
+    }
+    assert(checked == 4, "all completion commands checked")
+    println("ALL TESTS PASSED")
+}

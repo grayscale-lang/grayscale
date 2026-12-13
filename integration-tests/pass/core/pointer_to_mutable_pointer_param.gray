@@ -1,0 +1,73 @@
+/*
+ * pointer_to_mutable_pointer_param.gray
+ * A & parameter of pointer type takes the address of the pointer passed to it,
+ * so the function reads through the pointer and can repoint the caller's
+ * variable, whether the argument is a local, a struct field or an array
+ * element.
+ */
+
+const Point struct {
+    name string
+}
+
+const Box struct {
+    pointer ^Point
+}
+
+do name_of(&pointer ^Point) -> string {
+    return pointer^.name
+}
+
+do forward(&pointer ^Point) -> string {
+    return name_of(pointer)
+}
+
+do repoint(&pointer ^Point, target ^Point) {
+    pointer = target
+}
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut point = Point{name: "n"}
+    mut second = Point{name: "m"}
+    mut pointer = addr(point)
+    mut box = Box{pointer: addr(point)}
+    mut list [^Point] = {addr(point)}
+
+    mut read = name_of(pointer) + forward(pointer) + name_of(box.pointer) + name_of(list[0])
+    if read == "nnnn" {
+        println("  [PASS] a pointer is read through a & pointer parameter")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${read}")
+        failed += 1
+    }
+
+    const referenced = ()name_of
+    read = referenced(pointer) + referenced(box.pointer) + referenced(list[0])
+    if read == "nnn" {
+        println("  [PASS] a pointer is read through a func reference")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${read}")
+        failed += 1
+    }
+
+    repoint(pointer, addr(second))
+    if pointer^.name == "m" {
+        println("  [PASS] a & pointer parameter repoints the caller's pointer")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${pointer^.name}")
+        failed += 1
+    }
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

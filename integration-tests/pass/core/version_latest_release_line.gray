@@ -1,0 +1,24 @@
+/*
+ * gray version and gray update print one Latest line, and a dev build on the
+ * newest release's tag is up to date.
+ */
+
+import @strings
+import info "../../../cli/info"
+import versions "../../../cli/versions"
+
+do line_for(latest string, version string) -> string {
+    return info.latest_release_line(latest, versions.version_info(version).display, "update available")
+}
+
+do main() {
+    newest string = "experimental-20261209-build11"
+    for_each version in {newest, "${newest}-dirty", "${newest}-3-gf0979ba6", "${newest}-3-gf0979ba6-dirty"} {
+        line string = line_for(newest, version)
+        assert(strings.starts_with(line, "Latest:              ${newest}"), "label")
+        assert(strings.contains(line, "up to date"), "base tag is the newest release")
+    }
+    assert(strings.contains(line_for(newest, "experimental-20261122-build8"), "update available"), "older build")
+    assert(line_for("grayscale-v0.14.1", "grayscale-v0.15.0") == "Latest:              grayscale-v0.14.1", "newer than the newest release")
+    println("ALL TESTS PASSED")
+}

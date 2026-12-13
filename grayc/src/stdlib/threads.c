@@ -183,3 +183,10 @@ void gray_threads_yield(void) {
 int64_t gray_threads_thread_count(void) {
     return __atomic_load_n(&gray_threads_live_count, __ATOMIC_SEQ_CST);
 }
+
+/* Unlike is_alive(), reads a joined or detached handle without panicking: the
+ * state is kept, and join() and detach() clear the handle they were given. */
+bool gray_member_Thread_is_alive(GrayThread thread) {
+    GrayThreadInternal *state = (GrayThreadInternal *)thread._internal;
+    return state && __atomic_load_n(&state->alive, __ATOMIC_SEQ_CST) != 0;
+}

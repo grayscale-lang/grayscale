@@ -1,0 +1,28 @@
+/*
+ * An HttpRequest prints every member, the same from a handler as any other
+ * provided type. The handler sends its own request back over loopback.
+ */
+
+import @http, @server, @strings, @threads
+
+do echo(req HttpRequest) -> HttpResponse {
+    return server.text(200, "${req}")
+}
+
+do serve() {
+    mut router = server.add_router()
+    server.add_route(router, "GET", "/echo", ()echo)
+    server.listen(router, 18877, "127.0.0.1")
+}
+
+unsafe do main() {
+    mut worker = threads.spawn(()serve)
+    threads.detach(worker)
+    sleep_ms(300)
+
+    mut response, request_err = http.get("http://127.0.0.1:18877/echo")
+    assert(request_err == nil, "request")
+    assert(strings.starts_with(response.body, "HttpRequest{method: \"GET\", path: \"/echo\", body: \"\", query: {:}, headers: {"), response.body)
+    assert(strings.ends_with(response.body, "params: {:}}"), response.body)
+    println("ALL TESTS PASSED")
+}

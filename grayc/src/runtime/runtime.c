@@ -287,6 +287,11 @@ GrayError *gray_error_new(GrayArena *arena, int64_t code, GrayString message) {
     return error;
 }
 
+GrayError *gray_error_for_write(GrayError **slot) {
+    if (!*slot) *slot = gray_error_new(gray_heap_arena, GRAY_ERR_Unknown, gray_string_lit(""));
+    return *slot;
+}
+
 /* Map a C errno value to the closest builtin ErrorCode slot. */
 int64_t gray_errno_code(int error_number) {
     switch (error_number) {

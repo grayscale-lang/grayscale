@@ -88,10 +88,10 @@ do main() {
     mut x i64 = cast(Perm.WRITE, i64)
     #strict
     when x {
-        is 1 { println("  [PASS] #strict when") passed += 1 }
-        is 2 { println("  [PASS] #strict when") passed += 1 }
-        is 4 { println("  [PASS] #strict when") passed += 1 }
-        default { println("  [FAIL] #strict when") failed += 1 }
+        is 1 { println("  [PASS] #strict when"); passed += 1 }
+        is 2 { println("  [PASS] #strict when"); passed += 1 }
+        is 4 { println("  [PASS] #strict when"); passed += 1 }
+        default { println("  [FAIL] #strict when"); failed += 1 }
     }
 
     println("")

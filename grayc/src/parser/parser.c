@@ -197,6 +197,7 @@ static void apply_named_attribute(Parser *parser, AstNode *statement,
 }
 
 static void next_token(Parser *parser) {
+    parser->previous_token = parser->current_token;
     parser->current_token = parser->peek_token;
     parser->peek_token = lexer_next_token(parser->lexer);
     /* Surface lexer errors (E1xxx). The lexer does not call diagnostic_error_message()
@@ -308,7 +309,7 @@ typedef struct {
     int position, read_position;
     char current_character;
     int line, column;
-    Token current_token, peek_token;
+    Token current_token, peek_token, previous_token;
 } ParserSnapshot;
 
 static void parser_snapshot_save(Parser *parser, ParserSnapshot *snapshot) {
@@ -319,6 +320,7 @@ static void parser_snapshot_save(Parser *parser, ParserSnapshot *snapshot) {
     snapshot->column = parser->lexer->column;
     snapshot->current_token = parser->current_token;
     snapshot->peek_token = parser->peek_token;
+    snapshot->previous_token = parser->previous_token;
 }
 
 static void parser_snapshot_restore(Parser *parser, const ParserSnapshot *snapshot) {
@@ -329,6 +331,7 @@ static void parser_snapshot_restore(Parser *parser, const ParserSnapshot *snapsh
     parser->lexer->column = snapshot->column;
     parser->current_token = snapshot->current_token;
     parser->peek_token = snapshot->peek_token;
+    parser->previous_token = snapshot->previous_token;
 }
 
 static Precedence get_token_precedence(TokenType type) {
@@ -374,14 +377,37 @@ static const char *reject_generic_type(Parser *parser) {
     return "generic";
 }
 
+/* E2105: a type is expected and there is none. It is reported at the current
+ * token, or just after the previous one when the current token is on a later
+ * line. */
+static const char *report_missing_type(Parser *parser) {
+    int line = parser->current_token.line;
+    int column = parser->current_token.column;
+    if (line != parser->previous_token.line) {
+        line = parser->previous_token.line;
+        column = parser->previous_token.column + (int)strlen(parser->previous_token.literal);
+    }
+    diagnostic_error_code(parser->diagnostics, "E2105", parser->file, line, column, 0);
+    return NULL;
+}
+
+/* True when the current token is a word, or one the lexer already reported. */
+static bool current_can_name_type(Parser *parser) {
+    return current_token_is(parser, TOKEN_IDENTIFIER) || current_token_is(parser, TOKEN_ILLEGAL) ||
+        is_keyword_token(parser->current_token.type);
+}
+
 /* Read a type name: simple (i64, Person) or qualified (models.Task).
- * Assumes current token is the first identifier. Returns arena-allocated string. */
+ * Assumes current token is the first identifier. Returns arena-allocated string,
+ * or NULL after reporting that no type is there. */
 static const char *read_type_name(Parser *parser) {
     if (current_token_is(parser, TOKEN_GENERIC)) return reject_generic_type(parser);
+    if (!current_can_name_type(parser)) return report_missing_type(parser);
     const char *name = parser->current_token.literal;
     if (peek_token_is(parser, TOKEN_DOT)) {
         next_token(parser); /* skip . */
         next_token(parser); /* qualified part */
+        if (!current_can_name_type(parser)) return report_missing_type(parser);
         size_t qualifier_length = strlen(name), member_length = strlen(parser->current_token.literal);
         size_t qualified_length = qualifier_length + member_length + 2;
         char *qualified = arena_allocate(parser->arena, qualified_length);
@@ -450,6 +476,7 @@ static const char *parse_bracketed_type(Parser *parser) {
         /* The size may be a const of another module, written module.NAME. */
         const char *size_text = current_token_is(parser, TOKEN_IDENTIFIER)
             ? read_type_name(parser) : parser->current_token.literal;
+        if (!size_text) return NULL;
         if (!expect_peek_token(parser, TOKEN_RIGHT_BRACKET)) return NULL;
         size_t element_length = strlen(element_type), size_length = strlen(size_text);
         size_t type_name_length = element_length + size_length + 4;
@@ -527,6 +554,7 @@ static const char *parse_complex_type_unbounded(Parser *parser) {
         /* read_type_name consumes a module-qualified key (mod.Type), matching
          * the [K:V] shorthand path; a bare token would stop at the '.'. */
         const char *key_type = read_type_name(parser);
+        if (!key_type) return NULL;
         if (!expect_peek_token(parser, TOKEN_COLON)) return NULL;
         next_token(parser); /* value type */
         if (reject_typed_func_element(parser)) return NULL;
@@ -1846,6 +1874,15 @@ static AstNode *parse_discard_statement(Parser *parser) {
 /* Numbers the temporaries that hold a multi-name declaration's values. */
 static int multi_variable_counter = 0;
 
+/* A declaration's type is written on its name's line; a name on the next line
+ * starts a statement. */
+static bool peek_starts_declared_type(Parser *parser) {
+    if (parser->peek_token.line != parser->current_token.line) return false;
+    return peek_token_is(parser, TOKEN_IDENTIFIER) || peek_token_is(parser, TOKEN_CARET) ||
+        peek_token_is(parser, TOKEN_LEFT_BRACKET) || peek_token_is(parser, TOKEN_STRUCT) ||
+        peek_token_is(parser, TOKEN_ENUM) || peek_token_is(parser, TOKEN_GENERIC);
+}
+
 static AstNode *parse_variable_declaration_common(Parser *parser, bool is_bare) {
     AstNode *node = ast_allocate(parser->arena, NODE_VARIABLE_DECLARATION, parser->current_token);
 
@@ -1881,9 +1918,7 @@ static AstNode *parse_variable_declaration_common(Parser *parser, bool is_bare) 
     }
 
     node->data.variable_declaration.type_name = NULL;
-    if (peek_token_is(parser, TOKEN_IDENTIFIER) || peek_token_is(parser, TOKEN_CARET) || peek_token_is(parser, TOKEN_LEFT_BRACKET) ||
-        peek_token_is(parser, TOKEN_STRUCT) || peek_token_is(parser, TOKEN_ENUM) ||
-        peek_token_is(parser, TOKEN_GENERIC)) {
+    if (peek_starts_declared_type(parser)) {
         next_token(parser);
         node->data.variable_declaration.type_name = parse_complex_type(parser);
         if (!node->data.variable_declaration.type_name) return NULL;
@@ -1941,9 +1976,7 @@ static AstNode *parse_variable_declaration_common(Parser *parser, bool is_bare) 
                 name_tokens[variable_count] = parser->current_token;
                 names[variable_count] = parser->current_token.literal;
                 if (current_token_is(parser, TOKEN_BLANK)) names[variable_count] = "_";
-                if (peek_token_is(parser, TOKEN_IDENTIFIER) || peek_token_is(parser, TOKEN_CARET) ||
-                    peek_token_is(parser, TOKEN_LEFT_BRACKET) || peek_token_is(parser, TOKEN_STRUCT) ||
-                    peek_token_is(parser, TOKEN_ENUM) || peek_token_is(parser, TOKEN_GENERIC)) {
+                if (peek_starts_declared_type(parser)) {
                     next_token(parser);
                     types[variable_count] = parse_complex_type(parser);
                     if (!types[variable_count]) return NULL;
@@ -2246,6 +2279,49 @@ static AstNode *parse_return_statement(Parser *parser) {
     return node;
 }
 
+/* The line the current token ends on: a raw string can span several. */
+static int current_token_end_line(const Parser *parser) {
+    int end_line = parser->current_token.line;
+    if (parser->current_token.type == TOKEN_RAW_STRING) {
+        for (const char *cursor = parser->current_token.literal; *cursor; cursor++) {
+            if (*cursor == '\n') end_line++;
+        }
+    }
+    return end_line;
+}
+
+/* Step past the last token of a statement. The next one may not start on the
+ * same line without a ';' between them. A statement that reported an error
+ * may have stopped early, so it is not checked. */
+static void advance_past_statement(Parser *parser, const AstNode *statement, int errors_before) {
+    Token last_token = parser->current_token;
+    int end_line = current_token_end_line(parser);
+    next_token(parser);
+    if (parser->diagnostics->error_count != errors_before || last_token.type == TOKEN_SEMICOLON) return;
+    if (current_token_is(parser, TOKEN_SEMICOLON) || current_token_is(parser, TOKEN_RIGHT_BRACE) ||
+        current_token_is(parser, TOKEN_END_OF_FILE) || parser->current_token.line != end_line) return;
+    /* `retrun 5` is a misspelled statement word followed by its operand, and
+     * `retrun x + 1` reads as a declaration of `retrun` cut off at `+`. */
+    const char *word = NULL;
+    if (statement->kind == NODE_EXPRESSION_STATEMENT && statement->data.expression_statement.expression &&
+        statement->data.expression_statement.expression->kind == NODE_LABEL) {
+        word = statement->data.expression_statement.expression->data.label.value;
+    } else if (statement->kind == NODE_VARIABLE_DECLARATION && !statement->data.variable_declaration.value &&
+        get_token_precedence(parser->current_token.type) > PRECEDENCE_LOWEST) {
+        word = statement->data.variable_declaration.name;
+    }
+    const char *suggestion = word ? diagnostic_suggest_statement_name(word) : NULL;
+    if (!suggestion) {
+        diagnostic_error_code(parser->diagnostics, "E2104", parser->file,
+            parser->current_token.line, parser->current_token.column, 0);
+        return;
+    }
+    char help[MESSAGE_BUFFER_SIZE];
+    snprintf(help, sizeof(help), "did you mean '%s'?", suggestion);
+    diagnostic_error_code_help(parser->diagnostics, "E2104", parser->file,
+        parser->current_token.line, parser->current_token.column, 0, arena_copy_string(parser->arena, help));
+}
+
 static AstNode *parse_block_statement(Parser *parser) {
     parser->depth++;
     if (parser->depth > MAX_PARSE_DEPTH) {
@@ -2269,6 +2345,7 @@ static AstNode *parse_block_statement(Parser *parser) {
             continue;
         }
         parser->seen_attribute_mask = 0;
+        int errors_before = parser->diagnostics->error_count;
         AstNode *statement = parse_statement(parser);
         if (statement) {
             ARENA_GROW(parser->arena, node->data.block.statements,
@@ -2280,7 +2357,7 @@ static AstNode *parse_block_statement(Parser *parser) {
             if (current_token_is(parser, TOKEN_RIGHT_BRACE)) break;
             continue;
         }
-        next_token(parser);
+        advance_past_statement(parser, statement, errors_before);
     }
 
     parser->depth--;
@@ -2366,6 +2443,10 @@ static AstNode *parse_function_declaration(Parser *parser) {
                     parameter->type_name = "generic";
                     parameter->is_type_parameter = true;
                 } else {
+                    if (parser->current_token.line != parser->previous_token.line) {
+                        report_missing_type(parser);
+                        return NULL;
+                    }
                     parameter->type_name = parse_complex_type(parser);
                     if (!parameter->type_name) return NULL;
                 }
@@ -2522,6 +2603,7 @@ static AstNode *parse_function_declaration(Parser *parser) {
                     if (return_index < 0) return NULL;
                     node->data.function_declaration.return_names[return_index] = return_name;
                     node->data.function_declaration.return_types[return_index] = parse_complex_type(parser);
+                    if (!node->data.function_declaration.return_types[return_index]) return NULL;
                 } else if (current_token_is(parser, TOKEN_IDENTIFIER) && peek_token_is(parser, TOKEN_COMMA) && !is_type) {
                     /* Shared type: (x, y i64); collect names, assign same type */
                     const char *names[MAX_SHARED_RETURNS];
@@ -2557,6 +2639,7 @@ static AstNode *parse_function_declaration(Parser *parser) {
                             int return_index = reserve_return_slot(parser, node, return_capacity);
                             if (return_index < 0) return NULL;
                             node->data.function_declaration.return_types[return_index] = parse_complex_type(parser);
+                            if (!node->data.function_declaration.return_types[return_index]) return NULL;
                         }
                     } else if (peek_token_is(parser, TOKEN_IDENTIFIER)) {
                         /* the current token is the last name, peek is the shared type */
@@ -2566,6 +2649,7 @@ static AstNode *parse_function_declaration(Parser *parser) {
                             if (return_index < 0) return NULL;
                             node->data.function_declaration.return_names[return_index] = names[shared_index];
                             node->data.function_declaration.return_types[return_index] = read_type_name(parser);
+                            if (!node->data.function_declaration.return_types[return_index]) return NULL;
                         }
                     }
                 } else {
@@ -2576,6 +2660,7 @@ static AstNode *parse_function_declaration(Parser *parser) {
                     if (return_index < 0) return NULL;
                     node->data.function_declaration.return_names[return_index] = NULL;
                     node->data.function_declaration.return_types[return_index] = parse_complex_type(parser);
+                    if (!node->data.function_declaration.return_types[return_index]) return NULL;
                 }
                 if (peek_token_is(parser, TOKEN_COMMA)) {
                     next_token(parser);
@@ -2934,10 +3019,9 @@ static AstNode *parse_struct_declaration(Parser *parser) {
     next_token(parser); /* skip 'struct' keyword */
     if (!expect_peek_token(parser, TOKEN_LEFT_BRACE)) return NULL;
     next_token(parser); /* skip { */
-    while (current_token_is(parser, TOKEN_SEMICOLON)) next_token(parser);
 
-    int previous_field_line = -1;
-    bool field_separated = false;
+    /* Line the last member ended on; -1 once a ';' or its E2069 accounts for it. */
+    int member_end_line = -1;
     int field_capacity = GROW_ARRAY_INITIAL_CAPACITY;
     int function_capacity = GROW_ARRAY_INITIAL_CAPACITY;
     node->data.struct_declaration.field_count = 0;
@@ -2949,6 +3033,19 @@ static AstNode *parse_struct_declaration(Parser *parser) {
     bool has_pending_deprecated = false;
     const char *pending_deprecated_message = NULL;
     while (!current_token_is(parser, TOKEN_RIGHT_BRACE) && !current_token_is(parser, TOKEN_END_OF_FILE)) {
+        /* ';' separates members on one line */
+        if (current_token_is(parser, TOKEN_SEMICOLON)) {
+            member_end_line = -1;
+            next_token(parser);
+            continue;
+        }
+        /* E2069: members on the same line must be separated by ';' */
+        if (parser->current_token.line == member_end_line) {
+            diagnostic_error_code(parser->diagnostics, "E2069",
+                parser->file, parser->current_token.line, parser->current_token.column, 0);
+        }
+        member_end_line = -1;
+
         /* A non-attribute token starts the next struct member; clear the
          * per-declaration attribute set so duplicates are scoped to one member
          * ('private' and '#test' are not real starts, so they don't reset). */
@@ -3027,6 +3124,7 @@ static AstNode *parse_struct_declaration(Parser *parser) {
                     node->data.struct_declaration.function_count, function_capacity);
                 node->data.struct_declaration.functions[node->data.struct_declaration.function_count++].function_declaration = function_declaration;
             }
+            member_end_line = current_token_end_line(parser);
             next_token(parser);
             continue;
         }
@@ -3054,6 +3152,7 @@ static AstNode *parse_struct_declaration(Parser *parser) {
                 node->data.struct_declaration.functions[function_index].function_declaration = function_declaration;
                 node->data.struct_declaration.functions[function_index].is_private = true;
             }
+            member_end_line = current_token_end_line(parser);
             next_token(parser);
             continue;
         }
@@ -3081,15 +3180,6 @@ static AstNode *parse_struct_declaration(Parser *parser) {
             has_pending_deprecated = false;
             pending_deprecated_message = NULL;
         }
-
-        /* E2069: fields on the same line must be separated by ';' */
-        if (previous_field_line >= 0 && parser->current_token.line == previous_field_line && !field_separated) {
-            diagnostic_error_message(parser->diagnostics, "E2069",
-                arena_copy_string(parser->arena,"struct fields on the same line must be separated by ';'; add ';' between them or start the next field on a new line"),
-                parser->file, parser->current_token.line, parser->current_token.column, 0);
-        }
-        field_separated = false;
-        previous_field_line = parser->current_token.line;
 
         /* Collect one or more comma-separated field names, then read the
          * shared type and backfill (mirrors the parameter grouping logic).
@@ -3136,9 +3226,21 @@ static AstNode *parse_struct_declaration(Parser *parser) {
          * its type keyword. */
         if (was_field_name_rejected) continue;
 
-        /* Current token is now the type; parse it and backfill all names in this group */
-        const char *type_name = parse_complex_type(parser);
-        if (!type_name) return NULL;
+        /* Current token is now the type, on the line of the last name; parse it
+         * and backfill all names in this group. */
+        const char *type_name = parser->current_token.line == parser->previous_token.line
+            ? parse_complex_type(parser) : report_missing_type(parser);
+        if (!type_name) {
+            /* Drop the group and the rest of its line, stopping at the '}' */
+            int failed_line = parser->previous_token.line;
+            while (!current_token_is(parser, TOKEN_RIGHT_BRACE) && !current_token_is(parser, TOKEN_END_OF_FILE) &&
+                   parser->current_token.line == failed_line) {
+                next_token(parser);
+            }
+            node->data.struct_declaration.field_count = group_start;
+            continue;
+        }
+        member_end_line = current_token_end_line(parser);
         for (int i = group_start; i < node->data.struct_declaration.field_count; i++) {
             node->data.struct_declaration.fields[i].type_name = type_name;
             node->data.struct_declaration.fields[i].default_value = NULL;
@@ -3162,6 +3264,7 @@ static AstNode *parse_struct_declaration(Parser *parser) {
                 const char *tag = parser->current_token.literal;
                 node->data.struct_declaration.fields[group_start].json_tag = tag;
             }
+            member_end_line = current_token_end_line(parser);
             next_token(parser);
         }
 
@@ -3172,17 +3275,12 @@ static AstNode *parse_struct_declaration(Parser *parser) {
             for (int i = group_start; i < node->data.struct_declaration.field_count; i++) {
                 node->data.struct_declaration.fields[i].default_value = default_value;
             }
+            member_end_line = current_token_end_line(parser);
             next_token(parser);
         }
 
         /* Skip optional trailing comma after a field type */
         if (current_token_is(parser, TOKEN_COMMA)) next_token(parser);
-
-        /* ';' separates fields on one line */
-        while (current_token_is(parser, TOKEN_SEMICOLON)) {
-            field_separated = true;
-            next_token(parser);
-        }
     }
 
     return node;
@@ -3201,8 +3299,7 @@ static AstNode *parse_enum_declaration(Parser *parser) {
     next_token(parser); /* skip { */
     while (current_token_is(parser, TOKEN_SEMICOLON)) next_token(parser);
 
-    int previous_variant_line = -1;
-    bool variant_separated = false;
+    int variant_end_line = -1;
     int value_capacity = GROW_ARRAY_INITIAL_CAPACITY;
     node->data.enum_declaration.value_count = 0;
     node->data.enum_declaration.values = arena_allocate(parser->arena, sizeof(EnumValue) * value_capacity);
@@ -3260,14 +3357,11 @@ static AstNode *parse_enum_declaration(Parser *parser) {
         }
 
         /* E2069: variants on the same line must be separated by ';' */
-        if (previous_variant_line >= 0 && parser->current_token.line == previous_variant_line && !variant_separated) {
+        if (parser->current_token.line == variant_end_line) {
             diagnostic_error_message(parser->diagnostics, "E2069",
                 arena_copy_string(parser->arena,"enum variants on the same line must be separated by ';'; add ';' between them or start the next variant on a new line"),
                 parser->file, parser->current_token.line, parser->current_token.column, 0);
         }
-        variant_separated = false;
-        previous_variant_line = parser->current_token.line;
-
         EnumValue *variant = &node->data.enum_declaration.values[node->data.enum_declaration.value_count];
         variant->name = parser->current_token.literal;
         variant->value = NULL;
@@ -3309,11 +3403,12 @@ static AstNode *parse_enum_declaration(Parser *parser) {
         if (peek_token_is(parser, TOKEN_COMMA)) {
             next_token(parser);
         }
+        variant_end_line = current_token_end_line(parser);
         next_token(parser);
 
         /* ';' separates variants on one line */
         while (current_token_is(parser, TOKEN_SEMICOLON)) {
-            variant_separated = true;
+            variant_end_line = -1;
             next_token(parser);
         }
     }
@@ -3732,24 +3827,6 @@ static AstNode *parse_alias_declaration(Parser *parser) {
 static bool is_assignment_operator(TokenType type) {
     return type == TOKEN_ASSIGN || type == TOKEN_PLUS_ASSIGN || type == TOKEN_MINUS_ASSIGN ||
            type == TOKEN_ASTERISK_ASSIGN || type == TOKEN_SLASH_ASSIGN || type == TOKEN_PERCENT_ASSIGN;
-}
-
-/* True for `name operand <operator> ...` on one line where `name` is a near
- * miss of a statement word: no declaration can continue with an operator, so
- * this is a misspelled statement over an expression such as `retrun x + 1`. */
-static bool is_misspelled_statement_before_operand(Parser *parser) {
-    if (!current_token_is(parser, TOKEN_IDENTIFIER) || !peek_token_is(parser, TOKEN_IDENTIFIER) ||
-        parser->peek_token.line != parser->current_token.line ||
-        !diagnostic_suggest_statement_name(parser->current_token.literal)) return false;
-    ParserSnapshot snapshot;
-    parser_snapshot_save(parser, &snapshot);
-    next_token(parser);
-    TokenType following = parser->peek_token.type;
-    bool is_operator = parser->peek_token.line == parser->current_token.line &&
-        following != TOKEN_LESS_THAN && get_token_precedence(following) > PRECEDENCE_LOWEST &&
-        get_token_precedence(following) < PRECEDENCE_CALL;
-    parser_snapshot_restore(parser, &snapshot);
-    return is_operator;
 }
 
 /* `name: for ...` — a label before a loop. Current token is the name. */
@@ -4193,16 +4270,6 @@ static AstNode *parse_statement(Parser *parser) {
         if (current_token_is(parser, TOKEN_IDENTIFIER) && peek_token_is(parser, TOKEN_COLON)) {
             return parse_labeled_statement(parser);
         }
-        if (is_misspelled_statement_before_operand(parser)) {
-            /* `retrun x + 1`: the typechecker reports the misspelled name, so
-             * keep it as the statement and drop the rest of the line. */
-            AstNode *node = ast_allocate(parser->arena, NODE_EXPRESSION_STATEMENT, parser->current_token);
-            node->data.expression_statement.expression = parse_expression(parser, PRECEDENCE_LOWEST);
-            int statement_line = parser->current_token.line;
-            while (!peek_token_is(parser, TOKEN_END_OF_FILE) && parser->peek_token.line == statement_line)
-                next_token(parser);
-            return node;
-        }
         if (current_token_is(parser, TOKEN_IDENTIFIER) &&
             parser->peek_token.line == parser->current_token.line &&
             (peek_token_is(parser, TOKEN_IDENTIFIER) || peek_token_is(parser, TOKEN_COMMA) ||
@@ -4300,6 +4367,7 @@ AstNode *parser_parse_program(Parser *parser) {
             continue;
         }
         parser->seen_attribute_mask = 0;
+        int errors_before = parser->diagnostics->error_count;
         AstNode *statement = parse_statement(parser);
         if (statement && statement->kind == NODE_BLOCK_STATEMENT && !statement->data.block.is_unsafe) {
             /* `A, B i64 = 1, 2` at file scope: one global per name. */
@@ -4317,7 +4385,7 @@ AstNode *parser_parse_program(Parser *parser) {
             synchronize_parser(parser);
             continue;
         }
-        next_token(parser);
+        advance_past_statement(parser, statement, errors_before);
     }
 
     return program;

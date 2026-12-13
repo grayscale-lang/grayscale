@@ -429,81 +429,6 @@ double gray_builtin_string_to_f64(GrayString string) {
     return result;
 }
 
-/* --- composite to_string --- */
-
-/* A floating-point element in its shortest round-trip form at its own width. */
-static void format_float_element(char *output, size_t out_size, const void *element, int32_t element_kind) {
-    gray_fmt_shortest_floating_point(output, out_size, gray_elem_to_double(element_kind, element),
-        element_kind == GRAY_ELEM_F32 ? 32 : 64);
-}
-
-/* An integer element of any width, read by its element kind, as decimal
- * text appended to `output`. */
-static void format_integer_element(GrayArena *arena, GrayFmtOut *output, const void *element, int32_t element_kind) {
-    GrayString text;
-    switch (element_kind) {
-    case GRAY_ELEM_I128: text = gray_i128_to_string(arena, *(const gray_i128 *)element); break;
-    case GRAY_ELEM_U128: text = gray_u128_to_string(arena, *(const gray_u128 *)element); break;
-    case GRAY_ELEM_I256: text = gray_i256_to_string(arena, *(const gray_i256 *)element); break;
-    case GRAY_ELEM_U256: text = gray_u256_to_string(arena, *(const gray_u256 *)element); break;
-    case GRAY_ELEM_U8: case GRAY_ELEM_U16: case GRAY_ELEM_U32: case GRAY_ELEM_U64:
-        gray_fmt_out_printf(output, "%" PRIu64, gray_elem_to_u64(element_kind, element));
-        return;
-    default:
-        gray_fmt_out_printf(output, "%" PRId64, gray_elem_to_i64(element_kind, element));
-        return;
-    }
-    gray_fmt_out_printf(output, "%.*s", (int)text.len, text.data);
-}
-
-/* Append one element/value of the given kind (see the to_string callers) to
- * `output`, which grows to hold it. An integer is read by its element kind. */
-static void format_value_into(GrayArena *arena, GrayFmtOut *output, int kind,
-                              const void *value_pointer, int32_t element_kind) {
-    switch (kind) {
-    case 0:
-        format_integer_element(arena, output, value_pointer, element_kind);
-        break;
-    case 1: {
-        char floating_point_buffer[GRAY_FLOATING_POINT_STRING_BUFFER_SIZE];
-        format_float_element(floating_point_buffer, sizeof(floating_point_buffer), value_pointer, element_kind);
-        gray_fmt_out_printf(output, "%s", floating_point_buffer);
-        break;
-    }
-    case 2: {
-        const GrayString *element = (const GrayString *)value_pointer;
-        gray_fmt_out_printf(output, "\"%.*s\"", (int)element->len, element->data ? element->data : "");
-        break;
-    }
-    case 3:
-        gray_fmt_out_printf(output, "%s", *(const bool *)value_pointer ? "true" : "false");
-        break;
-    case 6: {
-        int32_t codepoint = *(const int32_t *)value_pointer;
-        char utf8[4]; int utf8_length = codepoint_to_utf8(codepoint, utf8);
-        gray_fmt_out_write("'", 1, 1, output);
-        gray_fmt_out_write(utf8, 1, (size_t)utf8_length, output);
-        gray_fmt_out_write("'", 1, 1, output);
-        break;
-    }
-    case 7:
-        gray_fmt_out_printf(output, "%d", *(const int *)value_pointer);
-        break;
-    }
-}
-
-GrayString gray_builtin_array_to_string(GrayArena *arena, GrayArray *array, int element_kind) {
-    GrayFmtOut output = {0};
-    gray_fmt_out_write("{", 1, 1, &output);
-    for (int32_t i = 0; i < array->len; i++) {
-        if (i > 0) gray_fmt_out_write(", ", 1, 2, &output);
-        format_value_into(arena, &output, element_kind,
-            (char *)array->data + (size_t)i * (size_t)array->elem_size, array->elem_kind);
-    }
-    gray_fmt_out_write("}", 1, 1, &output);
-    return gray_fmt_out_finish(arena, &output);
-}
-
 /* --- GrayFmtOut: the in-memory stream generated print code can target --- */
 
 static void format_output_reserve(GrayFmtOut *output, size_t extra) {
@@ -596,21 +521,3 @@ GrayString gray_builtin_char_to_utf8(GrayArena *arena, int32_t codepoint) {
     return gray_string_new(arena, buffer, (int32_t)length);
 }
 
-GrayString gray_builtin_map_to_string(GrayArena *arena, GrayMap *map, int value_kind) {
-    GrayFmtOut output = {0};
-    gray_fmt_out_write("{", 1, 1, &output);
-    bool first_entry = true;
-    for (int32_t order_index = 0; order_index < map->order_len; order_index++) {
-        int32_t i = map->order[order_index];
-        if (i < 0 || map->states[i] != 1) continue;
-        if (!first_entry) gray_fmt_out_write(", ", 1, 2, &output);
-        first_entry = false;
-        GrayString *key_pointer = (GrayString *)((char *)map->keys + (size_t)i * map->key_size);
-        gray_fmt_out_printf(&output, "\"%.*s\": ", (int)key_pointer->len, key_pointer->data ? key_pointer->data : "");
-        void *value_pointer = (char *)map->values + (size_t)i * map->value_size;
-        format_value_into(arena, &output, value_kind, value_pointer, map->value_kind);
-    }
-    if (map->count == 0) gray_fmt_out_write(":", 1, 1, &output);
-    gray_fmt_out_write("}", 1, 1, &output);
-    return gray_fmt_out_finish(arena, &output);
-}

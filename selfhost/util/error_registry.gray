@@ -98,6 +98,8 @@ fn error_registry() -> map[string:string] {
         "E2101": "a declaration with a list of values takes one shared type after the last name; per-name types are not supported",
         "E2102": "'or_default' needs a binding to substitute into; write 'mut value = call() or_default fallback'",
         "E2103": "a label can only be placed before a loop; '%s' is followed by something that is not 'for', 'for_each', 'as_long_as' or 'loop'",
+        "E2104": "statements on the same line must be separated by ';'; add ';' between them or start the next statement on a new line",
+        "E2105": "expected a type; write it on the same line, after the name, and separate names that share a type with ','",
         "E3001": "type mismatch: cannot assign %s to %s",
         "E3002": "invalid operands: cannot use '%s' with %s and %s",
         "E3003": "%s index must be an integer, got %s",
@@ -295,6 +297,8 @@ fn error_registry() -> map[string:string] {
         "E3215": "'distinct alias %s' must target a primitive type (an integer, f32, f64, bool, char, or string), not '%s'",
         "E3216": "cannot pass a string to '%s'; the C function keeps the pointer past the string's scope. Pass to_c_string(...) instead",
         "E3217": "'%s' nests types more than %d levels deep",
+        "E3218": "variable '%s' needs a type or a value",
+        "E3219": "member '%s' of '%s' is read-only",
         "E4001": "undefined variable '%s'",
         "E4002": "undefined function '%s'",
         "E4003": "variable '%s' already declared in this scope (line %d)",
@@ -441,7 +445,8 @@ fn error_registry() -> map[string:string] {
         "W3003": "fixed-size array %s initialized with only %d of %d elements; remaining will be zero-valued",
         "W3005": "when statement matches on enum values without #strict and no default; exhaustiveness is not checked",
         "W3006": "empty default branch in when statement; unmatched values are silently ignored",
-        "W3007": "%s '%s' is deprecated"
+        "W3007": "%s '%s' is deprecated",
+        "W3008": "value of strings.Builder set directly; use strings.builder_clear and strings.builder_append"
     }
     return registry
 }
