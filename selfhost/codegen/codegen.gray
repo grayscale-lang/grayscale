@@ -4350,6 +4350,7 @@ fn gen_assign(generator ^CodeGen, node ^ast.AstNode) {
         member_checks = enclosing_iteration_checks(generator, node, data^.target)
         if member_checks != "" { emit_line_prefix(generator, member_checks) }
     }
+    if gen_builder_value_assignment(generator, node) { return }
     // A member of an Error. The value is worked out before the Error is created, and a message
     // is copied to the heap arena, which outlives every scope the Error may be in.
     if data^.target^.kind == ast.NodeKind.MEMBER_EXPR && data^.target^.member^.is_error_write {
@@ -4454,6 +4455,33 @@ fn gen_assign(generator ^CodeGen, node ^ast.AstNode) {
         is token.TokenKind.PERCENT_ASSIGN { emit_line(generator, "${target} = ${compound_value(generator, node, target, value, token.TokenKind.PERCENT)};") }
         default { emit_line(generator, "${target} = ${value};") }
     }
+}
+
+// `builder.value = text` replaces the builder's contents and `+=` appends to them.
+// False when the target is not a Builder's value.
+fn gen_builder_value_assignment(generator ^CodeGen, node ^ast.AstNode) -> bool {
+    data = node^.assign
+    if data^.target^.kind != ast.NodeKind.MEMBER_EXPR || data^.target^.member^.member != "value" { return false }
+    object = data^.target^.member^.object
+    object_type = expr_type(generator, object)
+    is_through_pointer = strings.starts_with(object_type, "^")
+    mut handle_name = object_type
+    if is_through_pointer { handle_name = strings.slice(object_type, 1, len(object_type)) }
+    handle_name = unqualified_type_name(handle_name)
+    handle_names, _ = handle_members(generator, handle_name)
+    if handle_name != "Builder" || !arrays.contains(handle_names, "value") { return false }
+    mut handle = gen_expr(generator, object)
+    if is_through_pointer && !is_deref(object) {
+        if object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.raw_names, object^.label^.value) {
+            handle = "*${handle}"
+        } otherwise {
+            handle = deref_text(generator, handle, object_type, node)
+        }
+    }
+    mut clear_text = "gray_strings_builder_clear(_bw); "
+    if data^.op == token.TokenKind.PLUS_ASSIGN { clear_text = "" }
+    emit_line(generator, "{ GrayStringsBuilder *_bw = ${handle}; GrayString _bv = ${gen_expr(generator, data^.value)}; if (!_bw) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0080\", \"nil pointer dereference\"); } ${clear_text}gray_strings_builder_append(_bw, _bv); }")
+    return true
 }
 
 // The C operator of an assignment.

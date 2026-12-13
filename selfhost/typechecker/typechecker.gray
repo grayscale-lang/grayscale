@@ -4722,7 +4722,8 @@ fn resolve_wrapping_call(checker ^TypeChecker, node ^ast.AstNode, display_name s
 // True when `expression` names a place that has an address: a variable (not a
 // type name), or a member, element or dereference of one.
 // E3219: a write, or an address taken, through a member of a handle type,
-// UUID, SourceLocation, FileInfo or ExecResult. Those members are read-only.
+// UUID, SourceLocation, FileInfo or ExecResult. Those members are read-only;
+// `builder.value = text` is the exception, see report_builder_value_write.
 fn report_write_to_handle_member(checker ^TypeChecker, report_node ^ast.AstNode, target ^ast.AstNode) -> bool {
     mut current = target
     as_long_as current != nil {
@@ -4748,6 +4749,18 @@ fn report_write_to_handle_member(checker ^TypeChecker, report_node ^ast.AstNode,
         }
     }
     return false
+}
+
+// W3008: `builder.value = text` is allowed, and warns. False when `target` is not that.
+fn report_builder_value_write(checker ^TypeChecker, report_node ^ast.AstNode, target ^ast.AstNode) -> bool {
+    if target^.kind != ast.NodeKind.MEMBER_EXPR || target^.member^.member != "value" { return false }
+    object_type = resolve_expression(checker, target^.member^.object)
+    mut type_name = ""
+    if object_type^.kind == types.TypeKind.STRUCT { type_name = object_type^.name }
+    if object_type^.kind == types.TypeKind.POINTER { type_name = object_type^.element_type }
+    if type_name != "Builder" || !stdlib_opaque_type_available(checker, type_name) { return false }
+    add_diagnostic(checker, "W3008", error_registry.registry_message("W3008"), report_node^.tok.file, report_node^.tok.line, report_node^.tok.col)
+    return true
 }
 
 fn is_assignment_target(checker ^TypeChecker, expression ^ast.AstNode) -> bool {
@@ -11303,7 +11316,7 @@ fn check_assign_statement(checker ^TypeChecker, node ^ast.AstNode) {
     // itself is not modified.
     // The chain stops at a dereference: the memory behind a pointer is not the constant
     mut const_root_name = assignment_target_root_name(target)
-    if report_write_to_handle_member(checker, node, target) { const_root_name = "" }
+    if !report_builder_value_write(checker, node, target) && report_write_to_handle_member(checker, node, target) { const_root_name = "" }
     if const_root_name != "" {
         symbol = scope.scope_lookup(checker^.current_scope, const_root_name)
         if symbol != nil && symbol_is_const_write_target(symbol) {

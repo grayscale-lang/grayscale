@@ -3426,7 +3426,7 @@ A type provided by the compiler or a standard library module prints as `Name{mem
 
 The members of each type are described in its own section: [`Error`](#101-error-type), [`SourceLocation`](#319-source-location-type-sourcelocation), [`Builder`](#93-strings-module-strings), [`FileInfo`](#99-io-module-io), [`ExecResult`](#910-os-module-os), [`HttpResponse`](#911-http-module-http), [`UUID`](#914-uuid-module-uuid), [`Database`](#916-sqlite-module-sqlite), [`Router` and `HttpRequest`](#917-server-module-server), [`Socket` and `Listener`](#920-net-module-net), [`Thread`](#921-threads-module-threads), [`Mutex`](#922-sync-module-sync), [`Channel`](#923-channels-module-channels), [`Arena`](#924-memory-module-mem) and [`SpinLock`](#925-atomic-module-atomic).
 
-The members of `Arena`, `Builder`, `Channel`, `Database`, `ExecResult`, `FileInfo`, `Listener`, `Router`, `SourceLocation`, `Socket`, `Thread` and `UUID` can be read but not assigned. `Mutex` and `SpinLock` have no members and print as `Name{0x...}` or `Name{nil}`.
+The members of `Arena`, `Channel`, `Database`, `ExecResult`, `FileInfo`, `Listener`, `Router`, `SourceLocation`, `Socket`, `Thread` and `UUID` can be read but not assigned. `Mutex` and `SpinLock` have no members and print as `Name{0x...}` or `Name{nil}`.
 
 #### Input Functions
 
@@ -3763,7 +3763,7 @@ do rows_to_csv(rows [[string]]) -> string {
 |---|---|---|
 | `value` | `string` | the text appended so far |
 
-`value` is read-only. A zero-value `Builder` reads `""`.
+`value` can be assigned: `=` replaces the text and `+=` appends to it. Either one is a compile-time warning, and `strings.builder_clear` and `strings.builder_append` do the same without it. The address of `value` can't be taken. A zero-value `Builder` reads `""`, and assigning its `value` is a runtime panic.
 
 ```gray
 import @strings

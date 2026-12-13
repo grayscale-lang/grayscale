@@ -556,7 +556,7 @@ GrayString gray_strings_from_chars(GrayArena *arena, GrayArray *chars);
  *@group Builder
  *@kind type
  *@field value string
- *@desc A growable byte accumulator for assembling a string from many pieces without the O(n^2) copying of repeated `+=`. Arena-managed like any struct: it goes out of scope with its enclosing arena, with no manual free. The buffer grows by doubling, so N appends totalling M bytes cost amortized O(M). Create one with strings.builder(), append with the builder_append* functions, and finalize once with strings.build(). Must be declared mut; a function that appends to a caller's builder takes it as &b Builder.
+ *@desc A growable byte accumulator for assembling a string from many pieces without the O(n^2) copying of repeated `+=`. Arena-managed like any struct: it goes out of scope with its enclosing arena, with no manual free. The buffer grows by doubling, so N appends totalling M bytes cost amortized O(M). Create one with strings.builder(), append with the builder_append* functions, and finalize once with strings.build(). Must be declared mut; a function that appends to a caller's builder takes it as &b Builder. value holds the text so far; assigning it directly is allowed, with a warning.
  *@example
  *   import @strings
  *   mut b Builder = strings.builder()

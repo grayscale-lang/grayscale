@@ -445,7 +445,8 @@ fn error_registry() -> map[string:string] {
         "W3003": "fixed-size array %s initialized with only %d of %d elements; remaining will be zero-valued",
         "W3005": "when statement matches on enum values without #strict and no default; exhaustiveness is not checked",
         "W3006": "empty default branch in when statement; unmatched values are silently ignored",
-        "W3007": "%s '%s' is deprecated"
+        "W3007": "%s '%s' is deprecated",
+        "W3008": "value of strings.Builder set directly; use strings.builder_clear and strings.builder_append"
     }
     return registry
 }

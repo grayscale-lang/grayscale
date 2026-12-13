@@ -3,7 +3,7 @@
 > Auto-generated from `grayc/src/util/error_codes.h`. Do not edit manually.
 > Run `make grayc generate-errors` to regenerate.
 
-**Total: 598 codes** (415 errors, 17 warnings, 166 panics)
+**Total: 599 codes** (415 errors, 18 warnings, 166 panics)
 
 ---
 
@@ -450,6 +450,7 @@
 | `W3005` | safety | when statement matches on enum values without #strict and no default; exhaustiveness is not checked |
 | `W3006` | safety | empty default branch in when statement; unmatched values are silently ignored |
 | `W3007` | deprecation | %s '%s' is deprecated |
+| `W3008` | safety | value of strings.Builder set directly; use strings.builder_clear and strings.builder_append |
 
 ---
 
@@ -649,4 +650,4 @@ Runtime panics are fatal errors that terminate the program immediately. They are
 
 ---
 
-*Generated on 2026-12-13 15:48:07 UTC*
+*Generated on 2026-12-13 17:33:52 UTC*

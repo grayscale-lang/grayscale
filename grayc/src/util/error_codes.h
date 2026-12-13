@@ -645,7 +645,8 @@
     GRAY_WARNING("W3003", "safety", "fixed-size array %s initialized with only %d of %d elements; remaining will be zero-valued") \
     GRAY_WARNING("W3005", "safety", "when statement matches on enum values without #strict and no default; exhaustiveness is not checked") \
     GRAY_WARNING("W3006", "safety", "empty default branch in when statement; unmatched values are silently ignored") \
-    GRAY_WARNING("W3007", "deprecation", "%s '%s' is deprecated")
+    GRAY_WARNING("W3007", "deprecation", "%s '%s' is deprecated") \
+    GRAY_WARNING("W3008", "safety", "value of strings.Builder set directly; use strings.builder_clear and strings.builder_append")
 
 /* Look up the canonical message for a code like "E3050" or "W2001".
  * Returns NULL if the code is unknown. The returned pointer is a

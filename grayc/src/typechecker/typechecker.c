@@ -2701,7 +2701,8 @@ static const HandleMemberStruct handle_member_structs[] = {
 static bool is_stdlib_opaque_type_available(TypeChecker *checker, const char *bare_name);
 
 /* E3219: a write, or an address taken, through a member of a handle type,
- * UUID, SourceLocation, FileInfo or ExecResult. Those members are read-only. */
+ * UUID, SourceLocation, FileInfo or ExecResult. Those members are read-only;
+ * `builder.value = text` is the exception, see report_builder_value_write. */
 static bool report_write_to_handle_member(TypeChecker *checker, AstNode *report_node, AstNode *target) {
     for (AstNode *current = target; current; ) {
         if (current->kind == NODE_MEMBER_EXPRESSION) {
@@ -2733,6 +2734,21 @@ static bool report_write_to_handle_member(TypeChecker *checker, AstNode *report_
         }
     }
     return false;
+}
+
+/* W3008: `builder.value = text` is allowed, and warns. False when `target` is
+ * not that. */
+static bool report_builder_value_write(TypeChecker *checker, AstNode *report_node, AstNode *target) {
+    if (target->kind != NODE_MEMBER_EXPRESSION || strcmp(target->data.member.member, "value") != 0) return false;
+    GrayType *object_type = type_table_get(checker->type_table, target->data.member.object);
+    const char *type_name_text = !object_type ? NULL :
+        object_type->kind == TYPE_KIND_STRUCT ? object_type->name :
+        object_type->kind == TYPE_KIND_POINTER ? object_type->element_type : NULL;
+    if (!type_name_text || strcmp(type_name_text, "Builder") != 0 ||
+        !is_stdlib_opaque_type_available(checker, type_name_text)) return false;
+    diagnostic_warning_code(checker->diagnostics, "W3008", NODE_FILE(checker, report_node),
+        report_node->token.line, report_node->token.column, 0);
+    return true;
 }
 
 /* --- pointer_checker_mem_walk: cross-function @mem summary --- */
@@ -16854,7 +16870,8 @@ static void check_assign_statement(TypeChecker *checker, AstNode *node) {
      * Uses assignment_target_root_name() to walk arbitrarily nested
      * member/index chains so that e.g. o.inner.value = 999 is caught. */
     const char *const_name = NULL;
-    if (!report_write_to_handle_member(checker, node, target)) {
+    if (report_builder_value_write(checker, node, target) ||
+        !report_write_to_handle_member(checker, node, target)) {
         const char *root = target_root_display(checker, target);
         if (root && !was_e6008_reported) {
             Symbol *symbol = target_root_symbol(checker, target);

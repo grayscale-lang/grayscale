@@ -12403,6 +12403,40 @@ static void emit_assign_statement(CodeGen *codegen, AstNode *node) {
     if (node->data.assign.target->kind == NODE_MEMBER_EXPRESSION)
         emit_enclosing_iteration_checks(codegen, node, node->data.assign.target);
 
+    /* `builder.value = text` replaces the builder's contents and `+=` appends
+     * to them. */
+    if (node->data.assign.target->kind == NODE_MEMBER_EXPRESSION &&
+        strcmp(node->data.assign.target->data.member.member, "value") == 0) {
+        AstNode *object = node->data.assign.target->data.member.object;
+        GrayType *object_type = codegen_type_of(codegen, object);
+        bool is_through_pointer = object_type && object_type->kind == TYPE_KIND_POINTER &&
+            !(object->kind == NODE_LABEL && is_reference_variable(codegen, object->data.label.value));
+        const HandleStruct *handle_struct = !object_type ? NULL : find_handle_struct(codegen,
+            object_type->kind == TYPE_KIND_STRUCT ? object_type->name :
+            object_type->kind == TYPE_KIND_POINTER ? object_type->element_type : NULL);
+        if (handle_struct && strcmp(handle_struct->name, "Builder") == 0) {
+            emit_indent(codegen);
+            emit(codegen, "{ GrayStringsBuilder *_bw = ");
+            if (is_through_pointer && !(object->kind == NODE_LABEL && is_raw_variable(codegen, object->data.label.value))) {
+                emit(codegen, "*(__typeof__(");
+                emit_expression(codegen, object);
+                emit(codegen, "))gray_ptr_check((void *)(");
+                emit_expression(codegen, object);
+                emit_formatted(codegen, "), \"%s\", %d)", codegen_file_literal(codegen), node->token.line);
+            } else {
+                if (is_through_pointer) emit(codegen, "*");
+                emit_expression(codegen, object);
+            }
+            emit(codegen, "; GrayString _bv = ");
+            emit_expression(codegen, node->data.assign.value);
+            emit_formatted(codegen, "; if (!_bw) { gray_panic_code_at(\"%s\", %d, \"P0080\", \"nil pointer dereference\"); } ",
+                codegen_file_literal(codegen), node->token.line);
+            if (node->data.assign.operator != TOKEN_PLUS_ASSIGN) emit(codegen, "gray_strings_builder_clear(_bw); ");
+            emit(codegen, "gray_strings_builder_append(_bw, _bv); }\n");
+            return;
+        }
+    }
+
     /* A member of an Error. The value is worked out before the Error is
      * created, and a message is copied to the heap arena, which outlives every
      * scope the Error may be in. */
