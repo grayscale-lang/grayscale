@@ -4394,7 +4394,8 @@ static void emit_member_expression(CodeGen *codegen, AstNode *node) {
                         panic_call(codegen, node, "P0080", ""), sanitize_name(node->data.member.member));
                 }
             }
-        } else if (is_through_pointer || (!is_object_reference && object_type && object_type->kind == TYPE_KIND_ERROR)) {
+        } else if (is_through_pointer || (!is_object_reference && !is_object_multi_temporary &&
+                   object_type && object_type->kind == TYPE_KIND_ERROR)) {
             /* Error has fields code (ErrorCode, an integer enum) and msg; '.message' is an
              * accepted alias for '.msg'. The value is a GrayError* that is
              * NULL on the success path, so guard the read: without it a

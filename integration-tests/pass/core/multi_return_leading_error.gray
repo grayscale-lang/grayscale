@@ -1,0 +1,63 @@
+/*
+ * multi_return_leading_error.gray - A function whose first return value is an
+ * Error can be destructured, whatever follows it.
+ */
+
+do twice(item Error) -> (Error, Error) {
+    return item, item
+}
+
+do counted(item Error) -> (Error, i64) {
+    return item, 7
+}
+
+do forward(item Error) -> (Error, Error) {
+    mut first = twice(item) or_return
+    return first, nil
+}
+
+do both(item ^Error) -> (^Error, Error) {
+    return item, nil
+}
+
+do forward_pointer(item ^Error) -> (^Error, Error) {
+    mut first = both(item) or_return
+    return first, nil
+}
+
+do main() {
+    mut passed = 0
+    mut failed = 0
+
+    mut first, second = twice(error(.NotFound, "x"))
+    failure, count = counted(error(.NotFound, "y"))
+    none, also_none = twice(nil)
+    skipped, _ = twice(error(.NotFound, "z"))
+    forwarded, _ = forward(nil)
+    mut held = error(.NotFound, "w")
+    through, _ = forward_pointer(addr(held))
+
+    checks = {
+        first.msg == "x",
+        second.msg == "x",
+        failure.msg == "y",
+        count == 7,
+        none == nil && also_none == nil,
+        skipped.msg == "z",
+        forwarded == nil,
+        through.msg == "w"
+    }
+    for i in range(0, len(checks)) {
+        if checks[i] {
+            passed += 1
+        } otherwise {
+            println("FAIL: check ${i}")
+            failed += 1
+        }
+    }
+
+    println("passed: ${passed}, failed: ${failed}")
+    if failed > 0 {
+        panic("multi_return_leading_error failed")
+    }
+}

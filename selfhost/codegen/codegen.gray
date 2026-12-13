@@ -881,7 +881,7 @@ fn gen_member(generator ^CodeGen, node ^ast.AstNode) -> string {
         if qualified_constant != "" && !object^.label^.is_local_reference { return qualified_constant }
     }
     // a multi-value call's temporary: its slots are v0, v1, ...
-    if object^.kind == ast.NodeKind.LABEL && strings.starts_with(object^.label^.value, "_gray_tmp") && strings.starts_with(member, "v") { return "${object^.label^.value}.${member}" }
+    if object^.kind == ast.NodeKind.LABEL && (strings.starts_with(object^.label^.value, ast.SYNTH_TMP) || strings.starts_with(object^.label^.value, ast.SYNTH_OR)) && strings.starts_with(member, "v") { return "${object^.label^.value}.${member}" }
     // extern.NAME: a constant or variable of a C header
     if object^.kind == ast.NodeKind.LABEL && object^.label^.value == "extern" { return member }
     // ErrorCode.VARIANT: a slot of the program-wide open enum
