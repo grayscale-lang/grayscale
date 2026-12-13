@@ -8686,6 +8686,9 @@ static bool type_argument_names_a_type(TypeChecker *checker, const char *name) {
     if (generic_bindings_find(&checker->generics, name) >= 0) return true;
     if (typechecker_is_builtin(name) && type_from_name(name) != &TYPE_UNKNOWN)
         return true;
+    /* Error is not a builtin function, and Mutex and SpinLock are not
+     * registered structs. */
+    if (strcmp(name, "Error") == 0 || is_stdlib_opaque_type_available(checker, name)) return true;
     const char *resolved = resolve_type_alias(checker,
         checker_resolve_type_name(checker, name));
     if (!resolved || strcmp(resolved, name) == 0) return false;
