@@ -1,0 +1,52 @@
+/*
+ * ref_struct_field_access.gray
+ * Fields of a struct are read and written through a ref() of it, whether the
+ * reference names a local or a nested struct field.
+ */
+
+const Inner struct {
+    name string
+    count i64
+}
+
+const Outer struct {
+    inner Inner
+}
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut point = Inner{name: "a", count: 0}
+    r = ref(point)
+    mut before = r.name
+    r.name = "b"
+    r.count += 2
+    r.count++
+    if before == "a" && point.name == "b" && r.count == 3 {
+        println("  [PASS] fields are read and written through ref() of a struct")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${before} ${point.name} ${point.count}")
+        failed += 1
+    }
+
+    mut outer = Outer{inner: Inner{name: "c", count: 0}}
+    o = ref(outer)
+    o.inner.name = "d"
+    i = ref(outer.inner)
+    if o.inner.name == "d" && i.name == "d" {
+        println("  [PASS] nested fields are reached through ref()")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${outer.inner.name}")
+        failed += 1
+    }
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

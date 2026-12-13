@@ -954,7 +954,9 @@ fn gen_member(generator ^CodeGen, node ^ast.AstNode) -> string {
         return "gray_member_${handle_name}_${member}(${handle})"
     }
     // A pointer reached with `.` dereferences implicitly
-    if strings.starts_with(expr_type(generator, object), "^") && !is_deref(object) {
+    // a ref() variable is already read through its address; a `&` parameter is not
+    is_reference_local = object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.ref_params, object^.label^.value) && !arrays.contains(generator^.current_params, object^.label^.value)
+    if strings.starts_with(expr_type(generator, object), "^") && !is_deref(object) && !is_reference_local {
         pointer_text = gen_expr(generator, object)
         if object^.kind == ast.NodeKind.LABEL && arrays.contains(generator^.raw_names, object^.label^.value) { return "${pointer_text}->${member}" }
         pointee_c = ctype(generator, strings.slice(expr_type(generator, object), 1, len(expr_type(generator, object))))
