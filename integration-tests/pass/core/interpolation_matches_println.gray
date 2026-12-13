@@ -1,11 +1,9 @@
 /*
  * Interpolating an array or map gives the text println prints, including for
- * string enums, error codes and func references held in an array.
+ * string enums and error codes.
  */
 
 const Name enum { A = "aa"; B = "bb" }
-
-do one() {}
 
 do expect(got string, want string) {
     if got != want {
@@ -25,7 +23,5 @@ do main() {
     expect("${words}", "{\"w\"}")
     mut empty map[string:i64] = {:}
     expect("${empty}", "{:}")
-    mut calls [func] = {()one}
-    assert("${calls}" != "{0}", "func array")
     println("ALL TESTS PASSED")
 }

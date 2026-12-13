@@ -1,0 +1,16 @@
+/*
+ * Error Test: E5028 - a value holding a func reference passed to print function
+ * Expected: compile-time error for an array or struct that holds a func ref
+ */
+
+const Box struct {
+    call func()
+}
+
+do one() {}
+
+do main() {
+    calls [func] = {()one}
+    println(calls)
+    println(Box{call: ()one})
+}

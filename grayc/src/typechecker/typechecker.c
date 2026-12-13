@@ -9885,6 +9885,25 @@ static const char *tagged_enum_in_printed_type(TypeChecker *checker, GrayType *t
     return NULL;
 }
 
+/* True when a printed value is or contains a func reference: itself, an array
+ * element, a map value, or a struct field, at any depth. A bare `func` is a
+ * nameless struct type. A pointer prints as an address and is not followed. */
+static bool function_in_printed_type(TypeChecker *checker, GrayType *type, int depth) {
+    if (!type || depth > 8) return false;
+    if (type->kind == TYPE_KIND_FUNCTION) return true;
+    if (type->kind == TYPE_KIND_ARRAY && type->element_type)
+        return function_in_printed_type(checker, typechecker_type_from_name(checker, type->element_type), depth + 1);
+    if (type->kind == TYPE_KIND_MAP && type->value_type)
+        return function_in_printed_type(checker, typechecker_type_from_name(checker, type->value_type), depth + 1);
+    if (type->kind != TYPE_KIND_STRUCT) return false;
+    if (!type->name) return true;
+    StructInfo *struct_info = find_struct(checker, type->name);
+    if (!struct_info) return false;
+    for (int i = 0; i < struct_info->field_count; i++)
+        if (function_in_printed_type(checker, struct_info->field_types[i], depth + 1)) return true;
+    return false;
+}
+
 static void report_missing_pointee_field(TypeChecker *checker, AstNode *node, const char *pointee, const char *member);
 
 /* The handle type a copied value reaches through struct fields, array
@@ -9976,7 +9995,7 @@ static void check_print_argument(TypeChecker *checker, AstNode *node, const char
     if (argument_type->kind == TYPE_KIND_C_FUNCTION) {
         NODE_ERROR(checker, node, "E3168");
     }
-    if (argument_type->kind == TYPE_KIND_FUNCTION) {
+    if (function_in_printed_type(checker, argument_type, 0)) {
         NODE_ERROR_FORMATTED(checker, node, "E5028", function_name);
     }
     if (argument_type->kind == TYPE_KIND_ENUM && argument_type->name && typechecker_enum_is_tagged(checker, argument_type->name)) {
@@ -13423,7 +13442,6 @@ static GrayType *resolve_expression_inner(TypeChecker *checker, AstNode *node) {
              * location instead. */
             int line = node->token.line;
             int column = node->token.column;
-            bool is_function_type = (parameter_type->kind == TYPE_KIND_FUNCTION);
             if (parameter_type->kind == TYPE_KIND_VOID) {
                 diagnostic_error_code_formatted(checker->diagnostics, "E3187",
                     NODE_FILE(checker, node), line, column, 0,
@@ -13450,8 +13468,7 @@ static GrayType *resolve_expression_inner(TypeChecker *checker, AstNode *node) {
                     NODE_FILE(checker, node), line, column, 0,
                     "use when/is to destructure the payload first",
                     "a map", enum_display_name(checker, parameter_type->value_type));
-            } else if ((parameter_type->kind == TYPE_KIND_STRUCT && !parameter_type->name) ||
-                       is_function_type) {
+            } else if (function_in_printed_type(checker, parameter_type, 0)) {
                 /* A func reference has no printed form; println rejects it too. */
                 diagnostic_error_code_formatted_help(checker->diagnostics, "E3202",
                     NODE_FILE(checker, node), line, column, 0,

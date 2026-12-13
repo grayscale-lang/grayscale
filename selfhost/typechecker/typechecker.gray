@@ -3023,13 +3023,8 @@ fn report_unprintable_interpolation(checker ^TypeChecker, node ^ast.AstNode, par
         }
     }
     // A func reference has no printed form; println rejects it too.
-    if part_type^.kind == types.TypeKind.FUNCTION {
-        subject = "a function reference"
-    } or part_type^.kind == types.TypeKind.STRUCT && part_type^.name == "" {
-        subject = "a function reference"
-    }
-    if subject != "" {
-        add_diagnostic_help(checker, "E3202", error_registry.registry_message_formatted("E3202", {subject}), "call the function or format its result", node^.tok.file, node^.tok.line, node^.tok.col)
+    if function_in_printed_type(checker, part_type, 0) {
+        add_diagnostic_help(checker, "E3202", error_registry.registry_message_formatted("E3202", {"a function reference"}), "call the function or format its result", node^.tok.file, node^.tok.line, node^.tok.col)
     }
 }
 
@@ -5193,7 +5188,7 @@ fn resolve_builtin_call(checker ^TypeChecker, node ^ast.AstNode, name string) ->
         if print_type^.kind == types.TypeKind.C_FUNCTION {
             add_diagnostic(checker, "E3168", error_registry.registry_message("E3168"), node^.tok.file, node^.tok.line, node^.tok.col)
         }
-        if print_type^.kind == types.TypeKind.FUNCTION {
+        if function_in_printed_type(checker, print_type, 0) {
             add_diagnostic(checker, "E5028", error_registry.registry_message_formatted("E5028", {name}), node^.tok.file, node^.tok.line, node^.tok.col)
         }
         if print_type^.kind == types.TypeKind.ENUM && print_type^.name != "" && enum_is_tagged(checker, print_type^.name) {
@@ -6537,6 +6532,28 @@ fn tagged_enum_in_printed_type(checker ^TypeChecker, printed_type ^types.GrayTyp
         }
     }
     return ""
+}
+
+// True when a printed value is or contains a func reference: itself, an array element, a map
+// value, or a struct field, at any depth. A bare `func` is a nameless struct type. A pointer
+// prints as an address and is not followed.
+fn function_in_printed_type(checker ^TypeChecker, printed_type ^types.GrayType, depth i64) -> bool {
+    if printed_type == nil || depth > MAX_TYPE_DISPLAY_DEPTH { return false }
+    if printed_type^.kind == types.TypeKind.FUNCTION { return true }
+    if printed_type^.kind == types.TypeKind.ARRAY && printed_type^.element_type != "" {
+        return function_in_printed_type(checker, checker_type_from_name(checker, printed_type^.element_type), depth + 1)
+    }
+    if printed_type^.kind == types.TypeKind.MAP && printed_type^.value_type != "" {
+        return function_in_printed_type(checker, checker_type_from_name(checker, printed_type^.value_type), depth + 1)
+    }
+    if printed_type^.kind != types.TypeKind.STRUCT { return false }
+    if printed_type^.name == "" { return true }
+    info = find_struct(checker, printed_type^.name)
+    if info == nil { return false }
+    for_each field_type in info^.field_types {
+        if function_in_printed_type(checker, field_type, depth + 1) { return true }
+    }
+    return false
 }
 
 // The module variable or constant a qualified `mod.NAME` reference names: the
