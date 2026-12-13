@@ -285,7 +285,7 @@ void gray_os_init(int argc, char **argv);
  *@field stdout string
  *@field stderr string
  *@field signal i64
- *@desc The result returned by exec: the process's exit code, the standard output and standard error it produced, and the signal that terminated it (0 when it exited normally, and always 0 on Windows). ExecResult is reserved as a type name while os is imported.
+ *@desc The result returned by exec: the process's exit code, the standard output and standard error it produced, and the signal that terminated it (0 when it exited normally, and always 0 on Windows). ExecResult is reserved as a type name while os is imported. Members are read-only.
  *@example
  *   import @os
  *   mut result, err = os.exec("ls", {"-l"})

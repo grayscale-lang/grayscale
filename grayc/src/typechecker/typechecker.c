@@ -2700,8 +2700,8 @@ static const HandleMemberStruct handle_member_structs[] = {
 
 static bool is_stdlib_opaque_type_available(TypeChecker *checker, const char *bare_name);
 
-/* E3219: a write, or an address taken, through a member of a handle type.
- * Those members, and UUID's, are read-only. */
+/* E3219: a write, or an address taken, through a member of a handle type,
+ * UUID, SourceLocation, FileInfo or ExecResult. Those members are read-only. */
 static bool report_write_to_handle_member(TypeChecker *checker, AstNode *report_node, AstNode *target) {
     for (AstNode *current = target; current; ) {
         if (current->kind == NODE_MEMBER_EXPRESSION) {
@@ -2709,10 +2709,13 @@ static bool report_write_to_handle_member(TypeChecker *checker, AstNode *report_
             const char *type_name_text = !object_type ? NULL :
                 object_type->kind == TYPE_KIND_STRUCT ? object_type->name :
                 object_type->kind == TYPE_KIND_POINTER ? object_type->element_type : NULL;
-            bool is_handle = type_name_text && strcmp(type_name_text, "UUID") == 0;
+            bool is_handle = type_name_text && (strcmp(type_name_text, "UUID") == 0 ||
+                strcmp(type_name_text, "FileInfo") == 0 || strcmp(type_name_text, "ExecResult") == 0);
             for (size_t i = 0; type_name_text && i < sizeof(handle_member_structs) / sizeof(handle_member_structs[0]); i++)
                 if (strcmp(type_name_text, handle_member_structs[i].type_name) == 0) is_handle = true;
-            if (is_handle && is_stdlib_opaque_type_available(checker, type_name_text)) {
+            /* SourceLocation belongs to no module, so it is always available */
+            if ((is_handle && is_stdlib_opaque_type_available(checker, type_name_text)) ||
+                (type_name_text && strcmp(type_name_text, "SourceLocation") == 0)) {
                 NODE_ERROR_FORMATTED(checker, report_node, "E3219", current->data.member.member, type_name_text);
                 return true;
             }

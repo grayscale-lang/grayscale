@@ -1,0 +1,25 @@
+/*
+ * Error Test: E3219 - write to a member of SourceLocation, FileInfo or ExecResult
+ *
+ * These report a fact, so their members are read-only.
+ *
+ * expect-error: E3219
+ * expect-error-count: 4
+ */
+
+import @io
+import @os
+
+do main() {
+    mut location = here()
+    location.line = 99
+
+    mut info, _ = io.stat(".")
+    info.mode = 0
+    held = addr(info.size)
+
+    mut result, _ = os.exec("true", {})
+    result.exit_code += 1
+
+    println("${location.line} ${info.mode} ${held^} ${result.exit_code}")
+}

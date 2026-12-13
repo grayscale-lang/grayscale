@@ -463,7 +463,7 @@ void gray_builtin_sleep_ns(int64_t nanoseconds);
  *@field file string
  *@field line i64
  *@field column i64
- *@desc Returned by here(). Contains the source file path, line number, and column at the call site, filled in at compile time.
+ *@desc Returned by here(). Contains the source file path, line number, and column at the call site, filled in at compile time. Members are read-only.
  *@example
  *   mut loc = here()
  *   println(loc.file)

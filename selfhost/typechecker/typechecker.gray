@@ -4721,8 +4721,8 @@ fn resolve_wrapping_call(checker ^TypeChecker, node ^ast.AstNode, display_name s
 
 // True when `expression` names a place that has an address: a variable (not a
 // type name), or a member, element or dereference of one.
-// E3219: a write, or an address taken, through a member of a handle type or
-// UUID. Those members are read-only.
+// E3219: a write, or an address taken, through a member of a handle type,
+// UUID, SourceLocation, FileInfo or ExecResult. Those members are read-only.
 fn report_write_to_handle_member(checker ^TypeChecker, report_node ^ast.AstNode, target ^ast.AstNode) -> bool {
     mut current = target
     as_long_as current != nil {
@@ -4731,7 +4731,7 @@ fn report_write_to_handle_member(checker ^TypeChecker, report_node ^ast.AstNode,
             mut type_name = ""
             if object_type^.kind == types.TypeKind.STRUCT { type_name = object_type^.name }
             if object_type^.kind == types.TypeKind.POINTER { type_name = object_type^.element_type }
-            if arrays.contains({"UUID", "Builder", "Channel", "Thread", "Arena", "Database", "Router", "Socket", "Listener"}, type_name) && stdlib_opaque_type_available(checker, type_name) {
+            if arrays.contains({"UUID", "Builder", "Channel", "Thread", "Arena", "Database", "Router", "Socket", "Listener", "FileInfo", "ExecResult"}, type_name) && stdlib_opaque_type_available(checker, type_name) || type_name == "SourceLocation" {
                 add_diagnostic(checker, "E3219", error_registry.registry_message_formatted("E3219", {current^.member^.member, type_name}), report_node^.tok.file, report_node^.tok.line, report_node^.tok.col)
                 return true
             }
