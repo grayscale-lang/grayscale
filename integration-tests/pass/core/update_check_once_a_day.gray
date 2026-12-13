@@ -1,0 +1,32 @@
+/*
+ * The once-a-day update check of the gray CLI. With no curl on PATH the
+ * request fails without reaching the network: the day is still recorded and
+ * the cached release is kept. A dev build does not touch the cache.
+ */
+
+import @io, @os, @path, @time
+import releases "../../../cli/releases"
+
+do main() {
+    home, home_err = io.temp_dir()
+    assert(home_err == nil, "temp dir")
+    os.set_env("HOME", home)
+    os.set_env("USERPROFILE", home)
+    os.set_env("PATH", home)
+    cache string = path.join_parts({home, ".gray", "update_check"})
+
+    releases.check_for_update("dev")
+    assert(!io.file_exists(cache), "a dev build does not check")
+
+    releases.check_for_update("grayscale-v0.1.0")
+    today string = time.date(time.now())
+    assert(releases.read_update_state().last_check == today, "a failed check is recorded")
+
+    _, write_err = io.write_file(cache, "{\"last_check\":\"2000-01-01\",\"latest_version\":\"experimental-20000101-build1\"}")
+    assert(write_err == nil, "write cache")
+    releases.check_for_update("grayscale-v0.1.0")
+    state releases.UpdateState = releases.read_update_state()
+    assert(state.last_check == today, "a stale cache is checked again")
+    assert(state.latest_version == "experimental-20000101-build1", "the cached release is kept")
+    println("ALL TESTS PASSED")
+}

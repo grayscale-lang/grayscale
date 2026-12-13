@@ -9,7 +9,7 @@
  * Licensed under the MIT License. See LICENSE for details.
  */
 
-import @os, @arrays, @maps
+import @os, @arrays, @maps, @strings
 import "./args"
 import "./commands"
 import "./completion_install"
@@ -17,9 +17,11 @@ import "./define"
 import "./doc"
 import "./info"
 import "./man"
+import "./releases"
 import "./fmt"
 import "./test"
 import "./verify"
+import "./version"
 import "./update"
 import "./watch"
 import scaffold "./new"
@@ -41,6 +43,9 @@ do main() {
     if len(defines) > 0 && !define.command_accepts_define(command_path) {
         reject_define()
     }
+    if !is_completion_command(command_path) {
+        releases.check_for_update(version.VERSION)
+    }
     result args.ParseResult = args.parse_args(rest, {})
     if result.handled {
         exit(result.exit_code)
@@ -50,6 +55,20 @@ do main() {
         reject_define()
     }
     exit(run_command(result.invocation, defines))
+}
+
+// is_completion_command reports whether command_path is gray completion or a
+// hidden completion request. A script reads their output and a Tab press must
+// not wait on the network, so they skip the update check.
+do is_completion_command(command_path string) -> bool {
+    when command_path {
+        is "completion", "__complete", "__completeNoDesc" {
+            return true
+        }
+        default {
+            return strings.starts_with(command_path, "completion ")
+        }
+    }
 }
 
 // run_command runs a parsed command and returns the exit status. defines are

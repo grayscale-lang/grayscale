@@ -9,12 +9,11 @@
  * Licensed under the MIT License. See LICENSE for details.
  */
 
-import @io, @os, @path, @json, @time, @strings, @arrays, @strconv
+import @io, @os, @path, @json, @time, @strings, @arrays
 import "./changelog"
 import "./versions"
 
 const RELEASES_URL string = "https://api.github.com/repos/grayscale-lang/grayscale/releases"
-const LATEST_RELEASE_URL string = "https://api.github.com/repos/grayscale-lang/grayscale/releases/latest"
 const UPDATE_CHECK_DIRECTORY string = ".gray"
 const UPDATE_CHECK_FILE string = "update_check"
 const CHECK_TIMEOUT_SECONDS i64 = 2
@@ -101,12 +100,6 @@ do remember_latest_release(tag string) {
     write_update_state(UpdateState{last_check: time.date(time.now()), latest_version: tag})
 }
 
-// should_check_for_update is true when the last check was not today.
-do should_check_for_update() -> bool {
-    state UpdateState = read_update_state()
-    return state.last_check == "" || state.last_check != time.date(time.now())
-}
-
 // http_get fetches a GitHub API url with curl and returns the body. A missing
 // curl, a failed transfer and a status other than 200 are errors.
 do http_get(url string, timeout_seconds i64) -> (string, Error) {
@@ -130,24 +123,6 @@ do http_get(url string, timeout_seconds i64) -> (string, Error) {
         return "", error(.IoFailure, "GitHub API returned status ${status}")
     }
     return strings.slice(response.stdout, 0, last_newline), nil
-}
-
-// fetch_latest_release fetches the latest release and rejects legacy
-// (pre-Grayscale) releases that lack the expected tag prefix.
-do fetch_latest_release(timeout_seconds i64) -> (Release, Error) {
-    none Release = Release{tag_name: "", body: "", assets: {}}
-    body, get_err = http_get(LATEST_RELEASE_URL, timeout_seconds)
-    if get_err != nil {
-        return none, get_err
-    }
-    if !json.is_valid(body) {
-        return none, error(.InvalidInput, "invalid JSON from GitHub")
-    }
-    release Release = json.parse(body)
-    if !versions.is_release_tag(release.tag_name) {
-        return none, error(.InvalidInput, "latest release ${strconv.quote(release.tag_name)} is not a Grayscale release")
-    }
-    return release, nil
 }
 
 // fetch_release_page fetches one page of the release list, keeping only
@@ -304,35 +279,29 @@ do is_dev_build(version string) -> bool {
     return false
 }
 
-// check_for_update prints a notice when a newer release is out. It runs at
-// startup: a cache checked today is used as it is, otherwise GitHub is asked
-// with a short timeout and the cache is refreshed. A dev build never checks.
+// check_for_update prints a notice to stderr when a newer release is out.
+// GitHub is asked at most once a day, with a short timeout; the cache answers
+// otherwise, and when the request fails. A dev build never checks.
 do check_for_update(version string) {
     if is_dev_build(version) {
         return
     }
 
     state UpdateState = read_update_state()
-    cached_is_usable bool = state.latest_version != "" && versions.is_release_tag(state.latest_version)
-    if cached_is_usable && !should_check_for_update() {
-        announce_update(version, state.latest_version)
-        return
-    }
-
-    release, fetch_err = fetch_latest_release(CHECK_TIMEOUT_SECONDS)
-    if fetch_err != nil {
-        // Offline: fall back to the cached version.
-        if cached_is_usable {
-            announce_update(version, state.latest_version)
+    mut latest string = state.latest_version
+    if state.last_check != time.date(time.now()) {
+        all, fetch_err = fetch_all_releases(CHECK_TIMEOUT_SECONDS)
+        if fetch_err == nil {
+            newest, has_newest = pick_newest(all)
+            if has_newest {
+                latest = newest.tag_name
+            }
         }
-        return
+        // A failed request is recorded too, so it is not repeated today.
+        remember_latest_release(latest)
     }
-    remember_latest_release(release.tag_name)
-    announce_update(version, release.tag_name)
-}
 
-do announce_update(version string, latest string) {
-    if versions.is_newer_version(version, latest) {
-        println("Note: Grayscale ${latest} available (you have ${version}). Run `gray update` to upgrade.\n")
+    if versions.is_release_tag(latest) && versions.is_newer_version(version, latest) {
+        eprintln("Note: Grayscale ${latest} available (you have ${version}). Run `gray update` to upgrade.\n")
     }
 }
