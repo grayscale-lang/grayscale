@@ -1,5 +1,37 @@
 # Changelog
 
+## experimental-20261213-build12 (2026-12-13)
+
+### Bug Fixes
+
+* fix(typechecker): treat ref() declared without mut or const as a reference (#3637)
+* fix(codegen): read a field through ref() of a struct (#3634)
+* fix(codegen): pass a pointer by address to a & pointer parameter (#3633)
+* fix(typechecker): make SourceLocation, FileInfo and ExecResult members read-only (#3635)
+* fix(codegen): allow assignment to the members of an Error (#3632)
+* fix(typechecker): accept Error, Mutex and SpinLock as generic type arguments (#3631)
+* fix(codegen): destructure a multi-value return that starts with an Error (#3630)
+* fix(typechecker): allow dot access to Error members through a pointer (#3629)
+* fix(typechecker): reject printing a value that holds a func reference (#3628)
+* fix(codegen): expect quoted string enums in the interpolation test (#3627)
+* fix(codegen): quote a string enum printed inside a container (#3627)
+* fix(codegen): keep containers grown inside a nested if from being overwritten (#3626)
+* fix(cli): show one Latest line for the newest release on every build (#3624)
+* fix(typechecker): count a module-qualified type name as a use of the module (#3619)
+* fix(typechecker): require a type or a value on a variable declaration (#3618)
+* fix(codegen): print module-qualified handle types in struct fields (#3613)
+* fix(codegen): print the fields of compiler-registered stdlib structs (#3613)
+* fix(parser): require ';' between struct members on one line (#3615)
+* fix(parser): require a newline or ';' between statements (#3612)
+
+### Refactors
+
+* refactor(typechecker): assign Builder.value, with a warning (#3636)
+* refactor(types): make every provided type printable with readable members (#3614)
+* refactor(cli): restore the once-a-day update check (#3622)
+* refactor(parser): report a missing type as its own error (#3617)
+* refactor(cli): gray install takes only a build number (#3625)
+
 ## experimental-20261209-build10 (2026-12-09)
 
 ### Bug Fixes
