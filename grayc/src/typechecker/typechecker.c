@@ -9215,10 +9215,15 @@ static GrayType *resolve_struct_or_module_call(TypeChecker *checker, AstNode *no
             /* Check if 'module_name' is a variable with a struct type —
              * user wrote instance.func() instead of Type.func(). */
             Symbol *symbol = scope_lookup(checker->current_scope, raw_module_name);
-            if (symbol && symbol->type && (symbol->type->kind == TYPE_KIND_STRUCT ||
-                symbol->type->kind == TYPE_KIND_POINTER)) {
-                const char *struct_name = symbol->type->kind == TYPE_KIND_POINTER
-                    ? symbol->type->element_type : symbol->type->name;
+            /* A ref() receiver is the value it views, not the pointer holding it. */
+            GrayType *receiver_type = symbol ? symbol->type : NULL;
+            if (receiver_type && symbol->is_reference && receiver_type->kind == TYPE_KIND_POINTER &&
+                receiver_type->element_type)
+                receiver_type = type_from_name(receiver_type->element_type);
+            if (receiver_type && (receiver_type->kind == TYPE_KIND_STRUCT ||
+                receiver_type->kind == TYPE_KIND_POINTER)) {
+                const char *struct_name = receiver_type->kind == TYPE_KIND_POINTER
+                    ? receiver_type->element_type : receiver_type->name;
                 /* A receiver typed by a type parameter no call has bound has no
                  * struct to look in; each instantiation dispatches it. */
                 if (type_name_has_unbound_generic(struct_name)) {
@@ -9320,7 +9325,7 @@ static GrayType *resolve_struct_or_module_call(TypeChecker *checker, AstNode *no
                      * For &self (mutable), codegen cancels the deref
                      * with the address-of, emitting just the pointer. */
                     const char *first_parameter_type_name = struct_function_signature->declaration->data.function_declaration.parameters[0].type_name;
-                    if (symbol->type->kind == TYPE_KIND_POINTER &&
+                    if (receiver_type->kind == TYPE_KIND_POINTER &&
                         self_parameter_names_struct(checker, struct_function_signature->declaration, first_parameter_type_name, struct_name)) {
                         AstNode *deref = xcalloc(1, sizeof(AstNode));
                         deref->kind = NODE_POSTFIX_EXPRESSION;
@@ -9328,7 +9333,7 @@ static GrayType *resolve_struct_or_module_call(TypeChecker *checker, AstNode *no
                         deref->data.postfix.left = self_argument;
                         deref->data.postfix.operator = TOKEN_CARET;
                         new_arguments[0] = deref;
-                    } else if (symbol->type->kind == TYPE_KIND_STRUCT && first_parameter_type_name[0] == '^') {
+                    } else if (receiver_type->kind == TYPE_KIND_STRUCT && first_parameter_type_name[0] == '^') {
                         new_arguments[0] = wrap_receiver_in_addr(self_argument, node->token);
                     } else {
                         new_arguments[0] = self_argument;
@@ -15970,6 +15975,46 @@ static void report_shadowed_module(TypeChecker *checker, AstNode *node, const ch
     }
 }
 
+/* A name bound from ref() is a transparent reference. E3079: a mutable
+ * reference to a const source is a contradiction — the source promised
+ * immutability and the reference would let writes through. Allow:
+ *   const r = ref(const_var)   (read-only view)
+ *   const r = ref(mut_var)     (read-only view of mutable)
+ *   mut r   = ref(mut_var)     (full mutable alias, as is `r = ref(mut_var)`)
+ * Reject:
+ *   mut r   = ref(const_var)
+ */
+static void mark_reference_symbol(TypeChecker *checker, AstNode *node, Symbol *symbol,
+                                  AstNode *initializer, const char *name, bool is_mutable) {
+    if (!initializer || initializer->kind != NODE_CALL_EXPRESSION) return;
+    AstNode *function_node = initializer->data.call.function;
+    if (function_node->kind != NODE_LABEL || strcmp(function_node->data.label.value, "ref") != 0) return;
+    if (symbol) symbol->is_reference = true;
+    if (!is_mutable || initializer->data.call.argument_count != 1) return;
+
+    AstNode *source_argument = initializer->data.call.arguments[0];
+    if (source_argument->kind == NODE_LABEL) {
+        Symbol *source_symbol = scope_lookup(checker->current_scope, source_argument->data.label.value);
+        if (source_symbol && !source_symbol->is_mutable &&
+            !find_function(checker, source_argument->data.label.value)) {
+            NODE_ERROR_FORMATTED(checker, node, "E3079", source_argument->data.label.value, name);
+        }
+    } else if (source_argument->kind == NODE_MEMBER_EXPRESSION ||
+               source_argument->kind == NODE_INDEX_EXPRESSION) {
+        /* A field or element of a const value is as immutable as the value;
+         * one reached through a pointer is the pointee's, which only a
+         * pointer to a const variable makes immutable. */
+        if (!report_write_through_const_pointer(checker, node, source_argument)) {
+            Symbol *root_symbol = target_root_symbol(checker, source_argument);
+            if (root_symbol && !root_symbol->is_mutable &&
+                !(root_symbol->type && root_symbol->type->kind == TYPE_KIND_POINTER)) {
+                NODE_ERROR_FORMATTED(checker, node, "E3079",
+                    target_root_display(checker, source_argument), name);
+            }
+        }
+    }
+}
+
 /* Name-conflict checks for a named (non-`_`) var decl, then bind its symbol
  * and record the origin/reference tracking later checks read. */
 static void declare_variable_symbol(TypeChecker *checker, AstNode *node, GrayType *declared) {
@@ -16134,47 +16179,10 @@ static void declare_variable_symbol(TypeChecker *checker, AstNode *node, GrayTyp
         if (node->data.variable_declaration.value &&
             node->data.variable_declaration.value->kind == NODE_CALL_EXPRESSION) {
             AstNode *function_node = node->data.variable_declaration.value->data.call.function;
-            if (function_node->kind == NODE_LABEL && strcmp(function_node->data.label.value, "ref") == 0) {
-                Symbol *symbol = scope_lookup_local(checker->current_scope,
-                    node->data.variable_declaration.name);
-                if (symbol) symbol->is_reference = true;
-                /* E3079: a mutable reference to a const source is a
-                 * contradiction — the source promised immutability and
-                 * the reference would let writes through. Allow:
-                 *   const r = ref(const_var)   (read-only view)
-                 *   const r = ref(mut_var)     (read-only view of mutable)
-                 *   mut r   = ref(mut_var)     (full mutable alias)
-                 * Reject:
-                 *   mut r   = ref(const_var)
-                 */
-                if (node->data.variable_declaration.is_mutable &&
-                    node->data.variable_declaration.value->data.call.argument_count == 1) {
-                    AstNode *source_argument = node->data.variable_declaration.value->data.call.arguments[0];
-                    if (source_argument->kind == NODE_LABEL) {
-                        Symbol *source_symbol = scope_lookup(checker->current_scope,
-                            source_argument->data.label.value);
-                        if (source_symbol && !source_symbol->is_mutable &&
-                            !find_function(checker, source_argument->data.label.value)) {
-                            NODE_ERROR_FORMATTED(checker, node, "E3079",
-                                source_argument->data.label.value, node->data.variable_declaration.name);
-                        }
-                    } else if (source_argument->kind == NODE_MEMBER_EXPRESSION ||
-                               source_argument->kind == NODE_INDEX_EXPRESSION) {
-                        /* A field or element of a const value is as immutable
-                         * as the value; one reached through a pointer is the
-                         * pointee's, which only a pointer to a const variable
-                         * makes immutable. */
-                        if (!report_write_through_const_pointer(checker, node, source_argument)) {
-                            Symbol *root_symbol = target_root_symbol(checker, source_argument);
-                            if (root_symbol && !root_symbol->is_mutable &&
-                                !(root_symbol->type && root_symbol->type->kind == TYPE_KIND_POINTER)) {
-                                NODE_ERROR_FORMATTED(checker, node, "E3079",
-                                    target_root_display(checker, source_argument), node->data.variable_declaration.name);
-                            }
-                        }
-                    }
-                }
-            }
+            mark_reference_symbol(checker, node,
+                scope_lookup_local(checker->current_scope, node->data.variable_declaration.name),
+                node->data.variable_declaration.value, node->data.variable_declaration.name,
+                node->data.variable_declaration.is_mutable);
             /* Store multi-return types for temp variables from calls.
              * For generic functions, substitute the type arguments
              * so destructured slots get concrete types instead of
@@ -16720,6 +16728,7 @@ static void check_assign_statement(TypeChecker *checker, AstNode *node) {
                 if (new_symbol) {
                     new_symbol->definition_line = node->token.line;
                     new_symbol->definition_column = node->token.column;
+                    mark_reference_symbol(checker, node, new_symbol, initializer, name, true);
                     /* Same lifetime origin a `mut` declaration records, so a
                      * later return or store of this name is still an escape. */
                     const char *origin_name = NULL;

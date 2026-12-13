@@ -1,0 +1,16 @@
+/*
+ * Error Test: E3079 - mutable ref of a const source
+ * Expected: "cannot take a mutable reference to const variable"
+ *
+ * A reference declared without 'mut' or 'const' is mutable.
+ */
+
+const Point struct {
+    name string
+}
+
+do main() {
+    const fixed = Point{name: "c"}
+    r = ref(fixed)
+    r.name = "q"
+}

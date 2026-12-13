@@ -2346,6 +2346,23 @@ static AstNode *find_referenced_function(CodeGen *codegen, AstNode *label) {
     return resolved != written ? find_function(codegen, resolved) : NULL;
 }
 
+/* A name bound from ref() of an assignable place (variable, struct field or
+ * index expression, not a function) is a transparent reference: registers it
+ * so later uses read and write through the address. */
+static bool register_if_reference(CodeGen *codegen, const char *name, AstNode *value) {
+    if (!value || value->kind != NODE_CALL_EXPRESSION) return false;
+    AstNode *function_node = value->data.call.function;
+    if (function_node->kind != NODE_LABEL || strcmp(function_node->data.label.value, "ref") != 0 ||
+        value->data.call.argument_count != 1) return false;
+    AstNode *argument = value->data.call.arguments[0];
+    bool is_assignable =
+        (argument->kind == NODE_LABEL && !find_referenced_function(codegen, argument)) ||
+        argument->kind == NODE_MEMBER_EXPRESSION ||
+        argument->kind == NODE_INDEX_EXPRESSION;
+    if (is_assignable) register_reference_variable(codegen, name);
+    return is_assignable;
+}
+
 /* Build the (field_name, struct_name) index for func-typed fields once.
  * Order matches struct_declarations so the first-match heuristic is preserved. */
 static void build_function_field_index(CodeGen *codegen) {
@@ -4412,7 +4429,7 @@ static void emit_member_expression(CodeGen *codegen, AstNode *node) {
                         panic_call(codegen, node, "P0080", ""), sanitize_name(node->data.member.member));
                 }
             }
-        } else if (is_through_pointer || (!is_object_reference && !is_object_multi_temporary &&
+        } else if (is_through_pointer || (!is_object_multi_temporary &&
                    object_type && object_type->kind == TYPE_KIND_ERROR)) {
             /* Error has fields code (ErrorCode, an integer enum) and msg; '.message' is an
              * accepted alias for '.msg'. The value is a GrayError* that is
@@ -7434,6 +7451,8 @@ static void emit_mutable_call_argument(CodeGen *codegen, AstNode *argument, bool
     if (argument->kind == NODE_LABEL) {
         const char *value_name = argument->data.label.value;
         if (is_mutable_parameter(codegen, value_name)) { emit(codegen, value_name); return; }
+        /* A ref() variable already holds the address */
+        if (is_reference_variable(codegen, value_name)) { emit(codegen, sanitize_name(value_name)); return; }
         if (label_is_entry_global(argument)) {
             emit_formatted(codegen, "&%s", global_variable_c_name(codegen, value_name));
             return;
@@ -11666,28 +11685,7 @@ static void emit_variable_declaration(CodeGen *codegen, AstNode *node,
         }
     }
 
-    /* Detect ref() assignment; register as transparent reference (but not for function refs) */
-    if (node->data.variable_declaration.value && node->data.variable_declaration.value->kind == NODE_CALL_EXPRESSION) {
-        AstNode *function_node = node->data.variable_declaration.value->data.call.function;
-        if (function_node->kind == NODE_LABEL && strcmp(function_node->data.label.value, "ref") == 0) {
-            /* Register as a transparent reference for any assignable source —
-             * variable, struct field, or index expression. Without this,
-             * ref(struct.field) was registered as a plain value var and
-             * later GRAY_ARRAY_SET(&(r), ...) produced GrayArray ** instead of
-             * GrayArray *. The auto-deref path in NODE_LABEL emission
-             * handles field/index sources the same as variable sources. */
-            if (node->data.variable_declaration.value->data.call.argument_count == 1) {
-                AstNode *argument = node->data.variable_declaration.value->data.call.arguments[0];
-                bool is_assignable =
-                    (argument->kind == NODE_LABEL && !find_referenced_function(codegen, argument)) ||
-                    argument->kind == NODE_MEMBER_EXPRESSION ||
-                    argument->kind == NODE_INDEX_EXPRESSION;
-                if (is_assignable) {
-                    register_reference_variable(codegen, source_name);
-                }
-            }
-        }
-    }
+    register_if_reference(codegen, source_name, node->data.variable_declaration.value);
 
     /* Detect raw() assignment; register as raw pointer (nil check skipped on deref) */
     bool is_raw_initializer = false;
@@ -12321,6 +12319,8 @@ static void emit_assign_statement(CodeGen *codegen, AstNode *node) {
                 }
             }
         }
+        /* A reference holds the address, not the type the name reads as */
+        if (register_if_reference(codegen, declaration_name, node->data.assign.value)) c_type = "__auto_type";
         emit_formatted(codegen, "%s %s = ", c_type, sanitize_name(declaration_name));
         emit_expression(codegen, node->data.assign.value);
         emit(codegen, ";\n");

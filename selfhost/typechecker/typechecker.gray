@@ -2164,15 +2164,11 @@ fn resolve_label(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayType {
     }
     if symbol != nil {
         symbol^.used = true
-        mut result = symbol^.sym_type
-        if result^.kind == types.TypeKind.RANGE && node != checker^.range_use {
+        if symbol^.sym_type^.kind == types.TypeKind.RANGE && node != checker^.range_use {
             add_diagnostic(checker, "E3205", error_registry.registry_message("E3205"), node^.tok.file, node^.tok.line, node^.tok.col)
             return checker^.pool^.type_unknown
         }
-        if symbol^.is_ref && result^.kind == types.TypeKind.POINTER && result^.element_type != "" {
-            result = checker_type_from_name(checker, result^.element_type)
-        }
-        return result
+        return viewed_type(checker, symbol)
     }
 
     fs = find_func(checker, name)
@@ -6833,13 +6829,14 @@ fn is_ref_variable(checker ^TypeChecker, value ^ast.AstNode) -> bool {
 // pointer-to-const check.
 fn check_mutable_receiver(checker ^TypeChecker, node ^ast.AstNode, signature ^FuncSig, receiver_symbol ^scope.Symbol, receiver ^ast.AstNode, struct_name string, function_member string) {
     if signature^.decl == nil || len(signature^.decl^.params) == 0 || !signature^.decl^.params[0].is_mutable { return }
-    is_dereferenced_receiver bool = receiver^.kind == ast.NodeKind.POSTFIX_EXPR || receiver_symbol != nil && receiver_symbol^.sym_type^.kind == types.TypeKind.POINTER
+    is_pointer_receiver bool = receiver_symbol != nil && viewed_type(checker, receiver_symbol)^.kind == types.TypeKind.POINTER
+    is_dereferenced_receiver bool = receiver^.kind == ast.NodeKind.POSTFIX_EXPR || is_pointer_receiver
     if receiver_symbol != nil && !receiver_symbol^.mutable && !is_dereferenced_receiver {
         add_diagnostic(checker, "E3027", error_registry.registry_message_formatted("E3027", {"a constant", "the mutable self parameter", "${struct_display_name(checker, struct_name)}.${function_member}"}), node^.tok.file, node^.tok.line, node^.tok.col)
     } otherwise {
         // A pointer receiver is passed dereferenced, so the write goes through it
         mut written_place = receiver
-        if receiver_symbol != nil && receiver_symbol^.sym_type^.kind == types.TypeKind.POINTER && receiver^.kind != ast.NodeKind.POSTFIX_EXPR {
+        if is_pointer_receiver && receiver^.kind != ast.NodeKind.POSTFIX_EXPR {
             deref_data = new(ast.PostfixData)
             deref_data^.left = receiver
             deref_data^.op = token.TokenKind.CARET
@@ -8337,9 +8334,11 @@ fn resolve_call_expr_unchecked(checker ^TypeChecker, node ^ast.AstNode) -> ^type
         if symbol != nil {
             sym_was_used = symbol^.used
             symbol^.used = true
+            // A ref() receiver is the value it views, not the pointer holding it
+            receiver_type = viewed_type(checker, symbol)
             mut struct_name = ""
-            if symbol^.sym_type^.kind == types.TypeKind.STRUCT { struct_name = symbol^.sym_type^.name }
-            if symbol^.sym_type^.kind == types.TypeKind.POINTER { struct_name = symbol^.sym_type^.element_type }
+            if receiver_type^.kind == types.TypeKind.STRUCT { struct_name = receiver_type^.name }
+            if receiver_type^.kind == types.TypeKind.POINTER { struct_name = receiver_type^.element_type }
             if struct_name != "" {
                 signature = find_func(checker, fmt.sprintf("%s_%s", {struct_name, member}))
                 reject_private_struct_function(checker, node, signature, struct_name, member)
@@ -8373,7 +8372,7 @@ fn resolve_call_expr_unchecked(checker ^TypeChecker, node ^ast.AstNode) -> ^type
                     result = check_call_against_sig(checker, node, fmt.sprintf("%s.%s", {struct_display_name(checker, struct_name), member}), signature, 1)
                     receiver = callee^.member^.object
                     if receiver^.kind == ast.NodeKind.LABEL { mark_label_scope(checker, receiver) }
-                    retarget_instance_call(node, receiver, struct_name, types.type_display_name(symbol^.sym_type))
+                    retarget_instance_call(node, receiver, struct_name, types.type_display_name(receiver_type))
                     check_mutable_receiver(checker, node, signature, symbol, receiver, struct_name, member)
                     return result
                 }
@@ -9037,30 +9036,7 @@ fn declare_variable_symbol(checker ^TypeChecker, node ^ast.AstNode, declared ^ty
     // A new() result (or an alias of one) lives in the heap arena, which outlives
     // every function scope
     initializer = node^.var_decl^.value
-    // A variable bound from ref() is a transparent reference
-    if initializer != nil && initializer^.kind == ast.NodeKind.CALL_EXPR && initializer^.call^.function^.kind == ast.NodeKind.LABEL && initializer^.call^.function^.label^.value == "ref" {
-        symbol^.is_ref = true
-        // A mutable reference to a const source contradicts the source's immutability
-        if node^.var_decl^.is_mutable && len(initializer^.call^.args) == 1 {
-            source_argument = initializer^.call^.args[0]
-            if source_argument^.kind == ast.NodeKind.LABEL {
-                source_symbol = scope.scope_lookup(checker^.current_scope, source_argument^.label^.value)
-                if source_symbol != nil && !source_symbol^.mutable && find_func(checker, source_argument^.label^.value) == nil {
-                    add_diagnostic(checker, "E3079", error_registry.registry_message_formatted("E3079", {source_argument^.label^.value, node^.var_decl^.name}), node^.tok.file, node^.tok.line, node^.tok.col)
-                }
-            } or source_argument^.kind == ast.NodeKind.MEMBER_EXPR || source_argument^.kind == ast.NodeKind.INDEX_EXPR {
-                if !report_write_through_const_pointer(checker, node, source_argument) {
-                    root_node = mutable_chain_root(source_argument)
-                    if root_node != nil {
-                        root_symbol = scope.scope_lookup(checker^.current_scope, root_node^.label^.value)
-                        if root_symbol != nil && !root_symbol^.mutable && root_symbol^.sym_type^.kind != types.TypeKind.POINTER {
-                            add_diagnostic(checker, "E3079", error_registry.registry_message_formatted("E3079", {root_node^.label^.value, node^.var_decl^.name}), node^.tok.file, node^.tok.line, node^.tok.col)
-                        }
-                    }
-                }
-            }
-        }
-    }
+    mark_reference_symbol(checker, node, symbol, initializer, node^.var_decl^.name, node^.var_decl^.is_mutable)
     if initializer != nil && initializer^.kind == ast.NodeKind.NEW_EXPR {
         symbol^.is_heap = true
     } or initializer != nil && initializer^.kind == ast.NodeKind.LABEL {
@@ -11061,6 +11037,40 @@ fn expression_origin(checker ^TypeChecker, value ^ast.AstNode) -> (i64, string) 
     return 0, ""
 }
 
+// The type a name reads as: a ref() variable reads through its address.
+fn viewed_type(checker ^TypeChecker, symbol ^scope.Symbol) -> ^types.GrayType {
+    declared = symbol^.sym_type
+    if symbol^.is_ref && declared^.kind == types.TypeKind.POINTER && declared^.element_type != "" {
+        return checker_type_from_name(checker, declared^.element_type)
+    }
+    return declared
+}
+
+// A name bound from ref() is a transparent reference. A mutable one to a const
+// source contradicts the source's immutability.
+fn mark_reference_symbol(checker ^TypeChecker, node ^ast.AstNode, symbol ^scope.Symbol, initializer ^ast.AstNode, name string, is_mutable bool) {
+    if initializer == nil || initializer^.kind != ast.NodeKind.CALL_EXPR || initializer^.call^.function^.kind != ast.NodeKind.LABEL || initializer^.call^.function^.label^.value != "ref" { return }
+    symbol^.is_ref = true
+    if !is_mutable || len(initializer^.call^.args) != 1 { return }
+    source_argument = initializer^.call^.args[0]
+    if source_argument^.kind == ast.NodeKind.LABEL {
+        source_symbol = scope.scope_lookup(checker^.current_scope, source_argument^.label^.value)
+        if source_symbol != nil && !source_symbol^.mutable && find_func(checker, source_argument^.label^.value) == nil {
+            add_diagnostic(checker, "E3079", error_registry.registry_message_formatted("E3079", {source_argument^.label^.value, name}), node^.tok.file, node^.tok.line, node^.tok.col)
+        }
+    } or source_argument^.kind == ast.NodeKind.MEMBER_EXPR || source_argument^.kind == ast.NodeKind.INDEX_EXPR {
+        if !report_write_through_const_pointer(checker, node, source_argument) {
+            root_node = mutable_chain_root(source_argument)
+            if root_node != nil {
+                root_symbol = scope.scope_lookup(checker^.current_scope, root_node^.label^.value)
+                if root_symbol != nil && !root_symbol^.mutable && root_symbol^.sym_type^.kind != types.TypeKind.POINTER {
+                    add_diagnostic(checker, "E3079", error_registry.registry_message_formatted("E3079", {root_node^.label^.value, name}), node^.tok.file, node^.tok.line, node^.tok.col)
+                }
+            }
+        }
+    }
+}
+
 // Records on a freshly bound variable the origin its initializer carries.
 fn record_symbol_origin(checker ^TypeChecker, symbol ^scope.Symbol, initializer ^ast.AstNode) {
     if symbol == nil { return }
@@ -11237,6 +11247,7 @@ fn check_assign_statement(checker ^TypeChecker, node ^ast.AstNode) {
             symbol = scope.scope_lookup_local(checker^.current_scope, name)
             symbol^.def_line = node^.tok.line
             symbol^.def_column = node^.tok.col
+            mark_reference_symbol(checker, node, symbol, ad^.value, name, true)
             record_symbol_origin(checker, symbol, ad^.value)
             ad^.is_decl = true
             return
