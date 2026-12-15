@@ -1,0 +1,42 @@
+/*
+ * An experimental build of the gray CLI compares only against experimental
+ * builds, by build number, and is told about a newer one once a day. With no
+ * curl on PATH the cached release answers the day's check.
+ */
+
+import @io, @os, @path, @strings
+import releases "../../../cli/releases"
+
+do release(tag string) -> releases.Release {
+    return releases.Release{tag_name: tag, body: "", assets: {}}
+}
+
+do main() {
+    installed string = "experimental-20261213-build12"
+    listed [releases.Release] = {release("grayscale-v0.14.1"), release("experimental-20261201-build9"), release("experimental-20261220-build45")}
+    newest, found = releases.pick_newest(listed, installed)
+    assert(found && newest.tag_name == "experimental-20261220-build45", "highest build number")
+    _, numbered_found = releases.pick_newest({release("grayscale-v0.14.1")}, installed)
+    assert(!numbered_found, "a numbered release is not picked")
+
+    home, home_err = io.temp_dir()
+    assert(home_err == nil, "temp dir")
+    os.set_env("HOME", home)
+    os.set_env("USERPROFILE", home)
+    os.set_env("PATH", home)
+    cache string = path.join_parts({home, ".gray", "update_check"})
+
+    for_each cached in {"grayscale-v0.14.1", "experimental-20261201-build9", installed} {
+        releases.remember_latest_release(cached)
+        _, write_err = io.write_file(cache, "{\"last_check\":\"2000-01-01\",\"latest_version\":\"${cached}\"}")
+        assert(write_err == nil, "write cache")
+        assert(releases.update_notice(installed) == "", "nothing newer than build 12")
+    }
+
+    _, write_err = io.write_file(cache, "{\"last_check\":\"2000-01-01\",\"latest_version\":\"experimental-20261220-build45\"}")
+    assert(write_err == nil, "write cache")
+    notice string = releases.update_notice(installed)
+    assert(strings.contains(notice, "You are on build 12; build 45 is available."), "newer build")
+    assert(releases.update_notice(installed) == "", "once a day")
+    println("ALL TESTS PASSED")
+}

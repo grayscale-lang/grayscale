@@ -380,9 +380,8 @@ do run_update(confirm bool, url string) -> i64 {
         return 1
     }
 
-    target, has_newest = releases.pick_newest(all_releases)
-
     version_info versions.VersionInfo = versions.version_info(version.VERSION)
+    target, has_newest = releases.pick_newest(all_releases, version_info.display)
     print_update_status(version_info, target.tag_name)
 
     // Cache the latest release so the startup check can skip a network hop.

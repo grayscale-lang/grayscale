@@ -182,13 +182,28 @@ do find_build(build string, timeout_seconds i64) -> (Release, bool, [Release], E
     return none, false, newest, nil
 }
 
-// pick_newest is the most recently published release of any kind. GitHub lists
-// releases newest first, so it is the first one.
-do pick_newest(releases [Release]) -> (Release, bool) {
-    if len(releases) == 0 {
+// pick_newest is the release the installed version is compared against. An
+// experimental build takes the experimental release with the highest build
+// number; any other takes the most recently published release, which GitHub
+// lists first.
+do pick_newest(releases [Release], installed string) -> (Release, bool) {
+    experimental bool = strings.starts_with(installed, versions.EXPERIMENTAL_TAG_PREFIX)
+    mut newest i64 = -1
+    for index in range(0, len(releases)) {
+        if !experimental {
+            return releases[index], true
+        }
+        if !strings.starts_with(releases[index].tag_name, versions.EXPERIMENTAL_TAG_PREFIX) {
+            continue
+        }
+        if newest < 0 || versions.is_newer_version(releases[newest].tag_name, releases[index].tag_name) {
+            newest = index
+        }
+    }
+    if newest < 0 {
         return Release{tag_name: "", body: "", assets: {}}, false
     }
-    return releases[0], true
+    return releases[newest], true
 }
 
 // releases_in_range keeps the releases after current_version and up to
@@ -279,29 +294,45 @@ do is_dev_build(version string) -> bool {
     return false
 }
 
-// check_for_update prints a notice to stderr when a newer release is out.
-// GitHub is asked at most once a day, with a short timeout; the cache answers
-// otherwise, and when the request fails. A dev build never checks.
-do check_for_update(version string) {
+// update_notice is the notice that a newer release is out, or "" when there is
+// none to give. It is given by the first check of a day only: that check asks
+// GitHub, with a short timeout, and the cache answers when the request fails. A
+// dev build never checks.
+do update_notice(version string) -> string {
     if is_dev_build(version) {
-        return
+        return ""
     }
 
     state UpdateState = read_update_state()
-    mut latest string = state.latest_version
-    if state.last_check != time.date(time.now()) {
-        all, fetch_err = fetch_all_releases(CHECK_TIMEOUT_SECONDS)
-        if fetch_err == nil {
-            newest, has_newest = pick_newest(all)
-            if has_newest {
-                latest = newest.tag_name
-            }
-        }
-        // A failed request is recorded too, so it is not repeated today.
-        remember_latest_release(latest)
+    if state.last_check == time.date(time.now()) {
+        return ""
     }
+    mut latest string = state.latest_version
+    all, fetch_err = fetch_all_releases(CHECK_TIMEOUT_SECONDS)
+    if fetch_err == nil {
+        newest, has_newest = pick_newest(all, version)
+        if has_newest {
+            latest = newest.tag_name
+        }
+    }
+    // A failed request is recorded too, so it is not repeated today.
+    remember_latest_release(latest)
 
-    if versions.is_release_tag(latest) && versions.is_newer_version(version, latest) {
-        eprintln("Note: Grayscale ${latest} available (you have ${version}). Run `gray update` to upgrade.\n")
+    if !versions.is_release_tag(latest) || !versions.is_newer_version(version, latest) {
+        return ""
+    }
+    installed_number, installed_is_build = versions.build_number(version)
+    latest_number, latest_is_build = versions.build_number(latest)
+    if installed_is_build && latest_is_build {
+        return "Note: You are on build ${installed_number}; build ${latest_number} is available. Run `gray update` to upgrade."
+    }
+    return "Note: Grayscale ${latest} available (you have ${version}). Run `gray update` to upgrade."
+}
+
+// check_for_update prints the update notice to stderr.
+do check_for_update(version string) {
+    notice string = update_notice(version)
+    if notice != "" {
+        eprintln("${notice}\n")
     }
 }
