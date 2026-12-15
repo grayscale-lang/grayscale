@@ -1,0 +1,81 @@
+/*
+ * An Error stays intact after the scope that created it is gone: in a struct
+ * returned from a nested loop or an if, in a variable set inside a loop, and
+ * when returned into a loop. Copies of an Error still share it.
+ */
+
+#error_code
+const Code enum { A; B; C }
+const Result struct { err Error }
+
+do nested_loops() -> Result {
+    mut result Result = Result{}
+    as_long_as true {
+        as_long_as true {
+            result.err = error(.B, "nested")
+            return result
+        }
+    }
+    return result
+}
+
+do loop_in_if() -> Result {
+    mut result Result = Result{}
+    if true {
+        for _ in range(0, 1) {
+            result.err = error(.C, "in if")
+            return result
+        }
+    }
+    return result
+}
+
+do no_loop() -> (Result, i64) {
+    mut result Result = Result{}
+    result.err = error(.B, "no loop")
+    return result, 1
+}
+
+do make(message string) -> Error {
+    return error(.C, "made ${message}")
+}
+
+do churn() {
+    for i in range(0, 50) {
+        noise Error = error(.A, "zzzzzzzzzzzzzzzz${i}")
+        assert(noise.code == .A, "noise")
+    }
+}
+
+do check(err Error, code ErrorCode, message string) {
+    assert(err != nil && err.code == code && err.message == message, message)
+}
+
+do main() {
+    first Result = nested_loops()
+    second Result = loop_in_if()
+    third, _ = no_loop()
+    mut kept Error = nil
+    mut returned Error = nil
+    for i in range(0, 3) {
+        if i == 0 {
+            kept = error(.C, "kept ${i}")
+            returned = make("${i}")
+        }
+        noise string = "yyyyyyyyyyyyyyyyyyyyyyyy${i}"
+        assert(len(noise) > 0, "noise")
+    }
+    churn()
+
+    check(first.err, .B, "nested")
+    check(second.err, .C, "in if")
+    check(third.err, .B, "no loop")
+    check(kept, .C, "kept 0")
+    check(returned, .C, "made 0")
+
+    mut shared Error = make("shared")
+    other Error = shared
+    shared.message = "changed"
+    check(other, .C, "changed")
+    println("ALL TESTS PASSED")
+}

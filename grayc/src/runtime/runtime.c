@@ -281,6 +281,10 @@ size_t gray_arena_block_count(GrayArena *arena) {
 /* --- Error --- */
 
 GrayError *gray_error_new(GrayArena *arena, int64_t code, GrayString message) {
+    /* An Error is shared by every copy of the value and no scope or return
+     * copies it, so it lives in the heap arena; `arena` is the fallback for a
+     * thread without one. */
+    if (gray_heap_arena) arena = gray_heap_arena;
     GrayError *error = (GrayError *)gray_arena_alloc(arena, sizeof(GrayError));
     error->code = code;
     error->msg = gray_string_new(arena, message.data, message.len);

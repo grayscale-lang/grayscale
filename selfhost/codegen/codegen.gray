@@ -4961,8 +4961,6 @@ fn single_return_escape(generator ^CodeGen, release string, runs_in_caller_arena
     mut text = ""
     if return_type == "string" {
         text = "_ret = gray_string_new(_func_saved, _ret.data, _ret.len); "
-    } or return_type == "Error" {
-        text = "if (_ret) { GrayError *_src_err = (GrayError *)_ret; GrayError *_esc_err = (GrayError *)gray_arena_alloc(_func_saved, sizeof(GrayError)); _esc_err->code = _src_err->code; _esc_err->msg = gray_string_new(_func_saved, _src_err->msg.data, _src_err->msg.len); _ret = _esc_err; } "
     } or needs_copy_walk(generator, return_type, true) {
         text = "{ GrayArena *_esc = gray_default_arena; gray_default_arena = _func_saved; _ret = ${value_deep_copy(generator, return_type, "_ret")}; gray_default_arena = _esc; } "
     }
@@ -4981,8 +4979,6 @@ fn multi_return_escape(generator ^CodeGen, release string) -> string {
         slot_type = written_returns[slot]
         if slot_type == "string" {
             text = "${text}_ret.v${slot} = gray_string_new(_func_saved, _ret.v${slot}.data, _ret.v${slot}.len); "
-        } or slot_type == "Error" {
-            text = "${text}if (_ret.v${slot}) { GrayError *_esc_err = (GrayError *)gray_arena_alloc(_func_saved, sizeof(GrayError)); _esc_err->code = _ret.v${slot}->code; _esc_err->msg = gray_string_new(_func_saved, _ret.v${slot}->msg.data, _ret.v${slot}->msg.len); _ret.v${slot} = _esc_err; } "
         } or eff(generator, slot_type) == slot_type && needs_copy_walk(generator, slot_type, true) {
             text = "${text}{ GrayArena *_esc = gray_default_arena; gray_default_arena = _func_saved; _ret.v${slot} = ${value_deep_copy(generator, slot_type, "_ret.v${slot}")}; gray_default_arena = _esc; } "
         }
@@ -7952,15 +7948,13 @@ fn text_after_is_http_field(text string, start i64) -> bool {
     return strings.starts_with(strings.slice(text, start, len(text)), "body") || strings.starts_with(strings.slice(text, start, len(text)), "headers")
 }
 
-// A field name spelled by code written by hand (the escape of an Error out of a
-// function) is not one that was sanitized.
+// A field name spelled by code written by hand is not one that was sanitized.
 fn word_follows_runtime_snippet(text string, start i64, in_result_struct bool) -> bool {
     // the field names of the result struct that arrays.find writes by hand
     if in_result_struct { return true }
     mut window_start i64 = start - ACCESS_WINDOW_LENGTH
     if window_start < 0 { window_start = 0 }
     window = strings.slice(text, window_start, start)
-    if strings.ends_with(window, "->") && (strings.contains(window, "_esc_err") || strings.contains(window, "_src_err") || strings.contains(window, "_ret.v")) { return true }
     // the start, stop and step of a held range are spelled by hand
     if strings.ends_with(window, ".") {
         mut range_window_start i64 = start - RANGE_WINDOW_LENGTH
