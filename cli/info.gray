@@ -70,7 +70,7 @@ do version_text() -> string {
     mut latest string = ""
     all, fetch_err = releases.fetch_all_releases(releases.CHECK_TIMEOUT_SECONDS)
     if fetch_err == nil {
-        newest, has_newest = releases.pick_newest(all)
+        newest, has_newest = releases.pick_newest(all, info.display)
         if has_newest {
             latest = newest.tag_name
             releases.remember_latest_release(latest)

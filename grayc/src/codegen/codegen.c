@@ -13121,12 +13121,6 @@ static void emit_function_return_escape(CodeGen *codegen, const char *return_typ
     GrayType *return_graytype = type_from_name(return_type_name);
     if (return_graytype->kind == TYPE_KIND_STRING) {
         emit(codegen, "_ret = gray_string_new(_func_saved, _ret.data, _ret.len); ");
-    } else if (return_graytype->kind == TYPE_KIND_ERROR) {
-        emit(codegen, "if (_ret) { GrayError *_src_err = (GrayError *)_ret; ");
-        emit(codegen, "GrayError *_esc_err = (GrayError *)gray_arena_alloc(_func_saved, sizeof(GrayError)); ");
-        emit(codegen, "_esc_err->code = _src_err->code; ");
-        emit(codegen, "_esc_err->msg = gray_string_new(_func_saved, _src_err->msg.data, _src_err->msg.len); ");
-        emit(codegen, "_ret = _esc_err; } ");
     } else if (type_needs_deep_copy(codegen, return_type_name)) {
         emit(codegen, "{ GrayArena *_esc = gray_default_arena; gray_default_arena = _func_saved; _ret = ");
         emit_value_deep_copy(codegen, return_type_name, "_ret");
@@ -13152,11 +13146,6 @@ static void emit_multi_function_return_escape(CodeGen *codegen) {
         GrayType *return_graytype = type_from_name(type_spelling);
         if (return_graytype->kind == TYPE_KIND_STRING) {
             emit_formatted(codegen, "_ret.v%d = gray_string_new(_func_saved, _ret.v%d.data, _ret.v%d.len); ", i, i, i);
-        } else if (return_graytype->kind == TYPE_KIND_ERROR) {
-            emit_formatted(codegen, "if (_ret.v%d) { GrayError *_esc_err = (GrayError *)gray_arena_alloc(_func_saved, sizeof(GrayError)); ", i);
-            emit_formatted(codegen, "_esc_err->code = _ret.v%d->code; ", i);
-            emit_formatted(codegen, "_esc_err->msg = gray_string_new(_func_saved, _ret.v%d->msg.data, _ret.v%d->msg.len); ", i, i);
-            emit_formatted(codegen, "_ret.v%d = _esc_err; } ", i);
         } else if (type_needs_deep_copy(codegen, type_spelling)) {
             char field[SHORT_VARIABLE_BUFFER_SIZE];
             snprintf(field, sizeof(field), "_ret.v%d", i);

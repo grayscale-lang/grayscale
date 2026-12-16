@@ -218,21 +218,27 @@ do compare_semver(first string, second string) -> i64 {
     return compare_numbers(left.patch, right.patch)
 }
 
-// compare_release_versions orders two release tags. Experimental builds carry a
-// date and build number rather than a SemVer, so any tag that differs from the
-// other counts as newer; two numbered releases compare by SemVer.
+// compare_release_versions orders two release tags. Two experimental builds
+// compare by build number and two numbered releases by SemVer; an experimental
+// build is newer than any numbered release.
 do compare_release_versions(first string, second string) -> i64 {
-    if strings.starts_with(first, EXPERIMENTAL_TAG_PREFIX) || strings.starts_with(second, EXPERIMENTAL_TAG_PREFIX) {
-        if first == second {
-            return 0
-        }
+    first_experimental bool = strings.starts_with(first, EXPERIMENTAL_TAG_PREFIX)
+    second_experimental bool = strings.starts_with(second, EXPERIMENTAL_TAG_PREFIX)
+    if first_experimental && second_experimental {
+        first_number, _ = build_number(first)
+        second_number, _ = build_number(second)
+        return compare_numbers(first_number, second_number)
+    }
+    if first_experimental {
         return 1
+    }
+    if second_experimental {
+        return -1
     }
     return compare_semver(first, second)
 }
 
-// is_newer_version reports whether remote is higher than local by SemVer
-// precedence.
+// is_newer_version reports whether remote is higher than local.
 do is_newer_version(local string, remote string) -> bool {
     return compare_release_versions(remote, local) > 0
 }
