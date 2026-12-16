@@ -1,5 +1,12 @@
 # Changelog
 
+## experimental-20261216-build13 (2026-12-16)
+
+### Bug Fixes
+
+* fix(codegen): keep an Error alive after the scope that created it is gone (#3640)
+* fix(cli): compare experimental builds by build number and print the update notice once a day (#3641)
+
 ## experimental-20261213-build12 (2026-12-13)
 
 ### Bug Fixes
