@@ -191,10 +191,10 @@ const CodeGen struct {
     generics ast.GenericBindings
     // Struct types whose printer is being emitted, outermost first
     printing [string]
-    // Struct types being walked for storage a copy would share, outermost first
+    // Struct and enum types being walked for storage a copy would share, outermost first
     copy_walk [string]
     // Keep emission separate from the type walk so recursive elements still need copying.
-    copying_structs [string]
+    copying_types [string]
     copy_helpers [string]
     equality_helpers [string]
     // Generated copy functions and thread entry points, before the function bodies
@@ -2320,24 +2320,27 @@ fn map_deep_copy(generator ^CodeGen, type_name string, source string) -> string 
     return "({ GrayMap _ms${id} = ${source}; GrayMap _md${id} = gray_map_new_kind(gray_default_arena, _ms${id}.key_size, _ms${id}.value_size, _ms${id}.order_len > 4 ? _ms${id}.order_len * 2 : 8, _ms${id}.key_kind, _ms${id}.value_kind); for (int32_t _mi${id} = 0; _mi${id} < _ms${id}.order_len; _mi${id}++) { int32_t _mslot${id} = _ms${id}.order[_mi${id}]; if (_mslot${id} < 0) continue; ${c_key} _mk${id} = *(${c_key} *)gray_map_key_at(&_ms${id}, _mslot${id}); ${c_value} _mvs${id} = *(${c_value} *)gray_map_value_at(&_ms${id}, _mslot${id}); ${c_value} _mvd${id} = ${value_deep_copy(generator, value_type, "_mvs${id}")}; ${key_copy}gray_map_set(gray_default_arena, &_md${id}, &_mk${id}, &_mvd${id}, __FILE__, __LINE__); } _md${id}; })"
 }
 
+fn needs_copy_helper(generator ^CodeGen, c_name string) -> bool {
+    if arrays.contains(generator^.copy_helpers, c_name) { return true }
+    if !arrays.contains(generator^.copying_types, c_name) { return false }
+    // Declare the helper before unwinding for mutual recursion.
+    arrays.append(generator^.copy_helpers, c_name)
+    arrays.append(generator^.body_helpers, "static ${c_name} gray_copy_${c_name}(${c_name});\n")
+    return true
+}
+
 fn struct_deep_copy(generator ^CodeGen, type_name string, source string) -> string {
     c_struct = ctype(generator, type_name)
     call = "gray_copy_${c_struct}(${source})"
-    if arrays.contains(generator^.copy_helpers, c_struct) { return call }
-    if arrays.contains(generator^.copying_structs, c_struct) {
-        // A repeated type needs a runtime call, not another inline expansion.
-        arrays.append(generator^.copy_helpers, c_struct)
-        arrays.append(generator^.body_helpers, "static ${c_struct} gray_copy_${c_struct}(${c_struct});\n")
-        return call
-    }
-    arrays.append(generator^.copying_structs, c_struct)
+    if needs_copy_helper(generator, c_struct) { return call }
+    arrays.append(generator^.copying_types, c_struct)
     id = next_id(generator)
     mut text = "${c_struct} _sd${id} = _ss${id}; "
     for_each field in generator^.structs[type_name]^.struct_decl^.struct_fields {
         if !needs_copy_walk(generator, field.type_name, true) { continue }
         text = "${text}_sd${id}.${field.name} = ${value_deep_copy(generator, field.type_name, "_ss${id}.${field.name}")}; "
     }
-    _ = arrays.remove_last(generator^.copying_structs)
+    _ = arrays.remove_last(generator^.copying_types)
     if arrays.contains(generator^.copy_helpers, c_struct) {
         arrays.append(generator^.body_helpers, "static ${c_struct} gray_copy_${c_struct}(${c_struct} _ss${id}) { ${text}return _sd${id}; }\n")
         return call
@@ -7664,11 +7667,12 @@ fn string_append_arena(generator ^CodeGen, target ^ast.AstNode) -> string {
 // A tagged enum copied: switch on the tag and copy the payloads of the live variant that hold
 // arena-backed data.
 fn enum_deep_copy(generator ^CodeGen, type_name string, source string) -> string {
-    if arrays.contains(generator^.copy_walk, type_name) { return source }
-    arrays.append(generator^.copy_walk, type_name)
-    id = next_id(generator)
     c_enum = ctype(generator, type_name)
-    mut text = "({ ${c_enum} _es${id} = ${source}; ${c_enum} _ed${id} = _es${id}; switch (_es${id}.tag) { "
+    call = "gray_copy_${c_enum}(${source})"
+    if needs_copy_helper(generator, c_enum) { return call }
+    arrays.append(generator^.copying_types, c_enum)
+    id = next_id(generator)
+    mut text = "${c_enum} _ed${id} = _es${id}; switch (_es${id}.tag) { "
     for_each variant in generator^.enums[type_name]^.enum_decl^.values {
         mut variant_needs_copy = false
         for_each payload_type in variant.payload_types {
@@ -7682,8 +7686,13 @@ fn enum_deep_copy(generator ^CodeGen, type_name string, source string) -> string
         }
         text = "${text}break; "
     }
-    _ = arrays.remove_last(generator^.copy_walk)
-    return "${text}default: break; } _ed${id}; })"
+    _ = arrays.remove_last(generator^.copying_types)
+    text = "${text}default: break; } "
+    if arrays.contains(generator^.copy_helpers, c_enum) {
+        arrays.append(generator^.body_helpers, "static ${c_enum} gray_copy_${c_enum}(${c_enum} _es${id}) { ${text}return _ed${id}; }\n")
+        return call
+    }
+    return "({ ${c_enum} _es${id} = ${source}; ${text}_ed${id}; })"
 }
 
 // The stdlib HttpResponse has no declaration to walk, but it holds a string and a map, so a copy

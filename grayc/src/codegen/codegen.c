@@ -1330,9 +1330,20 @@ static void emit_map_deep_copy(CodeGen *codegen, const char *gray_type_name, con
     }
 }
 
-/* Cycle guard for emit_struct_deep_copy: prevents infinite recursion when
- * struct types reference each other in a cycle (e.g. A has [B], B has A). */
-static VisitStack emit_struct_deep_copy_visiting;
+static VisitStack copying_types;
+
+/* Register a runtime helper when a struct or tagged enum reaches itself.
+ * Declare it before unwinding so mutually recursive helpers can call it. */
+static bool emit_copy_call_if_recursive(CodeGen *codegen, const char *type, const char *source) {
+    if (!visit_stack_contains(&codegen->copy_helpers, type)) {
+        if (!visit_stack_contains(&copying_types, type)) return false;
+        visit_stack_push(&codegen->copy_helpers, type);
+        append_string_to_buffer(&codegen->body_helpers, arena_format(codegen->modules->arena,
+            "static %s gray_copy_%s(%s);\n", type, type, type));
+    }
+    emit_formatted(codegen, "gray_copy_%s(%s)", type, source);
+    return true;
+}
 
 static void emit_struct_deep_copy(CodeGen *codegen, const char *struct_type_name, const char *source_variable) {
     AstNode *struct_declaration = find_struct_declaration(codegen, struct_type_name);
@@ -1354,22 +1365,10 @@ static void emit_struct_deep_copy(CodeGen *codegen, const char *struct_type_name
         emit_formatted(codegen, "%s", source_variable);
         return;
     }
-    /* On a repeated type, recurse at runtime instead of expanding the same
-     * fields forever. Declare the helper before unwinding for mutual recursion. */
     const char *c_struct = arena_copy_string(codegen->modules->arena,
         gray_type_to_c_codegen(codegen, struct_type_name));
-    if (visit_stack_contains(&codegen->copy_helpers, c_struct)) {
-        emit_formatted(codegen, "gray_copy_%s(%s)", c_struct, source_variable);
-        return;
-    }
-    if (visit_stack_contains(&emit_struct_deep_copy_visiting, c_struct)) {
-        visit_stack_push(&codegen->copy_helpers, c_struct);
-        append_string_to_buffer(&codegen->body_helpers, arena_format(codegen->modules->arena,
-            "static %s gray_copy_%s(%s);\n", c_struct, c_struct, c_struct));
-        emit_formatted(codegen, "gray_copy_%s(%s)", c_struct, source_variable);
-        return;
-    }
-    visit_stack_push(&emit_struct_deep_copy_visiting, c_struct);
+    if (emit_copy_call_if_recursive(codegen, c_struct, source_variable)) return;
+    visit_stack_push(&copying_types, c_struct);
     size_t expression_start = codegen->output.length;
     int unique_id = codegen_next_id(codegen);
     emit_formatted(codegen,
@@ -1392,7 +1391,7 @@ static void emit_struct_deep_copy(CodeGen *codegen, const char *struct_type_name
     }
     codegen->current_module = caller_module;
     codegen->current_file = caller_file;
-    emit_struct_deep_copy_visiting.count--;
+    copying_types.count--;
     if (visit_stack_contains(&codegen->copy_helpers, c_struct)) {
         /* Move the field walk into the helper and leave a call at this site. */
         append_string_to_buffer(&codegen->body_helpers, arena_format(codegen->modules->arena,
@@ -1409,25 +1408,19 @@ static void emit_struct_deep_copy(CodeGen *codegen, const char *struct_type_name
     }
 }
 
-static VisitStack emit_enum_deep_copy_visiting;
-
 /* Deep copy of a tagged enum: switch on the tag and copy the payloads of the
  * live variant that hold arena-backed data. */
 static void emit_enum_deep_copy(CodeGen *codegen, AstNode *enum_declaration, const char *enum_type_name,
                                 const char *source_variable) {
-    /* Cycle detection: an enum that reaches itself through an array or map
-     * payload falls back to a bitwise copy at the inner occurrence, as
-     * emit_struct_deep_copy does. */
-    if (visit_stack_contains(&emit_enum_deep_copy_visiting, enum_type_name)) {
-        emit_formatted(codegen, "%s", source_variable);
-        return;
-    }
-    visit_stack_push(&emit_enum_deep_copy_visiting, enum_type_name);
-    char c_enum[MESSAGE_BUFFER_SIZE];
-    snprintf(c_enum, sizeof(c_enum), "%s", gray_type_to_c_codegen(codegen, enum_type_name));
+    const char *c_enum = arena_copy_string(codegen->modules->arena,
+        gray_type_to_c_codegen(codegen, enum_type_name));
+    if (emit_copy_call_if_recursive(codegen, c_enum, source_variable)) return;
+    visit_stack_push(&copying_types, c_enum);
+    size_t expression_start = codegen->output.length;
     int unique_id = codegen_next_id(codegen);
-    emit_formatted(codegen, "({ %s _es%d = %s; %s _ed%d = _es%d; switch (_es%d.tag) { ",
-                   c_enum, unique_id, source_variable, c_enum, unique_id, unique_id, unique_id);
+    emit_formatted(codegen, "({ %s _es%d = %s; ", c_enum, unique_id, source_variable);
+    size_t body_start = codegen->output.length;
+    emit_formatted(codegen, "%s _ed%d = _es%d; switch (_es%d.tag) { ", c_enum, unique_id, unique_id, unique_id);
     /* Payload types are written in the enum's own module. */
     const char *caller_module = codegen->current_module;
     const char *caller_file = codegen->current_file;
@@ -1451,8 +1444,20 @@ static void emit_enum_deep_copy(CodeGen *codegen, AstNode *enum_declaration, con
     }
     codegen->current_module = caller_module;
     codegen->current_file = caller_file;
-    emit_formatted(codegen, "default: break; } _ed%d; })", unique_id);
-    emit_enum_deep_copy_visiting.count--;
+    emit(codegen, "default: break; } ");
+    copying_types.count--;
+    if (visit_stack_contains(&codegen->copy_helpers, c_enum)) {
+        append_string_to_buffer(&codegen->body_helpers, arena_format(codegen->modules->arena,
+            "static %s gray_copy_%s(%s _es%d) { ", c_enum, c_enum, c_enum, unique_id));
+        append_bytes_to_buffer(&codegen->body_helpers, codegen->output.data + body_start,
+                               codegen->output.length - body_start);
+        append_string_to_buffer(&codegen->body_helpers, arena_format(codegen->modules->arena,
+            "return _ed%d; }\n", unique_id));
+        codegen->output.length = expression_start;
+        emit_formatted(codegen, "gray_copy_%s(%s)", c_enum, source_variable);
+    } else {
+        emit_formatted(codegen, "_ed%d; })", unique_id);
+    }
 }
 
 static void emit_value_deep_copy(CodeGen *codegen, const char *gray_type_name, const char *source_variable) {

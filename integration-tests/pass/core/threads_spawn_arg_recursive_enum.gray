@@ -1,0 +1,49 @@
+import @threads
+
+const Tree enum {
+    Branch([Tree])
+    Index(map[string:Tree])
+    Leaf([i64])
+}
+
+unsafe fn visit(tree Tree, write_value bool) -> i64 {
+    when tree {
+        is Tree.Branch(nodes) { return visit(nodes[0], write_value) }
+        is Tree.Index(nodes) { return visit(nodes["child"], write_value) }
+        is Tree.Leaf(values) {
+            if write_value {
+                // Mutate the actual payload storage without copying the binding.
+                p = raw(values)
+                p^[0] = 9
+            }
+            return values[0]
+        }
+        default { return 0 }
+    }
+}
+
+unsafe fn worker(tree Tree) {
+    assert(visit(tree, true) == 9)
+}
+
+unsafe fn main() {
+    mut values [i64] = {7}
+    mut nodes [Tree] = {Tree.Leaf(values)}
+    mut entries map[string:Tree] = {"child": Tree.Leaf(values)}
+    mut branches [Tree] = {Tree.Branch(nodes)}
+    mut indexes map[string:Tree] = {"child": Tree.Index(entries)}
+    mut array_tree = Tree.Branch(branches)
+    mut map_tree = Tree.Index(indexes)
+
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut first = threads.spawn_arg(()worker, array_tree)
+    threads.join(first)
+    if visit(array_tree, false) == 7 { passed += 1 } otherwise { failed += 1 }
+    mut second = threads.spawn_arg(()worker, map_tree)
+    threads.join(second)
+    if visit(map_tree, false) == 7 { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { panic("Recursive enum payload storage was shared") }
+    println("ALL TESTS PASSED")
+}
