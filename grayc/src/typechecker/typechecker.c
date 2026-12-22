@@ -10000,7 +10000,7 @@ static bool holds_pointer_or_function(TypeChecker *checker, GrayType *type, int 
     return false;
 }
 
-/* threads.spawn_arg(fn, argument): `fn` must be func(T) for the exact type T of
+/* threads.spawn_arg(fn, argument): `fn` must be func(T) or func(&T) for the exact type T of
  * `argument` (E5026 otherwise, E3066 for any other function signature), and T
  * may not hold a pointer or function value (E5074). */
 static void check_spawn_arg_call(TypeChecker *checker, AstNode *node) {
@@ -10020,6 +10020,7 @@ static void check_spawn_arg_call(TypeChecker *checker, AstNode *node) {
     if (function_name_length > 6 && strncmp(function_name, "func(", 5) == 0 && function_name[function_name_length - 1] == ')' &&
         !strstr(function_name, "->") && !strchr(function_name, ',')) {
         const char *parameter_name = typechecker_format(checker, "%.*s", (int)(function_name_length - 6), function_name + 5);
+        if (parameter_name[0] == '&' && strcmp(parameter_name + 1, value_name) == 0) return;
         if (strcmp(parameter_name, value_name) != 0) {
             typechecker_error_argument_type(checker, value_node, 2, "threads.spawn_arg", parameter_name, type_display_name(checker, value_type));
             return;

@@ -2256,7 +2256,14 @@ fn gen_spawn_arg(generator ^CodeGen, function_node ^ast.AstNode, argument_node ^
     argument_type = expr_type(generator, argument_node)
     argument_c_type = ctype(generator, argument_type)
     id = next_id(generator)
-    arrays.append(generator^.body_helpers, "static void gray_spawn_call${id}(void *entry, void *argument) { ((void (*)(${argument_c_type}))entry)(*(${argument_c_type} *)argument); }\n")
+    by_reference = strings.starts_with(expr_type(generator, function_node), "func(&")
+    mut parameter_type = argument_c_type
+    mut dereference = "*"
+    if by_reference {
+        parameter_type = "${argument_c_type} *"
+        dereference = ""
+    }
+    arrays.append(generator^.body_helpers, "static void gray_spawn_call${id}(void *entry, void *argument) { ((void (*)(${parameter_type}))entry)(${dereference}(${argument_c_type} *)argument); }\n")
     mut copy_text = "GrayArena *_sn${id} = NULL; ${argument_c_type} _sc${id} = _sa${id}; "
     if needs_copy_walk(generator, argument_type, true) {
         copy_text = "GrayArena *_sn${id} = gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE); GrayArena *_so${id} = gray_default_arena; gray_default_arena = _sn${id}; ${argument_c_type} _sc${id} = ${value_deep_copy(generator, argument_type, "_sa${id}")}; gray_default_arena = _so${id}; "

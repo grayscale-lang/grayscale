@@ -9489,9 +9489,12 @@ static bool emit_threads_call(CodeGen *codegen, AstNode *node, const char *funct
         }
         emit_formatted(codegen, "gray_threads_spawn_arg(gray_spawn_call%d, _sf%d, &_sc%d, sizeof(_sc%d), _sn%d); })",
             unique_id, unique_id, unique_id, unique_id, unique_id);
+        GrayType *callback = codegen_type_of(codegen, node->data.call.arguments[0]);
+        bool by_reference = callback && callback->name && strncmp(callback->name, "func(&", 6) == 0;
         append_string_to_buffer(&codegen->body_helpers, "static void gray_spawn_call");
         append_string_to_buffer(&codegen->body_helpers, arena_format(codegen->modules->arena,
-            "%d(void *entry, void *argument) { ((void (*)(%s))entry)(*(%s *)argument); }\n", unique_id, c_type, c_type));
+            "%d(void *entry, void *argument) { ((void (*)(%s%s))entry)(%s(%s *)argument); }\n",
+            unique_id, c_type, by_reference ? " *" : "", by_reference ? "" : "*", c_type));
         return true;
     }
     if (strcmp(function_name, "join") == 0) {

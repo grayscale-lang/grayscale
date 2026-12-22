@@ -75,13 +75,21 @@ typedef struct {
 /*@man spawn_arg
  *@module threads
  *@group Lifecycle
- *@sig spawn_arg(fn func(T), arg T) -> Thread
- *@desc Spawn a new thread running fn, passing a copy of arg to it as its single parameter. T is the type of arg and must be the parameter type of fn exactly; it may not hold a pointer or a function value. Strings, arrays and maps in arg are copied into the new thread. Unsafe: requires an unsafe block or an unsafe function.
+ *@sig spawn_arg(fn func(T), arg T) -> Thread or spawn_arg(fn func(&T), arg T) -> Thread
+ *@desc Run fn in a new thread with a private copy of arg. A func(&T) callback can modify that copy without changing the caller's value. T must match the argument type exactly and cannot contain pointers or function values. Strings, arrays and maps are deep-copied. Channel, Mutex and SpinLock handles still refer to the same objects. Unsafe: requires an unsafe block or an unsafe function.
  *@example
  *   import @threads
- *   unsafe {
- *       mut t Thread = threads.spawn_arg(()worker, 7)
+ *
+ *   fn increment(&x i64) {
+ *       x += 1
+ *       assert(x == 11)
+ *   }
+ *
+ *   unsafe fn main() {
+ *       mut x i64 = 10
+ *       mut t = threads.spawn_arg(()increment, x)
  *       threads.join(t)
+ *       assert(x == 10)
  *   }
  *@end
  */

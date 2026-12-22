@@ -1,0 +1,50 @@
+import @threads, @channels
+
+fn increment(&x i64) {
+    x += 1
+    assert(x == 11)
+}
+
+unsafe fn forward(&x i64) {
+    mut worker = threads.spawn_arg(()increment, x)
+    threads.join(worker)
+}
+
+const Job struct {
+    values [i64]
+    results Channel
+}
+
+unsafe fn update(&job Job) {
+    job.values[0] += 1
+    channels.send(job.results, job.values[0])
+}
+
+unsafe fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut x i64 = 10
+    forward(x)
+    if x == 10 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] worker changed the forwarded argument")
+        failed += 1
+    }
+
+    mut results = channels.open(1)
+    mut job = Job{values: {10}, results: results}
+    mut worker = threads.spawn_arg(()update, job)
+    threads.join(worker)
+    observed = channels.receive(results)
+    if observed == 11 && job.values[0] == 10 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] worker did not mutate a private copy")
+        failed += 1
+    }
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { panic("Mutable spawn argument tests failed") }
+    println("ALL TESTS PASSED")
+}
