@@ -1,0 +1,12 @@
+// expect-error: E5074
+// expect-error-count: 1
+
+import @threads
+
+fn worker(items [[[[[[[[[^i64]]]]]]]]]) {}
+
+unsafe fn main() {
+    mut items [[[[[[[[[^i64]]]]]]]]] = {}
+    mut t = threads.spawn_arg(()worker, items)
+    threads.join(t)
+}

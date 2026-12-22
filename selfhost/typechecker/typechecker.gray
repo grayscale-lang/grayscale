@@ -5258,31 +5258,34 @@ fn handle_type_in_copied_type(checker ^TypeChecker, copied_type ^types.GrayType,
 // through struct fields, array elements, map values or enum payloads. A thread
 // given such a value would reach the spawner's memory, or `new()` memory
 // shared without synchronization.
-fn holds_pointer_or_function(checker ^TypeChecker, value_type ^types.GrayType, depth i64) -> bool {
-    if value_type == nil || depth > MAX_TYPE_DISPLAY_DEPTH { return false }
+fn holds_pointer_or_function(checker ^TypeChecker, value_type ^types.GrayType, visited [string]) -> bool {
+    if value_type == nil { return false }
     kind = value_type^.kind
     if kind == types.TypeKind.POINTER || kind == types.TypeKind.FUNCTION || kind == types.TypeKind.C_FUNCTION { return true }
     if kind == types.TypeKind.ARRAY && value_type^.element_type != "" {
-        return holds_pointer_or_function(checker, checker_type_from_name(checker, value_type^.element_type), depth + 1)
+        return holds_pointer_or_function(checker, checker_type_from_name(checker, value_type^.element_type), visited)
     }
     if kind == types.TypeKind.MAP && value_type^.value_type != "" {
-        return holds_pointer_or_function(checker, checker_type_from_name(checker, value_type^.value_type), depth + 1)
+        return holds_pointer_or_function(checker, checker_type_from_name(checker, value_type^.value_type), visited)
     }
-    if kind == types.TypeKind.ENUM && value_type^.name != "" {
+    if kind != types.TypeKind.STRUCT && kind != types.TypeKind.ENUM { return false }
+    if value_type^.name == "" || arrays.contains(visited, value_type^.name) { return false }
+    mut next_visited [string] = visited
+    arrays.append(next_visited, value_type^.name)
+    if kind == types.TypeKind.ENUM {
         enum_info = find_enum(checker, value_type^.name)
         if enum_info == nil || !enum_info^.is_tagged { return false }
         for_each payloads in enum_info^.variant_payload_types {
             for_each payload_type in payloads {
-                if holds_pointer_or_function(checker, checker_type_from_name(checker, payload_type), depth + 1) { return true }
+                if holds_pointer_or_function(checker, checker_type_from_name(checker, payload_type), next_visited) { return true }
             }
         }
         return false
     }
-    if kind != types.TypeKind.STRUCT || value_type^.name == "" { return false }
     struct_info = find_struct(checker, value_type^.name)
     if struct_info == nil { return false }
     for_each field_type in struct_info^.field_types {
-        if holds_pointer_or_function(checker, field_type, depth + 1) { return true }
+        if holds_pointer_or_function(checker, field_type, next_visited) { return true }
     }
     return false
 }
@@ -5299,7 +5302,8 @@ fn check_spawn_arg_call(checker ^TypeChecker, node ^ast.AstNode, arg_types [^typ
         value = arg_types[i]
         if value^.kind == types.TypeKind.UNKNOWN { return }
         argument = arguments[i]
-        if holds_pointer_or_function(checker, value, 0) {
+        mut visited [string] = {}
+        if holds_pointer_or_function(checker, value, visited) {
             add_diagnostic(checker, "E5074", error_registry.registry_message_formatted("E5074", {shown_type(checker, value)}), argument^.tok.file, argument^.tok.line, argument^.tok.col)
             return
         }

@@ -9975,31 +9975,39 @@ static const char *handle_type_in_copied_type(TypeChecker *checker, GrayType *ty
     return NULL;
 }
 
+typedef struct SpawnTypePath {
+    const char *name;
+    const struct SpawnTypePath *parent;
+} SpawnTypePath;
+
 /* True when a value of this type holds a pointer or a function value, reached
  * through struct fields, array elements, map values or enum payloads. A thread
  * given such a value would reach the spawner's memory, or `new()` memory
  * shared without synchronization. */
-static bool holds_pointer_or_function(TypeChecker *checker, GrayType *type, int depth) {
-    if (!type || depth > 8) return false;
+static bool holds_pointer_or_function(TypeChecker *checker, GrayType *type, const SpawnTypePath *path) {
+    if (!type) return false;
     if (type->kind == TYPE_KIND_POINTER || type->kind == TYPE_KIND_FUNCTION || type->kind == TYPE_KIND_C_FUNCTION) return true;
     if (type->kind == TYPE_KIND_ARRAY && type->element_type)
-        return holds_pointer_or_function(checker, typechecker_type_from_name(checker, type->element_type), depth + 1);
+        return holds_pointer_or_function(checker, typechecker_type_from_name(checker, type->element_type), path);
     if (type->kind == TYPE_KIND_MAP && type->value_type)
-        return holds_pointer_or_function(checker, typechecker_type_from_name(checker, type->value_type), depth + 1);
-    if (type->kind == TYPE_KIND_ENUM && type->name) {
+        return holds_pointer_or_function(checker, typechecker_type_from_name(checker, type->value_type), path);
+    if (!type->name || (type->kind != TYPE_KIND_STRUCT && type->kind != TYPE_KIND_ENUM)) return false;
+    for (const SpawnTypePath *entry = path; entry; entry = entry->parent)
+        if (strcmp(entry->name, type->name) == 0) return false;
+    SpawnTypePath current = {type->name, path};
+    if (type->kind == TYPE_KIND_ENUM) {
         int enum_index = find_enum_index(checker, type->name);
         if (enum_index < 0 || !checker->is_enum_tagged[enum_index]) return false;
         for (int variant_index = 0; variant_index < checker->enum_value_counts[enum_index]; variant_index++)
             for (int payload_index = 0; payload_index < checker->enum_payload_counts[enum_index][variant_index]; payload_index++)
-                if (holds_pointer_or_function(checker, typechecker_type_from_name(checker, checker->enum_payload_types[enum_index][variant_index][payload_index]), depth + 1))
+                if (holds_pointer_or_function(checker, typechecker_type_from_name(checker, checker->enum_payload_types[enum_index][variant_index][payload_index]), &current))
                     return true;
         return false;
     }
-    if (type->kind != TYPE_KIND_STRUCT || !type->name) return false;
     StructInfo *struct_info = find_struct(checker, type->name);
     if (!struct_info) return false;
     for (int i = 0; i < struct_info->field_count; i++)
-        if (holds_pointer_or_function(checker, struct_info->field_types[i], depth + 1)) return true;
+        if (holds_pointer_or_function(checker, struct_info->field_types[i], &current)) return true;
     return false;
 }
 
@@ -10015,7 +10023,7 @@ static void check_spawn_arg_call(TypeChecker *checker, AstNode *node) {
         AstNode *argument = arguments[i + 1];
         GrayType *value = resolve_expression(checker, argument);
         if (!value || value->kind == TYPE_KIND_UNKNOWN) return;
-        if (holds_pointer_or_function(checker, value, 0)) {
+        if (holds_pointer_or_function(checker, value, NULL)) {
             NODE_ERROR_FORMATTED(checker, argument, "E5074", type_display_name(checker, value));
             return;
         }
