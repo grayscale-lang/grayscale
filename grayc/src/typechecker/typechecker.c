@@ -12572,7 +12572,7 @@ static GrayType *resolve_infix_expression(TypeChecker *checker, AstNode *node) {
             GrayType *key_type_of_right = type_from_name(right->key_type);
             if (key_type_of_right->kind != TYPE_KIND_UNKNOWN &&
                 !types_assignable(checker, key_type_of_right, left) &&
-                !(left->name && strcmp(left->name, right->key_type) == 0)) {
+                !(left_type_name && strcmp(left_type_name, right->key_type) == 0)) {
                 mismatch = true;
             }
         } else if (right->kind == TYPE_KIND_STRING) {

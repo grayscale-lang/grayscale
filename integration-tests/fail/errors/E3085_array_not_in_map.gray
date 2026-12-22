@@ -1,0 +1,10 @@
+/*
+ * Error Test: E3085 - an array cannot stand in for a single map key
+ * Expected: E3085 "'in' operator type mismatch"
+ */
+
+fn main() {
+    keys [string] = {}
+    counts [string:i64] = {:}
+    println(keys not_in counts)
+}
