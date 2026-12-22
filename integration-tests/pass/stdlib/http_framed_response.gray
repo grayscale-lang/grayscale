@@ -1,0 +1,70 @@
+import @http, @net, @threads, @strings
+
+mut client_closed bool = false
+
+fn serve(listener Listener, reply string, tail string) {
+    mut conn, _ = net.accept(listener)
+    mut _, _ = net.receive(conn, 65536)
+    mut _, _ = net.send(conn, reply)
+    if len(tail) > 0 {
+        net.set_timeout(conn, 50)
+        mut _, early = net.receive(conn, 1)
+        assert(early != nil && early.code == .Timeout)
+        mut _, _ = net.send(conn, tail)
+    }
+    // A framed response lets the client close first. Bound the wait on regressions.
+    net.set_timeout(conn, 500)
+    mut _, err = net.receive(conn, 1)
+    client_closed = err != nil && err.code == .Closed
+    net.close(conn)
+}
+
+unsafe fn fetch(listener Listener, reply string, tail string) -> (HttpResponse, Error) {
+    mut t = threads.spawn_arg(()serve, listener, reply, tail)
+    resp, err = http.get("http://127.0.0.1:47291/")
+    threads.join(t)
+    return resp, err
+}
+
+unsafe fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut listener, _ = net.listen(47291, "127.0.0.1")
+    status = "HTTP/1.1 200 OK\r\n"
+    chunked = status + "Transfer-Encoding: chunked\r\n\r\n"
+
+    fixed, fixed_err = fetch(listener, status + "Content-Length: 2\r\n\r\nO", "K")
+    if fixed_err == nil && fixed.status == 200 && fixed.body == "OK" && client_closed {
+        passed += 1
+    } otherwise { failed += 1 }
+
+    interim = "HTTP/1.1 100 Continue\r\n\r\n"
+    chunks, chunk_err = fetch(listener, interim + chunked + "1\r\nO\r\n1\r\nK\r\n0\r\nX-Test: yes\r\n", "\r\n")
+    if chunk_err == nil && chunks.body == "OK" && client_closed {
+        passed += 1
+    } otherwise { failed += 1 }
+
+    empty, empty_err = fetch(listener, "HTTP/1.1 204 No Content\r\n\r\n", "")
+    if empty_err == nil && empty.status == 204 && empty.body == "" && client_closed {
+        passed += 1
+    } otherwise { failed += 1 }
+
+    eof, eof_err = fetch(listener, status + "\r\nOK", "")
+    if eof_err == nil && eof.body == "OK" && !client_closed { passed += 1 } otherwise { failed += 1 }
+
+    _, short_err = fetch(listener, chunked + "0\r\n", "")
+    if short_err != nil && short_err.code == .ParseFailure { passed += 1 } otherwise { failed += 1 }
+
+    // Seven digits in the length field for both sizes.
+    size = 1048576 - len(status + "Content-Length: 0000000\r\n\r\n")
+    body = strings.repeat("x", size)
+    exact, exact_err = fetch(listener, status + "Content-Length: ${size}\r\n\r\n" + body, "")
+    if exact_err == nil && len(exact.body) == size && client_closed { passed += 1 } otherwise { failed += 1 }
+    _, over_err = fetch(listener, status + "Content-Length: ${size + 1}\r\n\r\n" + body + "x", "")
+    if over_err != nil && over_err.code == .OutOfRange { passed += 1 } otherwise { failed += 1 }
+
+    net.close(listener)
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { panic("HTTP response framing failed") }
+    println("ALL TESTS PASSED")
+}

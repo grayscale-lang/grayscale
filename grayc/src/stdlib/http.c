@@ -120,14 +120,51 @@ static bool response_is_chunked(GrayMap *headers) {
     return false;
 }
 
-/* Decodes a chunked body into its concatenated chunk data. Returns false on a
- * non-hex size, a chunk shorter than its declared size, or a body that ends
- * before the terminating zero-size chunk. */
-static bool decode_chunked_body(GrayArena *arena, const char *data, int32_t data_length, GrayString *decoded) {
-    char *output = gray_arena_alloc_uninitialized(arena, (size_t)data_length + 1);
-    int32_t output_length = 0;
-    int32_t position = 0;
+typedef struct {
+    GraySocket sock;
+    GrayArena *scratch;
+    char *data;
+    int32_t total;
+    int receive_error;
+    bool over_limit;
+} ResponseReader;
+
+/* Read through the next LF (count < 0) or count bytes at offset. Keep any
+ * lookahead for the next part, and scan each fragment only once. */
+static int32_t read_response_part(ResponseReader *reader, int32_t offset, int64_t count) {
+    int32_t scan = offset;
     for (;;) {
+        if (count < 0) {
+            char *lf = memchr(reader->data + scan, '\n', (size_t)(reader->total - scan));
+            if (lf) return (int32_t)(lf - reader->data) + 1;
+            scan = reader->total;
+        } else if (reader->total - offset >= count) {
+            return offset + (int32_t)count;
+        }
+        int remaining = GRAY_HTTP_RESPONSE_BUFFER_SIZE - reader->total;
+        int capacity = remaining > 8192 ? 8192 : remaining;
+        gray_arena_reset(reader->scratch);
+        GrayString part = gray_net_recv_status(reader->scratch, reader->sock, capacity ? capacity : 1,
+                                               &reader->receive_error);
+        if (!part.len) return -1;
+        if (!remaining) {
+            reader->over_limit = true;
+            return -1;
+        }
+        memcpy(reader->data + reader->total, part.data, (size_t)part.len);
+        reader->total += part.len;
+        reader->data[reader->total] = '\0';
+    }
+}
+
+/* Compact chunk data in place, keeping the wire length for the size limit. */
+static bool decode_chunked_body(GrayArena *arena, ResponseReader *reader, int32_t position, GrayString *decoded) {
+    char *data = reader->data;
+    char *output = data + position;
+    int32_t output_length = 0;
+    for (;;) {
+        int32_t data_length = read_response_part(reader, position, -1);
+        if (data_length < 0) return false;
         /* Size line: hex digits, then an optional ";extension", then CRLF. */
         int64_t size = 0;
         int32_t digit_count = 0;
@@ -144,27 +181,30 @@ static bool decode_chunked_body(GrayArena *arena, const char *data, int32_t data
         }
         if (digit_count == 0) return false;
         if (position < data_length && data[position] != ';' && data[position] != '\r' && data[position] != '\n') return false;
-        while (position < data_length && data[position] != '\n') position++;
-        if (position >= data_length) return false;
-        position++; /* the LF */
-
+        position = data_length;
         if (size == 0) break;
-        if (data_length - position < size) return false;
-        memcpy(output + output_length, data + position, (size_t)size);
+        int32_t end = read_response_part(reader, position, size);
+        if (end < 0) return false;
+        memmove(output + output_length, data + position, (size_t)size);
         output_length += (int32_t)size;
-        position += (int32_t)size;
-        if (position < data_length && data[position] == '\r') position++;
-        if (position >= data_length || data[position] != '\n') return false;
-        position++;
+        position = read_response_part(reader, end, 1);
+        if (position < 0) return false;
+        if (data[end] == '\r') position = read_response_part(reader, position, 1);
+        if (position < 0 || data[position - 1] != '\n') return false;
     }
-    output[output_length] = '\0';
-    *decoded = (GrayString){output, output_length};
+    /* The zero chunk is followed by trailers and a required blank line. */
+    for (;;) {
+        int32_t end = read_response_part(reader, position, -1);
+        if (end < 0) return false;
+        if (end == position + 1 || (end == position + 2 && data[position] == '\r')) break;
+        position = end;
+    }
+    *decoded = gray_string_new(arena, output, output_length);
     return true;
 }
 
-/* True when the Content-Length header declares more than `received` bytes. A
- * value that is not a number declares nothing. */
-static bool body_is_short(GrayMap *headers, int32_t received) {
+/* A missing length means the body is delimited by connection close. */
+static int32_t response_content_length(GrayMap *headers) {
     for (int32_t i = 0; i < headers->order_len; i++) {
         int32_t slot = headers->order[i];
         if (slot < 0) continue;
@@ -173,14 +213,18 @@ static bool body_is_short(GrayMap *headers, int32_t received) {
         if (!key || !value || !http_ascii_equal_ignore_case(key->data, key->len, "content-length")) continue;
         int64_t declared = 0;
         int32_t position = 0;
+        while (position < value->len && value->data[position] == '\t') position++;
+        int32_t start = position;
         while (position < value->len && value->data[position] >= '0' && value->data[position] <= '9') {
-            declared = declared * 10 + (value->data[position++] - '0');
-            /* Already past what can have arrived, so stop before overflow. */
-            if (declared > received) return true;
+            if (declared <= GRAY_HTTP_RESPONSE_BUFFER_SIZE)
+                declared = declared * 10 + (value->data[position] - '0');
+            position++;
         }
-        return false;
+        if (position == start) return -1;
+        while (position < value->len && (value->data[position] == ' ' || value->data[position] == '\t')) position++;
+        return position == value->len ? (int32_t)declared : -1;
     }
-    return false;
+    return -1;
 }
 
 /* The status code of the status line at `data`, or 0 when it is not one. */
@@ -190,25 +234,12 @@ static int response_status(const char *data) {
     return space_position ? atoi(space_position + 1) : 0;
 }
 
-/* The first byte after the blank line that ends the header block at `data`, or
- * NULL when there is none. *header_end is set to the start of that blank line. */
-static const char *find_body_start(const char *data, const char **header_end) {
-    const char *carriage_return_form = strstr(data, "\r\n\r\n");
-    const char *line_feed_form = strstr(data, "\n\n");
-    if (carriage_return_form && (!line_feed_form || carriage_return_form < line_feed_form)) {
-        *header_end = carriage_return_form;
-        return carriage_return_form + 4;
-    }
-    *header_end = line_feed_form;
-    return line_feed_form ? line_feed_form + 2 : NULL;
-}
-
 /* Parse HTTP response: extract status code, headers, body. Interim 1xx
  * responses ahead of the final one are skipped; 101 is final. `is_head` marks
  * the reply to a HEAD request, which carries no body. *failure is set to a
  * fixed message when the response is cut short or its chunked body cannot be
  * decoded. */
-static GrayHttpResponse parse_response(GrayArena *arena, const char *data, int data_length, bool is_head,
+static GrayHttpResponse parse_response(GrayArena *arena, ResponseReader *reader, bool is_head,
                                        const char **failure) {
     *failure = NULL;
     GrayHttpResponse resp;
@@ -216,33 +247,37 @@ static GrayHttpResponse parse_response(GrayArena *arena, const char *data, int d
     resp.body = (GrayString){"", 0};
     resp.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 16, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
 
-    if (data_length < GRAY_HTTP_MINIMUM_RESPONSE_LENGTH) return resp;
-
-    /* Parse status line: HTTP/1.1 200 OK */
-    resp.status = response_status(data);
-
-    /* Find header/body separator */
+    int32_t offset = 0;
+    const char *data;
     const char *header_end;
-    const char *body_start = find_body_start(data, &header_end);
-
-    while (body_start && resp.status >= 100 && resp.status < 200 && resp.status != 101) {
-        data_length -= (int)(body_start - data);
-        data = body_start;
-        if (data_length < GRAY_HTTP_MINIMUM_RESPONSE_LENGTH) {
+    do {
+        data = reader->data + offset;
+        int32_t end = read_response_part(reader, offset, -1);
+        if (end < 0 || end - offset < GRAY_HTTP_MINIMUM_RESPONSE_LENGTH) {
             *failure = "response ended before the final response";
             return resp;
         }
         resp.status = response_status(data);
-        body_start = find_body_start(data, &header_end);
-    }
+        offset = end;
+        for (;;) {
+            header_end = reader->data + offset;
+            end = read_response_part(reader, offset, -1);
+            if (end < 0) {
+                *failure = "response ended before the end of its headers";
+                return resp;
+            }
+            int32_t length = end - offset;
+            offset = end;
+            if (length == 1 || (length == 2 && *header_end == '\r')) break;
+        }
+    } while (resp.status >= 100 && resp.status < 200 && resp.status != 101);
 
     /* Parse headers */
     const char *line = strchr(data, '\n');
     if (line) line++;
     while (line && line < header_end) {
         const char *end_of_line = strchr(line, '\n');
-        /* The last header's LF sits one past header_end in a CRLF separator. */
-        if (!end_of_line || end_of_line > header_end + 1) break;
+        if (!end_of_line || end_of_line >= header_end) break;
 
         const char *colon = memchr(line, ':', (size_t)(end_of_line - line));
         if (colon) {
@@ -269,24 +304,24 @@ static GrayHttpResponse parse_response(GrayArena *arena, const char *data, int d
         line = end_of_line + 1;
     }
 
-    /* Body */
-    if (!body_start) {
-        *failure = "response ended before the end of its headers";
-        return resp;
-    }
     /* A HEAD reply and these statuses end at the headers, whatever they declare. */
     bool carries_body = !is_head && resp.status >= 200 && resp.status != 204 && resp.status != 304;
     if (!carries_body) return resp;
-    int32_t body_length = (int32_t)(data_length - (int)(body_start - data));
     if (response_is_chunked(&resp.headers)) {
-        if (!decode_chunked_body(arena, body_start, body_length, &resp.body))
+        if (!decode_chunked_body(arena, reader, offset, &resp.body))
             *failure = "malformed chunked response body";
         return resp;
     }
-    if (body_is_short(&resp.headers, body_length))
+    int32_t length = response_content_length(&resp.headers);
+    if (length < 0) {
+        /* Only an unframed response needs EOF, including at the exact limit. */
+        read_response_part(reader, offset, GRAY_HTTP_RESPONSE_BUFFER_SIZE + 1);
+        length = reader->total - offset;
+    } else if (read_response_part(reader, offset, length) < 0) {
         *failure = "response body is shorter than its Content-Length";
-    if (body_length > 0) resp.body = gray_string_new(arena, body_start, body_length);
-
+        return resp;
+    }
+    if (length > 0) resp.body = gray_string_new(arena, reader->data + offset, length);
     return resp;
 }
 
@@ -478,41 +513,26 @@ static GrayHttpResponse do_request(GrayArena *arena, const char *method,
         gray_net_close(sock);
         return request_failure(arena, error_response, error_code, GRAY_ERR_Unavailable, "out of memory");
     }
-    int total = 0;
-    int receive_error = 0;
-    while (total < GRAY_HTTP_RESPONSE_BUFFER_SIZE) {
-        GrayString chunk = gray_net_recv_status(arena, sock, GRAY_HTTP_RESPONSE_BUFFER_SIZE - total, &receive_error);
-        if (chunk.len <= 0) break;
-        memcpy(response_buffer + total, chunk.data, (size_t)chunk.len);
-        total += chunk.len;
-    }
-    bool over_limit = false;
-    if (total == GRAY_HTTP_RESPONSE_BUFFER_SIZE) {
-        /* The buffer is full: any further byte means the response is larger. */
-        over_limit = gray_net_recv(arena, sock, 1).len > 0;
-    }
-    response_buffer[total] = '\0';
-
+    ResponseReader reader = {.sock = sock, .scratch = gray_arena_create(16384), .data = response_buffer};
+    const char *response_failure;
+    GrayHttpResponse result = parse_response(arena, &reader, strcmp(method, "HEAD") == 0, &response_failure);
+    gray_arena_destroy(reader.scratch, __FILE__, __LINE__);
+    free(response_buffer);
     gray_net_close(sock);
 
+    int receive_error = reader.receive_error;
     if (receive_error != 0) {
-        free(response_buffer);
         /* The socket is blocking, so this is the 10 s timeout elapsing. */
         if (receive_error == EAGAIN || receive_error == EWOULDBLOCK || receive_error == ETIMEDOUT)
             return request_failure(arena, error_response, error_code, GRAY_ERR_Timeout, "request timed out");
         return request_failure(arena, error_response, error_code, gray_errno_code(receive_error), "receive failed");
     }
 
-    if (over_limit) {
-        free(response_buffer);
+    if (reader.over_limit) {
         return request_failure(arena, error_response, error_code, GRAY_ERR_OutOfRange,
             "response exceeds the 1 MB limit");
     }
 
-    const char *response_failure;
-    GrayHttpResponse result = parse_response(arena, response_buffer, total, strcmp(method, "HEAD") == 0,
-                                             &response_failure);
-    free(response_buffer);
     if (result.status == 0) {
         return request_failure(arena, error_response, error_code, GRAY_ERR_ParseFailure,
             "response is not an HTTP response");
