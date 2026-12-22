@@ -11,6 +11,7 @@
  */
 
 #include "typechecker.h"
+#include "../util/buf.h"
 #include "../util/constants.h"
 #include "../util/platform.h"
 #include "../util/reserved.h"
@@ -3741,7 +3742,7 @@ typedef struct {
     const char *module_name;
     const char *function_name;
     int minimum_arguments;
-    int maximum_arguments;
+    int maximum_arguments; /* -1 means no upper bound */
     bool is_fallible;
     FallibleType success_type;
     int argument_type_count;
@@ -4247,7 +4248,7 @@ static const StdlibFunctionMetadata stdlib_function_metadata[] = {
     {"threads", "is_alive",     1, 1, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_THREAD}}, "bool"},
     {"threads", "join",         1, 1, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_THREAD}}, "void"},
     {"threads", "spawn",        1, 1, false, FALLIBLE_TYPE_NONE, 0, {{0}},"Thread"},
-    {"threads", "spawn_arg",    2, 2, false, FALLIBLE_TYPE_NONE, 0, {{0}},"Thread"},
+    {"threads", "spawn_arg",    2, -1, false, FALLIBLE_TYPE_NONE, 0, {{0}},"Thread"},
     {"threads", "thread_count", 0, 0, false, FALLIBLE_TYPE_NONE, 0, {{0}},"i64"},
     {"threads", "yield",        0, 0, false, FALLIBLE_TYPE_NONE, 0, {{0}},"void"},
     /* time */
@@ -4466,8 +4467,10 @@ static void typechecker_check_stdlib_argument_count(TypeChecker *checker, const 
     if (!metadata) return;
 
     int argument_count = node->data.call.argument_count;
-    if (argument_count < metadata->minimum_arguments || argument_count > metadata->maximum_arguments) {
-        char *expected_count = metadata->minimum_arguments == metadata->maximum_arguments
+    if (argument_count < metadata->minimum_arguments || (metadata->maximum_arguments >= 0 && argument_count > metadata->maximum_arguments)) {
+        char *expected_count = metadata->maximum_arguments < 0
+            ? typechecker_format(checker, "at least %d", metadata->minimum_arguments)
+            : metadata->minimum_arguments == metadata->maximum_arguments
             ? typechecker_format(checker, "%d", metadata->minimum_arguments)
             : typechecker_format(checker, "%d to %d", metadata->minimum_arguments, metadata->maximum_arguments);
         typechecker_error_arity(checker, node, typechecker_format(checker, "%s.%s", module_name, function_name),
@@ -8622,7 +8625,7 @@ static GrayType *resolve_stdlib_call(TypeChecker *checker, AstNode *node, const 
     } else if (strcmp(module_name, "threads") == 0) {
         if (strcmp(member_function_name, "spawn") == 0 && node->data.call.argument_count >= 1) {
             check_function_argument_signature(checker, node->data.call.arguments[0], "threads", member_function_name, 1, "func()");
-        } else if (strcmp(member_function_name, "spawn_arg") == 0 && node->data.call.argument_count == 2) {
+        } else if (strcmp(member_function_name, "spawn_arg") == 0 && node->data.call.argument_count >= 2) {
             check_spawn_arg_call(checker, node);
         }
     } else if (strcmp(module_name, "server") == 0) {
@@ -10000,34 +10003,39 @@ static bool holds_pointer_or_function(TypeChecker *checker, GrayType *type, int 
     return false;
 }
 
-/* threads.spawn_arg(fn, argument): `fn` must be func(T) or func(&T) for the exact type T of
- * `argument` (E5026 otherwise, E3066 for any other function signature), and T
- * may not hold a pointer or function value (E5074). */
+/* Each parameter receives its own copy, including mutable parameters. */
 static void check_spawn_arg_call(TypeChecker *checker, AstNode *node) {
-    AstNode *function_node = node->data.call.arguments[0];
-    AstNode *value_node = node->data.call.arguments[1];
-    GrayType *function_type = resolve_expression(checker, function_node);
-    GrayType *value_type = resolve_expression(checker, value_node);
-    if (!function_type || function_type->kind == TYPE_KIND_UNKNOWN || !value_type || value_type->kind == TYPE_KIND_UNKNOWN) return;
-    if (holds_pointer_or_function(checker, value_type, 0)) {
-        NODE_ERROR_FORMATTED(checker, value_node, "E5074", type_display_name(checker, value_type));
-        return;
-    }
-    const char *value_name = type_name(value_type);
-    /* func(P) with P not the argument's type: the argument is what mismatches. */
-    const char *function_name = function_type->kind == TYPE_KIND_FUNCTION ? function_type->name : NULL;
-    size_t function_name_length = function_name ? strlen(function_name) : 0;
-    if (function_name_length > 6 && strncmp(function_name, "func(", 5) == 0 && function_name[function_name_length - 1] == ')' &&
-        !strstr(function_name, "->") && !strchr(function_name, ',')) {
-        const char *parameter_name = typechecker_format(checker, "%.*s", (int)(function_name_length - 6), function_name + 5);
-        if (parameter_name[0] == '&' && strcmp(parameter_name + 1, value_name) == 0) return;
-        if (strcmp(parameter_name, value_name) != 0) {
-            typechecker_error_argument_type(checker, value_node, 2, "threads.spawn_arg", parameter_name, type_display_name(checker, value_type));
+    AstNode **arguments = node->data.call.arguments;
+    int count = node->data.call.argument_count - 1;
+    GrayType *callback = resolve_expression(checker, arguments[0]);
+    if (!callback || callback->kind == TYPE_KIND_UNKNOWN) return;
+    GrayFunctionSignature *signature = callback->kind == TYPE_KIND_FUNCTION ? callback->function_signature : NULL;
+    bool matches_shape = signature && signature->parameter_count == count && signature->return_count == 0;
+    for (int i = 0; i < count; i++) {
+        AstNode *argument = arguments[i + 1];
+        GrayType *value = resolve_expression(checker, argument);
+        if (!value || value->kind == TYPE_KIND_UNKNOWN) return;
+        if (holds_pointer_or_function(checker, value, 0)) {
+            NODE_ERROR_FORMATTED(checker, argument, "E5074", type_display_name(checker, value));
+            return;
+        }
+        if (matches_shape && strcmp(signature->parameter_types[i], type_name(value)) != 0) {
+            typechecker_error_argument_type(checker, argument, i + 2, "threads.spawn_arg",
+                signature->parameter_types[i], type_display_name(checker, value));
             return;
         }
     }
-    check_function_argument_signature(checker, function_node, "threads", "spawn_arg", 1,
-        typechecker_format(checker, "func(%s)", value_name));
+    if (!matches_shape) {
+        StringBuffer expected = buffer_create(64);
+        append_string_to_buffer(&expected, "func(");
+        for (int i = 1; i <= count; i++) {
+            if (i > 1) append_char_to_buffer(&expected, ',');
+            append_string_to_buffer(&expected, type_name(resolve_expression(checker, arguments[i])));
+        }
+        append_char_to_buffer(&expected, ')');
+        check_function_argument_signature(checker, arguments[0], "threads", "spawn_arg", 1, expected.data);
+        buffer_destroy(&expected);
+    }
 }
 
 /* Reject an argument to print/println/eprint/eprintln that is not a printable

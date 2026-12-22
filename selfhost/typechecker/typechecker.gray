@@ -5287,32 +5287,32 @@ fn holds_pointer_or_function(checker ^TypeChecker, value_type ^types.GrayType, d
     return false
 }
 
-// threads.spawn_arg(fn, argument): `fn` must be func(T) or func(&T) for the exact type T of
-// `argument` (E5026 otherwise, E3066 for any other function signature), and T
-// may not hold a pointer or function value (E5074).
+// Each parameter receives its own copy, including mutable parameters.
 fn check_spawn_arg_call(checker ^TypeChecker, node ^ast.AstNode, arg_types [^types.GrayType]) {
     arguments = node^.call^.args
-    function_type = arg_types[0]
-    value_type = arg_types[1]
-    if function_type^.kind == types.TypeKind.UNKNOWN || value_type^.kind == types.TypeKind.UNKNOWN { return }
-    value_node = arguments[1]
-    value_name = types.type_display_name(value_type)
-    shown_name = shown_type(checker, value_type)
-    if holds_pointer_or_function(checker, value_type, 0) {
-        add_diagnostic(checker, "E5074", error_registry.registry_message_formatted("E5074", {shown_name}), value_node^.tok.file, value_node^.tok.line, value_node^.tok.col)
-        return
-    }
-    // func(P) with P not the argument's type: the argument is what mismatches.
-    function_name = function_type^.name
-    if function_type^.kind == types.TypeKind.FUNCTION && strings.starts_with(function_name, "func(") && strings.ends_with(function_name, ")") && !strings.contains(function_name, "->") && !strings.contains(function_name, ",") {
-        parameter_name = strings.slice(function_name, 5, len(function_name) - 1)
-        if parameter_name == "&${value_name}" { return }
-        if parameter_name != "" && parameter_name != value_name {
-            report_argument_type(checker, value_node, 2, "threads.spawn_arg", parameter_name, shown_name)
+    callback = arg_types[0]
+    if callback^.kind == types.TypeKind.UNKNOWN { return }
+    signature = callback^.func_sig
+    matches_shape = signature != nil && signature^.param_count == len(arguments) - 1 && signature^.return_count == 0
+    mut expected [string] = {}
+    for i in range(1, len(arguments)) {
+        value = arg_types[i]
+        if value^.kind == types.TypeKind.UNKNOWN { return }
+        argument = arguments[i]
+        if holds_pointer_or_function(checker, value, 0) {
+            add_diagnostic(checker, "E5074", error_registry.registry_message_formatted("E5074", {shown_type(checker, value)}), argument^.tok.file, argument^.tok.line, argument^.tok.col)
+            return
+        }
+        if !matches_shape {
+            arrays.append(expected, types.type_display_name(value))
+        } or signature^.param_types[i - 1] != types.type_display_name(value) {
+            report_argument_type(checker, argument, i + 1, "threads.spawn_arg", signature^.param_types[i - 1], shown_type(checker, value))
             return
         }
     }
-    check_function_argument_signature(checker, arguments[0], function_type, "threads.spawn_arg", 1, "func(${value_name})")
+    if !matches_shape {
+        check_function_argument_signature(checker, arguments[0], callback, "threads.spawn_arg", 1, "func(${strings.join(expected, ",")})")
+    }
 }
 
 // error(code ErrorCode, message string = ""): the code is an ErrorCode or a
@@ -5518,14 +5518,17 @@ fn check_stdlib_arguments(checker ^TypeChecker, node ^ast.AstNode, signature ^st
         arrays.append(arg_types, checker^.pool^.type_unknown)
         arrays.append(is_resolved, false)
     }
-    if argument_count < signature^.min_args || argument_count > signature^.max_args {
+    if argument_count < signature^.min_args || (signature^.max_args >= 0 && argument_count > signature^.max_args) {
         mut expected_count = "${signature^.min_args}"
-        if signature^.min_args != signature^.max_args { expected_count = "${signature^.min_args} to ${signature^.max_args}" }
+        if signature^.max_args < 0 { expected_count = "at least ${signature^.min_args}" }
+        or signature^.min_args != signature^.max_args { expected_count = "${signature^.min_args} to ${signature^.max_args}" }
         // An extra argument that names a type is reported as a value before the count
-        for extra_index in range(signature^.max_args, argument_count) {
-            if argument_count > signature^.max_args && arguments[extra_index]^.kind == ast.NodeKind.LABEL && type_argument_names_a_type(checker, arguments[extra_index]^.label^.value) {
-                arg_types[extra_index] = resolve_expression(checker, arguments[extra_index])
-                is_resolved[extra_index] = true
+        if signature^.max_args >= 0 && argument_count > signature^.max_args {
+            for extra_index in range(signature^.max_args, argument_count) {
+                if arguments[extra_index]^.kind == ast.NodeKind.LABEL && type_argument_names_a_type(checker, arguments[extra_index]^.label^.value) {
+                    arg_types[extra_index] = resolve_expression(checker, arguments[extra_index])
+                    is_resolved[extra_index] = true
+                }
             }
         }
         add_diagnostic(checker, "E5008", error_registry.registry_message_formatted("E5008", {callee_name, expected_count, "${argument_count}"}), node^.tok.file, node^.tok.line, node^.tok.col)
@@ -5798,7 +5801,7 @@ fn check_stdlib_module_arguments(checker ^TypeChecker, node ^ast.AstNode, signat
     if signature^.module == "threads" {
         if signature^.name == "spawn" && argument_count >= 1 && len(arg_types) >= 1 {
             check_function_argument_signature(checker, arguments[0], arg_types[0], callee, 1, "func()")
-        } or signature^.name == "spawn_arg" && argument_count == 2 && len(arg_types) >= 2 {
+        } or signature^.name == "spawn_arg" && argument_count >= 2 && len(arg_types) == argument_count {
             check_spawn_arg_call(checker, node, arg_types)
         }
     } or signature^.module == "server" {

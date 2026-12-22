@@ -1,0 +1,11 @@
+// expect-error: E5008
+// expect-error-count: 1
+
+import @threads
+
+fn worker() {}
+
+unsafe fn main() {
+    mut t = threads.spawn_arg(()worker)
+    threads.join(t)
+}

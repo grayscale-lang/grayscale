@@ -9447,6 +9447,73 @@ static bool emit_format_call(CodeGen *codegen, AstNode *node, const char *functi
     return false;
 }
 
+/* The runtime copies one block. Give it a typed field for each argument
+ * and pass mutable parameters the address of their thread-owned field. */
+static void emit_spawn_arg(CodeGen *codegen, AstNode *node) {
+    AstNode **arguments = node->data.call.arguments;
+    GrayType *callback = codegen_type_of(codegen, arguments[0]);
+    GrayFunctionSignature *signature = callback ? callback->function_signature : NULL;
+    int id = codegen_next_id(codegen);
+    StringBuffer parameters = buffer_create(128);
+    StringBuffer values = buffer_create(128);
+    StringBuffer *helpers = &codegen->body_helpers;
+    append_string_to_buffer(helpers, "typedef struct { ");
+    bool needs_arena = false;
+    for (int i = 1; i < node->data.call.argument_count; i++) {
+        const char *name = type_name(codegen_type_of(codegen, arguments[i]));
+        bool by_reference = signature && i <= signature->parameter_count && signature->is_parameter_mutable[i - 1];
+        if (type_needs_deep_copy(codegen, name)) needs_arena = true;
+        const char *c_type = gray_type_to_c_codegen(codegen, name);
+        append_format_to_buffer(helpers, "%s a%d; ", c_type, i);
+        append_format_to_buffer(&parameters, "%s%s%s", i > 1 ? ", " : "", c_type, by_reference ? " *" : "");
+        append_format_to_buffer(&values, "%s%sargs->a%d", i > 1 ? ", " : "", by_reference ? "&" : "", i);
+    }
+    append_format_to_buffer(helpers, "} gray_spawn_args%d;\n"
+        "static void gray_spawn_call%d(void *entry, void *argument) { gray_spawn_args%d *args = argument; "
+        "((void (*)(%s))entry)(%s); }\n", id, id, id, parameters.data, values.data);
+    buffer_destroy(&parameters);
+    buffer_destroy(&values);
+
+    /* Evaluate once in source order before switching to the worker's arena. */
+    emit_formatted(codegen, "({ void *_sf%d = (void *)", id);
+    if (callback && callback->name && strcmp(callback->name, "func") == 0) {
+        /* An erased callback must match the by-value call we generate. */
+        StringBuffer target = buffer_create(64);
+        append_string_to_buffer(&target, "func(");
+        for (int i = 1; i < node->data.call.argument_count; i++) {
+            if (i > 1) append_char_to_buffer(&target, ',');
+            append_string_to_buffer(&target, type_name(codegen_type_of(codegen, arguments[i])));
+        }
+        append_char_to_buffer(&target, ')');
+        emit_declared_value(codegen, target.data, arguments[0]);
+        buffer_destroy(&target);
+    } else {
+        emit_expression(codegen, arguments[0]);
+    }
+    emit_formatted(codegen, "; gray_spawn_args%d _sa%d; ", id, id);
+    for (int i = 1; i < node->data.call.argument_count; i++) {
+        emit_formatted(codegen, "_sa%d.a%d = ", id, i);
+        emit_expression(codegen, arguments[i]);
+        emit(codegen, "; ");
+    }
+    emit_formatted(codegen, "GrayArena *_sn%d = NULL; ", id);
+    if (needs_arena) {
+        emit_formatted(codegen, "_sn%d = gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE); "
+            "GrayArena *_so%d = gray_default_arena; gray_default_arena = _sn%d; ", id, id, id);
+        for (int i = 1; i < node->data.call.argument_count; i++) {
+            const char *name = type_name(codegen_type_of(codegen, arguments[i]));
+            if (!type_needs_deep_copy(codegen, name)) continue;
+            const char *field = arena_format(codegen->modules->arena, "_sa%d.a%d", id, i);
+            emit_formatted(codegen, "%s = ", field);
+            emit_value_deep_copy(codegen, name, field);
+            emit(codegen, "; ");
+        }
+        emit_formatted(codegen, "gray_default_arena = _so%d; ", id);
+    }
+    emit_formatted(codegen, "gray_threads_spawn_arg(gray_spawn_call%d, _sf%d, &_sa%d, sizeof(_sa%d), _sn%d); })",
+        id, id, id, id, id);
+}
+
 static bool emit_threads_call(CodeGen *codegen, AstNode *node, const char *function_name) {
     if (strcmp(function_name, "spawn") == 0) {
         emit(codegen, "gray_threads_spawn(");
@@ -9454,47 +9521,8 @@ static bool emit_threads_call(CodeGen *codegen, AstNode *node, const char *funct
         emit(codegen, ")");
         return true;
     }
-    if (strcmp(function_name, "spawn_arg") == 0 && node->data.call.argument_count == 2) {
-        /* The argument is copied at spawn: a value holding strings, arrays or
-         * maps is deep-copied into a fresh arena that the new thread adopts as
-         * its own, so the spawner's scope can end before the thread reads it. */
-        GrayType *argument_type = codegen_type_of(codegen, node->data.call.arguments[1]);
-        const char *type_name = argument_type->name ? argument_type->name : "";
-        if (argument_type->kind == TYPE_KIND_ARRAY)
-            type_name = arena_format(codegen->modules->arena, "[%s]", argument_type->element_type ? argument_type->element_type : "");
-        else if (argument_type->kind == TYPE_KIND_MAP)
-            type_name = arena_format(codegen->modules->arena, "map[%s:%s]",
-                argument_type->key_type ? argument_type->key_type : "", argument_type->value_type ? argument_type->value_type : "");
-        char c_type[MESSAGE_BUFFER_SIZE];
-        snprintf(c_type, sizeof(c_type), "%s", gray_type_to_c_codegen(codegen, type_name));
-        bool copies_into_arena = type_needs_deep_copy(codegen, type_name);
-        int unique_id = codegen_next_id(codegen);
-        emit_formatted(codegen,
-            "({ void *_sf%d = (void *)", unique_id);
-        emit_expression(codegen, node->data.call.arguments[0]);
-        emit_formatted(codegen, "; %s _sa%d = ", c_type, unique_id);
-        emit_expression(codegen, node->data.call.arguments[1]);
-        emit(codegen, "; ");
-        if (copies_into_arena) {
-            emit_formatted(codegen,
-                "GrayArena *_sn%d = gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE); "
-                "GrayArena *_so%d = gray_default_arena; gray_default_arena = _sn%d; "
-                "%s _sc%d = ", unique_id, unique_id, unique_id, c_type, unique_id);
-            char source_variable[SHORT_VARIABLE_BUFFER_SIZE];
-            snprintf(source_variable, sizeof(source_variable), "_sa%d", unique_id);
-            emit_value_deep_copy(codegen, type_name, source_variable);
-            emit_formatted(codegen, "; gray_default_arena = _so%d; ", unique_id);
-        } else {
-            emit_formatted(codegen, "GrayArena *_sn%d = NULL; %s _sc%d = _sa%d; ", unique_id, c_type, unique_id, unique_id);
-        }
-        emit_formatted(codegen, "gray_threads_spawn_arg(gray_spawn_call%d, _sf%d, &_sc%d, sizeof(_sc%d), _sn%d); })",
-            unique_id, unique_id, unique_id, unique_id, unique_id);
-        GrayType *callback = codegen_type_of(codegen, node->data.call.arguments[0]);
-        bool by_reference = callback && callback->name && strncmp(callback->name, "func(&", 6) == 0;
-        append_string_to_buffer(&codegen->body_helpers, "static void gray_spawn_call");
-        append_string_to_buffer(&codegen->body_helpers, arena_format(codegen->modules->arena,
-            "%d(void *entry, void *argument) { ((void (*)(%s%s))entry)(%s(%s *)argument); }\n",
-            unique_id, c_type, by_reference ? " *" : "", by_reference ? "" : "*", c_type));
+    if (strcmp(function_name, "spawn_arg") == 0 && node->data.call.argument_count >= 2) {
+        emit_spawn_arg(codegen, node);
         return true;
     }
     if (strcmp(function_name, "join") == 0) {

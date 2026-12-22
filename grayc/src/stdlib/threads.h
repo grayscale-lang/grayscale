@@ -62,7 +62,7 @@ typedef struct {
  *@module threads
  *@group Lifecycle
  *@sig spawn(fn func()) -> Thread
- *@desc Spawn a new thread running fn. To pass an i64 argument to fn, use spawn_arg. Unsafe: requires an unsafe block or an unsafe function.
+ *@desc Spawn a new thread running fn. To pass arguments to fn, use spawn_arg. Unsafe: requires an unsafe block or an unsafe function.
  *@example
  *   import @threads
  *   unsafe {
@@ -75,19 +75,19 @@ typedef struct {
 /*@man spawn_arg
  *@module threads
  *@group Lifecycle
- *@sig spawn_arg(fn func(T), arg T) -> Thread or spawn_arg(fn func(&T), arg T) -> Thread
- *@desc Run fn in a new thread with a private copy of arg. A func(&T) callback can modify that copy without changing the caller's value. T must match the argument type exactly and cannot contain pointers or function values. Strings, arrays and maps are deep-copied. Channel, Mutex and SpinLock handles still refer to the same objects. Unsafe: requires an unsafe block or an unsafe function.
+ *@sig spawn_arg(fn func(T1, ...), arg1 T1, ...) -> Thread
+ *@desc Run fn in a new thread with one or more arguments. Each argument must match its parameter type exactly. Each parameter receives an independent copy. An & parameter can modify its copy without changing the caller's value. Arguments cannot contain pointers or function values. Strings, arrays and maps are deep-copied. Channel, Mutex and SpinLock handles still refer to the same objects. Unsafe: requires an unsafe block or an unsafe function.
  *@example
  *   import @threads
  *
- *   fn increment(&x i64) {
- *       x += 1
+ *   fn increment(&x i64, amount i64) {
+ *       x += amount
  *       assert(x == 11)
  *   }
  *
  *   unsafe fn main() {
  *       mut x i64 = 10
- *       mut t = threads.spawn_arg(()increment, x)
+ *       mut t = threads.spawn_arg(()increment, x, 1)
  *       threads.join(t)
  *       assert(x == 10)
  *   }

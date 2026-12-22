@@ -1,0 +1,11 @@
+// expect-error: E5026
+// expect-error-count: 1
+
+import @threads
+
+fn worker(text string, &count i64) {}
+
+unsafe fn main() {
+    mut t = threads.spawn_arg(()worker, "ok", true)
+    threads.join(t)
+}
