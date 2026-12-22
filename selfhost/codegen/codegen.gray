@@ -7452,6 +7452,12 @@ fn array_value_c_type(generator ^CodeGen, value_type string) -> string {
     return ctype(generator, value_type)
 }
 
+// A copy still needs independent storage when its destination is already active.
+fn in_array_arena(arena string, statements string) -> string {
+    if arena == "gray_default_arena" { return statements }
+    return "{ GrayArena *_esc = gray_default_arena; gray_default_arena = ${arena}; ${statements} gray_default_arena = _esc; }"
+}
+
 // The statements that copy a staged value into `arena`: not needed for a value that is built fresh
 // at the top level of a function, whose target lives in the same arena.
 fn staged_escape(generator ^CodeGen, value ^ast.AstNode, element_type string, temporary_name string, arena string, target_in_heap bool) -> string {
@@ -7519,7 +7525,8 @@ fn gen_arrays_staged_call(generator ^CodeGen, node ^ast.AstNode, function_name s
         count_text = gen_expr(generator, arguments[2])
         mut copies = ""
         if element != "" && type_shares_storage(generator, element) {
-            copies = "; { GrayArena *_fs = gray_default_arena; gray_default_arena = ${arena}; for (int32_t _fi = 0; _fi < _fa->len; _fi++) { ((${staged_c} *)_fa->data)[_fi] = ${value_deep_copy(generator, element, "_fv")}; } gray_default_arena = _fs; }"
+            loop_text = "for (int32_t _fi = 0; _fi < _fa->len; _fi++) { ((${staged_c} *)_fa->data)[_fi] = ${value_deep_copy(generator, element, "_fv")}; }"
+            copies = "; ${in_array_arena(arena, loop_text)}"
         }
         return "{ ${staged_c} _fv = ${value_text}; ${escape}GrayArray *_fa = ${target_address}; gray_arrays_fill(${arena}, _fa, &_fv, ${count_text})${copies}; }"
     }
@@ -7545,7 +7552,8 @@ fn staged_value_copy(generator ^CodeGen, element_type string, temporary_name str
         return "${temporary_name} = gray_string_new(${arena}, ${temporary_name}.data, ${temporary_name}.len); "
     }
     if element_type != "" && needs_copy_walk(generator, element_type, true) {
-        return "{ GrayArena *_esc = gray_default_arena; gray_default_arena = ${arena}; ${temporary_name} = ${value_deep_copy(generator, element_type, temporary_name)}; gray_default_arena = _esc; } "
+        assignment = "${temporary_name} = ${value_deep_copy(generator, element_type, temporary_name)};"
+        return in_array_arena(arena, assignment) + " "
     }
     return ""
 }

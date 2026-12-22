@@ -8529,10 +8529,12 @@ static void emit_escape_staged_value(CodeGen *codegen, AstNode *value_argument, 
         emit_formatted(codegen, "%s = gray_string_new(%s, %s.data, %s.len); ",
             temporary_name, arena, temporary_name, temporary_name);
     } else if (element_type_name && type_needs_deep_copy(codegen, element_type_name)) {
-        emit_formatted(codegen, "{ GrayArena *_esc = gray_default_arena; gray_default_arena = %s; %s = ",
-            arena, temporary_name);
+        bool switch_arena = strcmp(arena, "gray_default_arena") != 0;
+        if (switch_arena)
+            emit_formatted(codegen, "{ GrayArena *_esc = gray_default_arena; gray_default_arena = %s; ", arena);
+        emit_formatted(codegen, "%s = ", temporary_name);
         emit_value_deep_copy(codegen, element_type_name, temporary_name);
-        emit(codegen, "; gray_default_arena = _esc; } ");
+        emit(codegen, switch_arena ? "; gray_default_arena = _esc; } " : "; ");
     }
 }
 
@@ -8841,10 +8843,14 @@ static bool emit_arrays_call(CodeGen *codegen, AstNode *node, const char *functi
         if (flatten_element_type_name && type_shares_storage(codegen, flatten_element_type_name)) {
             /* Every filled slot needs its own copy of the value, or the slots
              * and the source would all share one backing store. */
-            emit_formatted(codegen, "; { GrayArena *_fs = gray_default_arena; gray_default_arena = %s; "
-                "for (int32_t _fi = 0; _fi < _fa->len; _fi++) { ((%s *)_fa->data)[_fi] = ", fill_arena, flatten_c_element_type);
+            bool switch_arena = strcmp(fill_arena, "gray_default_arena") != 0;
+            if (switch_arena)
+                emit_formatted(codegen, "; { GrayArena *_fs = gray_default_arena; gray_default_arena = %s", fill_arena);
+            emit_formatted(codegen, "; for (int32_t _fi = 0; _fi < _fa->len; _fi++) { ((%s *)_fa->data)[_fi] = ",
+                flatten_c_element_type);
             emit_value_deep_copy(codegen, flatten_element_type_name, "_fv");
-            emit(codegen, "; } gray_default_arena = _fs; }");
+            emit(codegen, "; }");
+            if (switch_arena) emit(codegen, " gray_default_arena = _fs; }");
         }
         emit(codegen, "; }");
         return true;
