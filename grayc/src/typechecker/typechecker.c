@@ -1226,8 +1226,7 @@ static const char *target_root_display(TypeChecker *checker, AstNode *target);
 
 /* The value a local named `name` was declared with, searched anywhere in
  * `node`, or NULL. Lets the param-bit walk follow `mut b = Box{p: q};
- * return b`. Local declarations form a DAG (Grayscale forbids forward
- * references), so following initialisers terminates. */
+ * return b`. Callers must guard against cycles in unchecked input. */
 static AstNode *local_initializer(AstNode *node, const char *name) {
     if (!node || !name) return NULL;
     switch (node->kind) {
@@ -1346,8 +1345,11 @@ static unsigned long long return_expression_parameter_bits(TypeChecker *checker,
         }
         AstNode *initializer = local_initializer(function_signature->declaration->data.function_declaration.body,
                                           node->data.label.value);
-        if (initializer && initializer != node)
-            return return_expression_parameter_bits(checker, function_signature, initializer);
+        if (!initializer || node->data.label.following_initializer) return 0;
+        node->data.label.following_initializer = true;
+        unsigned long long result = return_expression_parameter_bits(checker, function_signature, initializer);
+        node->data.label.following_initializer = false;
+        return result;
         return 0;
     }
     case NODE_MEMBER_EXPRESSION: {
@@ -1467,7 +1469,11 @@ static bool expression_is_plain_scalar(TypeChecker *checker, FunctionSignature *
     AstNode *declaration = function_signature->declaration;
     if (node->kind == NODE_LABEL) {
         AstNode *initializer = local_initializer(declaration->data.function_declaration.body, node->data.label.value);
-        return initializer && initializer != node && expression_is_plain_scalar(checker, function_signature, initializer);
+        if (!initializer || node->data.label.following_initializer) return false;
+        node->data.label.following_initializer = true;
+        bool result = expression_is_plain_scalar(checker, function_signature, initializer);
+        node->data.label.following_initializer = false;
+        return result;
     }
     if (node->kind != NODE_MEMBER_EXPRESSION) return false;
     AstNode *object = node->data.member.object;
@@ -2085,7 +2091,11 @@ static bool return_expression_points_to_const(TypeChecker *checker, FunctionSign
     if (!expression) return false;
     if (expression->kind == NODE_LABEL) {
         AstNode *initializer = local_initializer(body, expression->data.label.value);
-        return initializer && initializer != expression && return_expression_points_to_const(checker, function_signature, body, initializer);
+        if (!initializer || expression->data.label.following_initializer) return false;
+        expression->data.label.following_initializer = true;
+        bool result = return_expression_points_to_const(checker, function_signature, body, initializer);
+        expression->data.label.following_initializer = false;
+        return result;
     }
     /* A struct, array or map literal, or a tagged-enum variant, that holds
      * such a pointer carries it out of the function. */
@@ -2910,8 +2920,10 @@ static void pointer_checker_return_expression_mem_bits(TypeChecker *checker, Fun
     if (node->kind == NODE_LABEL) {
         AstNode *initializer = local_initializer(function_signature->declaration->data.function_declaration.body,
                                           node->data.label.value);
-        if (initializer && initializer != node)
-            pointer_checker_return_expression_mem_bits(checker, function_signature, initializer, out_direct, out_field);
+        if (!initializer || node->data.label.following_initializer) return;
+        node->data.label.following_initializer = true;
+        pointer_checker_return_expression_mem_bits(checker, function_signature, initializer, out_direct, out_field);
+        node->data.label.following_initializer = false;
         return;
     }
     int parameter_count = function_signature->declaration->data.function_declaration.parameter_count;

@@ -7596,8 +7596,10 @@ fn return_expression_mem_bits(checker ^TypeChecker, signature ^FuncSig, node ^as
     if node == nil || signature^.decl == nil { return 0, 0 }
     if node^.kind == ast.NodeKind.LABEL {
         initializer = local_initializer(signature^.decl^.body, node^.label^.value)
-        if initializer != nil && initializer != node {
+        if initializer != nil && !node^.label^.following_initializer {
+            node^.label^.following_initializer = true
             initializer_direct, initializer_field = return_expression_mem_bits(checker, signature, initializer)
+            node^.label^.following_initializer = false
             return initializer_direct, initializer_field
         }
         return 0, 0
@@ -10249,8 +10251,11 @@ fn return_expression_parameter_bits(checker ^TypeChecker, signature ^FuncSig, no
             index = parameter_index_of(signature, node^.label^.value)
             if index >= 0 && index < MAX_TRACKED_PARAMETERS { return 1 bit_shift_left index }
             initializer = local_initializer(signature^.decl^.body, node^.label^.value)
-            if initializer != nil && initializer != node { return return_expression_parameter_bits(checker, signature, initializer) }
-            return 0
+            if initializer == nil || node^.label^.following_initializer { return 0 }
+            node^.label^.following_initializer = true
+            result = return_expression_parameter_bits(checker, signature, initializer)
+            node^.label^.following_initializer = false
+            return result
         }
         is ast.NodeKind.MEMBER_EXPR {
             mut operand ^ast.AstNode = node^.member^.object
@@ -10354,7 +10359,11 @@ fn return_expression_points_to_const(checker ^TypeChecker, signature ^FuncSig, b
     if expression == nil { return false }
     if expression^.kind == ast.NodeKind.LABEL {
         initializer = local_initializer(body, expression^.label^.value)
-        return initializer != nil && initializer != expression && return_expression_points_to_const(checker, signature, body, initializer)
+        if initializer == nil || expression^.label^.following_initializer { return false }
+        expression^.label^.following_initializer = true
+        result = return_expression_points_to_const(checker, signature, body, initializer)
+        expression^.label^.following_initializer = false
+        return result
     }
     if expression^.kind == ast.NodeKind.STRUCT_VALUE {
         for_each field_value in expression^.struct_value^.field_values {
@@ -13871,7 +13880,11 @@ fn expression_is_plain_scalar(checker ^TypeChecker, signature ^FuncSig, node ^as
     if node == nil || signature^.decl == nil { return false }
     if node^.kind == ast.NodeKind.LABEL {
         initializer = local_initializer(signature^.decl^.body, node^.label^.value)
-        return initializer != nil && initializer != node && expression_is_plain_scalar(checker, signature, initializer)
+        if initializer == nil || node^.label^.following_initializer { return false }
+        node^.label^.following_initializer = true
+        result = expression_is_plain_scalar(checker, signature, initializer)
+        node^.label^.following_initializer = false
+        return result
     }
     if node^.kind != ast.NodeKind.MEMBER_EXPR { return false }
     mut object_node ^ast.AstNode = node^.member^.object
