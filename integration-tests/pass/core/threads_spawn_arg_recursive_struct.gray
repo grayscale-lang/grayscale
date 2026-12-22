@@ -1,0 +1,40 @@
+import @threads, @channels
+
+const Node struct {
+    gate Channel
+    value i64
+    children [Node]
+}
+
+unsafe fn read_job(job Node) {
+    signal = channels.receive(job.gate)
+    assert(signal == 1)
+    channels.send(job.gate, job.children[0].children[0].value)
+}
+
+unsafe fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut gate = channels.open(1)
+    mut job = Node{
+        gate: gate,
+        children: {Node{children: {Node{value: 7}}}}
+    }
+
+    mut worker = threads.spawn_arg(()read_job, job)
+    // Release the worker only after changing the original grandchild.
+    job.children[0].children[0].value = 9
+    channels.send(gate, 1)
+    threads.join(worker)
+
+    observed = channels.receive(gate)
+    if observed == 7 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] worker saw ${observed}, expected 7")
+        failed += 1
+    }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { panic("Recursive spawn argument copy failed") }
+    println("ALL TESTS PASSED")
+}
