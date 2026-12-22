@@ -8559,6 +8559,57 @@ static bool array_argument_in_heap(CodeGen *codegen, AstNode *array_argument) {
     return pointer_type && pointer_type->kind == TYPE_KIND_POINTER;
 }
 
+/* Struct padding and the addresses in array headers are not part of a
+ * value. Register the comparator before visiting fields for recursive types. */
+static const char *struct_equality_helper(CodeGen *codegen, const char *type_name) {
+    if (!type_name) return NULL;
+    type_name = codegen_effective_type_string(codegen, type_name);
+    AstNode *decl = find_struct_declaration(codegen, type_name);
+    if (!decl) return NULL;
+    Arena *arena = codegen->modules->arena;
+    const char *type = arena_copy_string(arena, gray_type_to_c_codegen(codegen, type_name));
+    const char *name = arena_format(arena, "gray_equal_%s", type);
+    if (visit_stack_contains(&codegen->equality_helpers, type)) return name;
+    visit_stack_push(&codegen->equality_helpers, type);
+    append_string_to_buffer(&codegen->body_helpers, arena_format(arena,
+        "static bool %s(const void *, const void *);\n", name));
+    StringBuffer body = buffer_create(MESSAGE_BUFFER_SIZE);
+    append_string_to_buffer(&body, arena_format(arena,
+        "static bool %s(const void *x, const void *y) { const %s *a = x, *b = y;\n", name, type));
+    const char *module = codegen->current_module;
+    const char *file = codegen->current_file;
+    codegen_enter_node(codegen, decl);
+    for (int i = 0; i < decl->data.struct_declaration.field_count; i++) {
+        StructField *field = &decl->data.struct_declaration.fields[i];
+        const char *key = arena_copy_string(arena, sanitize_name(field->name));
+        const char *leaf = codegen_effective_type_string(codegen, field->type_name);
+        bool array = leaf[0] == '[';
+        while (leaf[0] == '[' && strlen(leaf) >= 2) {
+            char *inner = arena_copy_string_with_length(arena, leaf + 1, strlen(leaf) - 2);
+            char *comma = (char *)type_top_level_comma(inner);
+            if (comma) *comma = '\0';
+            leaf = codegen_effective_type_string(codegen, inner);
+        }
+        const char *nested = struct_equality_helper(codegen, leaf);
+        if (array)
+            append_string_to_buffer(&body, arena_format(arena,
+                "if (!gray_arrays_equal_by(&a->%s, &b->%s, %s)) return false;\n", key, key, nested ? nested : "NULL"));
+        else if (nested)
+            append_string_to_buffer(&body, arena_format(arena,
+                "if (!%s(&a->%s, &b->%s)) return false;\n", nested, key, key));
+        else
+            append_string_to_buffer(&body, arena_format(arena,
+                "if (!gray_elem_equal(GRAY_ELEM_KIND_OF(__typeof__(a->%s)), sizeof(a->%s), &a->%s, &b->%s)) return false;\n",
+                key, key, key, key));
+    }
+    codegen->current_module = module;
+    codegen->current_file = file;
+    append_string_to_buffer(&body, "return true; }\n");
+    append_bytes_to_buffer(&codegen->body_helpers, body.data, body.length);
+    buffer_destroy(&body);
+    return name;
+}
+
 /* Emit `fn(&array, &value)`, the value staged as the array's element C type
  * so the runtime reads it as the array's elem_kind says. */
 static void emit_arrays_value_call(CodeGen *codegen, const char *function_name, AstNode *array_argument,
@@ -8570,9 +8621,14 @@ static void emit_arrays_value_call(CodeGen *codegen, const char *function_name, 
     emit_formatted(codegen, "({ %s _av%d = ", c_element_type, unique_id);
     if (!emit_wide_integer_coerced(codegen, element_type_name, value_argument))
         emit_expression(codegen, value_argument);
-    emit_formatted(codegen, "; %s(", function_name);
+    bool remove = strcmp(function_name, "gray_arrays_remove") == 0;
+    const char *equal = (remove || strcmp(function_name, "gray_arrays_contains") == 0)
+        ? struct_equality_helper(codegen, element_type_name) : NULL;
+    emit_formatted(codegen, "; %s(", equal ? "gray_arrays_match" : function_name);
     emit_array_argument_address(codegen, array_argument);
-    emit_formatted(codegen, ", &_av%d); })", unique_id);
+    emit_formatted(codegen, ", &_av%d", unique_id);
+    if (equal) emit_formatted(codegen, ", %s, %s", equal, remove ? "true" : "false");
+    emit(codegen, "); })");
 }
 
 /* Emit `fn(&array, &result[, file, line])` for a function that writes an
@@ -16515,6 +16571,7 @@ void codegen_destroy(CodeGen *codegen) {
     buffer_destroy(&codegen->global_initializer);
     buffer_destroy(&codegen->body_helpers);
     free(codegen->copy_helpers.names);
+    free(codegen->equality_helpers.names);
     free(codegen->file_owned);
     free(codegen->file_literal_source);
     free(codegen->file_literal_text);

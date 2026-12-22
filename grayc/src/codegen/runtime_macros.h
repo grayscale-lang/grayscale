@@ -124,6 +124,7 @@
     X(GrayChannelInternal) \
     X(GrayChannelTryRecv) \
     X(GrayElemKind) \
+    X(GrayElementEqual) \
     X(GrayError) \
     X(GrayFmtOut) \
     X(GrayFunctionSignatureEntry) \
@@ -251,6 +252,7 @@
     X(gray_arrays_counts) \
     X(gray_arrays_counts_enum) \
     X(gray_arrays_deduplicate) \
+    X(gray_arrays_equal_by) \
     X(gray_arrays_fill) \
     X(gray_arrays_first_ptr) \
     X(gray_arrays_flatten) \
@@ -263,6 +265,7 @@
     X(gray_arrays_is_equal) \
     X(gray_arrays_is_sorted) \
     X(gray_arrays_last_ptr) \
+    X(gray_arrays_match) \
     X(gray_arrays_max_index) \
     X(gray_arrays_min_index) \
     X(gray_arrays_pair) \

@@ -51,6 +51,7 @@ typedef struct {
     StringBuffer output;
     StringBuffer global_initializer; /* Deferred initialization for file-scope arrays */
     StringBuffer body_helpers; /* Generated copy functions and thread entry points */
+    VisitStack equality_helpers; /* Struct comparators emitted for array searches */
     VisitStack copy_helpers;   /* C struct names with a recursive copy function */
     int indent;
     bool has_mem;       /* Whether @mem was imported */

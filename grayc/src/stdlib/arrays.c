@@ -70,16 +70,28 @@ void gray_arrays_remove_at(GrayArray *array, int64_t index) {
 
 #define ELEMENT_AT(arr, i) ((char *)(arr)->data + (size_t)(i) * (size_t)(arr)->elem_size)
 
-int64_t gray_arrays_index_of(GrayArray *array, const void *value) {
+static int64_t index_of_by(GrayArray *array, const void *value, GrayElementEqual equal) {
     for (int32_t i = 0; i < array->len; i++) {
-        if (gray_elem_equal(array->elem_kind, array->elem_size, ELEMENT_AT(array, i), value)) return i;
+        const void *element = ELEMENT_AT(array, i);
+        if (equal ? equal(element, value) : gray_elem_equal(array->elem_kind, array->elem_size, element, value))
+            return i;
     }
     return -1;
 }
 
+int64_t gray_arrays_index_of(GrayArray *array, const void *value) {
+    return index_of_by(array, value, NULL);
+}
+
+bool gray_arrays_match(GrayArray *array, const void *value, GrayElementEqual equal, bool remove_first) {
+    int64_t index = index_of_by(array, value, equal);
+    if (index < 0) return false;
+    if (remove_first) gray_arrays_remove_at(array, index);
+    return true;
+}
+
 void gray_arrays_remove(GrayArray *array, const void *value) {
-    int64_t index = gray_arrays_index_of(array, value);
-    if (index >= 0) gray_arrays_remove_at(array, index);
+    gray_arrays_match(array, value, NULL, true);
 }
 
 void gray_arrays_clear(GrayArray *array) {
@@ -145,10 +157,19 @@ int64_t gray_arrays_count(GrayArray *array, const void *value) {
 }
 
 bool gray_arrays_is_equal(GrayArray *left, GrayArray *right) {
+    return gray_arrays_equal_by(left, right, NULL);
+}
+
+bool gray_arrays_equal_by(const GrayArray *left, const GrayArray *right, GrayElementEqual equal) {
     if (left->len != right->len) return false;
     for (int32_t i = 0; i < left->len; i++) {
-        if (!gray_elem_equal(left->elem_kind, left->elem_size, ELEMENT_AT(left, i), ELEMENT_AT(right, i)))
+        const void *a = ELEMENT_AT(left, i);
+        const void *b = ELEMENT_AT(right, i);
+        if (left->elem_kind == GRAY_ELEM_ARRAY) {
+            if (!gray_arrays_equal_by(a, b, equal)) return false;
+        } else if (equal ? !equal(a, b) : !gray_elem_equal(left->elem_kind, left->elem_size, a, b)) {
             return false;
+        }
     }
     return true;
 }

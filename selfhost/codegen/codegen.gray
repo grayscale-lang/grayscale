@@ -196,6 +196,7 @@ const CodeGen struct {
     // Keep emission separate from the type walk so recursive elements still need copying.
     copying_structs [string]
     copy_helpers [string]
+    equality_helpers [string]
     // Generated copy functions and thread entry points, before the function bodies
     body_helpers [string]
     // The program's type aliases, `distinct` ones included: codegen only sees
@@ -1642,6 +1643,34 @@ fn wider_wide_type(left_type string, right_type string) -> string {
     return left_type
 }
 
+// Register before walking fields so a recursive array can reuse its comparator.
+fn struct_equality_helper(generator ^CodeGen, written string) -> string {
+    type_name = eff(generator, written)
+    if !maps.contains_key(generator^.structs, type_name) { return "NULL" }
+    c_struct = ctype(generator, type_name)
+    name = "gray_equal_${c_struct}"
+    if arrays.contains(generator^.equality_helpers, c_struct) { return name }
+    arrays.append(generator^.equality_helpers, c_struct)
+    arrays.append(generator^.body_helpers, "static bool ${name}(const void *, const void *);\n")
+    mut body = "static bool ${name}(const void *x, const void *y) { const ${c_struct} *a = x, *b = y;\n"
+    for_each field in generator^.structs[type_name]^.struct_decl^.struct_fields {
+        key = field.name
+        mut leaf = eff(generator, field.type_name)
+        array_field = is_array_type(leaf)
+        as_long_as is_array_type(leaf) { leaf = eff(generator, array_element_type(leaf)) }
+        nested = struct_equality_helper(generator, leaf)
+        if array_field {
+            body = "${body}if (!gray_arrays_equal_by(&a->${key}, &b->${key}, ${nested})) return false;\n"
+        } or nested != "NULL" {
+            body = "${body}if (!${nested}(&a->${key}, &b->${key})) return false;\n"
+        } otherwise {
+            body = "${body}if (!gray_elem_equal(GRAY_ELEM_KIND_OF(__typeof__(a->${key})), sizeof(a->${key}), &a->${key}, &b->${key})) return false;\n"
+        }
+    }
+    arrays.append(generator^.body_helpers, "${body}return true; }\n")
+    return name
+}
+
 // `x in collection` and `x not_in collection`: a range, map, string or array membership test.
 fn gen_membership(generator ^CodeGen, node ^ast.AstNode) -> string {
     mut negation string = ""
@@ -1689,6 +1718,10 @@ fn gen_membership(generator ^CodeGen, node ^ast.AstNode) -> string {
     if strings.starts_with(right_type, "[") {
         id = next_id(generator)
         element_c = ctype(generator, array_element_type(right_type))
+        equal = struct_equality_helper(generator, array_element_type(right_type))
+        if equal != "NULL" {
+            return "${negation}({ ${element_c} _av${id} = ${gen_expr(generator, left_node)}; gray_arrays_match(${address_of_arg(generator, right_node)}, &_av${id}, ${equal}, false); })"
+        }
         return "${negation}({ ${element_c} _av${id} = ${gen_expr(generator, left_node)}; gray_arrays_contains(${address_of_arg(generator, right_node)}, &_av${id}); })"
     }
     return "${negation}gray_arrays_contains(${address_of_arg(generator, right_node)}, ${address_of_arg(generator, left_node)})"
@@ -7447,6 +7480,14 @@ fn gen_arrays_staged_call(generator ^CodeGen, node ^ast.AstNode, function_name s
         id = next_id(generator)
         mut value_text = gen_expr(generator, arguments[1])
         if is_wide_name(element) { value_text = gen_coerced(generator, element, arguments[1]) }
+        if function_name == "remove" || function_name == "contains" {
+            equal = struct_equality_helper(generator, element)
+            if equal != "NULL" {
+                mut remove_first = "false"
+                if function_name == "remove" { remove_first = "true" }
+                return "({ ${staged_c} _av${id} = ${value_text}; gray_arrays_match(${address_of_arg(generator, arguments[0])}, &_av${id}, ${equal}, ${remove_first}); })"
+            }
+        }
         return "({ ${staged_c} _av${id} = ${value_text}; gray_arrays_${function_name}(${address_of_arg(generator, arguments[0])}, &_av${id}); })"
     }
     in_heap = array_argument_in_heap(generator, arguments[0])
