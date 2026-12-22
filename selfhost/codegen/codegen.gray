@@ -193,8 +193,11 @@ const CodeGen struct {
     printing [string]
     // Struct types being walked for storage a copy would share, outermost first
     copy_walk [string]
-    // One threads.spawn_arg call helper per call site, placed before the function bodies
-    spawn_thunks [string]
+    // Keep emission separate from the type walk so recursive elements still need copying.
+    copying_structs [string]
+    copy_helpers [string]
+    // Generated copy functions and thread entry points, before the function bodies
+    body_helpers [string]
     // The program's type aliases, `distinct` ones included: codegen only sees
     // the representation
     alias_names [string]
@@ -2220,7 +2223,7 @@ fn gen_spawn_arg(generator ^CodeGen, function_node ^ast.AstNode, argument_node ^
     argument_type = expr_type(generator, argument_node)
     argument_c_type = ctype(generator, argument_type)
     id = next_id(generator)
-    arrays.append(generator^.spawn_thunks, "static void gray_spawn_call${id}(void *entry, void *argument) { ((void (*)(${argument_c_type}))entry)(*(${argument_c_type} *)argument); }\n")
+    arrays.append(generator^.body_helpers, "static void gray_spawn_call${id}(void *entry, void *argument) { ((void (*)(${argument_c_type}))entry)(*(${argument_c_type} *)argument); }\n")
     mut copy_text = "GrayArena *_sn${id} = NULL; ${argument_c_type} _sc${id} = _sa${id}; "
     if needs_copy_walk(generator, argument_type, true) {
         copy_text = "GrayArena *_sn${id} = gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE); GrayArena *_so${id} = gray_default_arena; gray_default_arena = _sn${id}; ${argument_c_type} _sc${id} = ${value_deep_copy(generator, argument_type, "_sa${id}")}; gray_default_arena = _so${id}; "
@@ -2250,17 +2253,28 @@ fn map_deep_copy(generator ^CodeGen, type_name string, source string) -> string 
 }
 
 fn struct_deep_copy(generator ^CodeGen, type_name string, source string) -> string {
-    if arrays.contains(generator^.copy_walk, type_name) { return source }
-    arrays.append(generator^.copy_walk, type_name)
-    id = next_id(generator)
     c_struct = ctype(generator, type_name)
-    mut text = "({ ${c_struct} _ss${id} = ${source}; ${c_struct} _sd${id} = _ss${id}; "
+    call = "gray_copy_${c_struct}(${source})"
+    if arrays.contains(generator^.copy_helpers, c_struct) { return call }
+    if arrays.contains(generator^.copying_structs, c_struct) {
+        // A repeated type needs a runtime call, not another inline expansion.
+        arrays.append(generator^.copy_helpers, c_struct)
+        arrays.append(generator^.body_helpers, "static ${c_struct} gray_copy_${c_struct}(${c_struct});\n")
+        return call
+    }
+    arrays.append(generator^.copying_structs, c_struct)
+    id = next_id(generator)
+    mut text = "${c_struct} _sd${id} = _ss${id}; "
     for_each field in generator^.structs[type_name]^.struct_decl^.struct_fields {
         if !needs_copy_walk(generator, field.type_name, true) { continue }
         text = "${text}_sd${id}.${field.name} = ${value_deep_copy(generator, field.type_name, "_ss${id}.${field.name}")}; "
     }
-    _ = arrays.remove_last(generator^.copy_walk)
-    return "${text}_sd${id}; })"
+    _ = arrays.remove_last(generator^.copying_structs)
+    if arrays.contains(generator^.copy_helpers, c_struct) {
+        arrays.append(generator^.body_helpers, "static ${c_struct} gray_copy_${c_struct}(${c_struct} _ss${id}) { ${text}return _sd${id}; }\n")
+        return call
+    }
+    return "({ ${c_struct} _ss${id} = ${source}; ${text}_sd${id}; })"
 }
 
 // `node` as an independent copy for a store into a container: held in `_cvN` and copied, into
@@ -6388,8 +6402,8 @@ fn generate_program(program ^ast.AstNode, file string) -> string {
     }
     generator^.out[collection_include_index] = "${generator^.out[collection_include_index]}${collection_includes}"
     generator^.out[undefine_index] = "${generator^.out[undefine_index]}${undefines}"
-    // The spawn_arg helpers need the argument types and come before the bodies that call them
-    generator^.out[bodies_index] = "${strings.join(generator^.spawn_thunks, "")}${generator^.out[bodies_index]}"
+    // Generated helpers need the argument types and come before the bodies that call them
+    generator^.out[bodies_index] = "${strings.join(generator^.body_helpers, "")}${generator^.out[bodies_index]}"
     return strings.join(generator^.out, "")
 }
 

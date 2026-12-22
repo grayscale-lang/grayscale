@@ -1107,14 +1107,6 @@ static bool is_stdlib_http_response(CodeGen *codegen, const char *type_name) {
     return resolved && strcmp(resolved, "HttpResponse") == 0;
 }
 
-/* The type names a recursive walk is inside of, so that circular references
- * (A -> [B] -> B -> A) end instead of recursing until the stack overflows. */
-typedef struct {
-    const char **names;
-    int count;
-    int capacity;
-} VisitStack;
-
 static bool visit_stack_contains(const VisitStack *stack, const char *name) {
     for (int i = 0; i < stack->count; i++) {
         if (strcmp(stack->names[i], name) == 0) return true;
@@ -1362,18 +1354,28 @@ static void emit_struct_deep_copy(CodeGen *codegen, const char *struct_type_name
         emit_formatted(codegen, "%s", source_variable);
         return;
     }
-    /* Cycle detection: if already emitting a deep copy for this struct type,
-     * fall back to a shallow (bitwise) copy to break the cycle. */
-    if (visit_stack_contains(&emit_struct_deep_copy_visiting, struct_type_name)) {
-        emit_formatted(codegen, "%s", source_variable);
+    /* On a repeated type, recurse at runtime instead of expanding the same
+     * fields forever. Declare the helper before unwinding for mutual recursion. */
+    const char *c_struct = arena_copy_string(codegen->modules->arena,
+        gray_type_to_c_codegen(codegen, struct_type_name));
+    if (visit_stack_contains(&codegen->copy_helpers, c_struct)) {
+        emit_formatted(codegen, "gray_copy_%s(%s)", c_struct, source_variable);
         return;
     }
-    visit_stack_push(&emit_struct_deep_copy_visiting, struct_type_name);
-    const char *c_struct = gray_type_to_c_codegen(codegen, struct_type_name);
+    if (visit_stack_contains(&emit_struct_deep_copy_visiting, c_struct)) {
+        visit_stack_push(&codegen->copy_helpers, c_struct);
+        append_string_to_buffer(&codegen->body_helpers, arena_format(codegen->modules->arena,
+            "static %s gray_copy_%s(%s);\n", c_struct, c_struct, c_struct));
+        emit_formatted(codegen, "gray_copy_%s(%s)", c_struct, source_variable);
+        return;
+    }
+    visit_stack_push(&emit_struct_deep_copy_visiting, c_struct);
+    size_t expression_start = codegen->output.length;
     int unique_id = codegen_next_id(codegen);
     emit_formatted(codegen,
         "({ %s _ss%d = %s; %s _sd%d = _ss%d; ",
         c_struct, unique_id, source_variable, c_struct, unique_id, unique_id);
+    size_t fields_start = codegen->output.length;
     /* Field types are written in the struct's own module. */
     const char *caller_module = codegen->current_module;
     const char *caller_file = codegen->current_file;
@@ -1390,8 +1392,21 @@ static void emit_struct_deep_copy(CodeGen *codegen, const char *struct_type_name
     }
     codegen->current_module = caller_module;
     codegen->current_file = caller_file;
-    emit_formatted(codegen, "_sd%d; })", unique_id);
     emit_struct_deep_copy_visiting.count--;
+    if (visit_stack_contains(&codegen->copy_helpers, c_struct)) {
+        /* Move the field walk into the helper and leave a call at this site. */
+        append_string_to_buffer(&codegen->body_helpers, arena_format(codegen->modules->arena,
+            "static %s gray_copy_%s(%s _ss%d) { %s _sd%d = _ss%d; ",
+            c_struct, c_struct, c_struct, unique_id, c_struct, unique_id, unique_id));
+        append_bytes_to_buffer(&codegen->body_helpers, codegen->output.data + fields_start,
+                               codegen->output.length - fields_start);
+        append_string_to_buffer(&codegen->body_helpers, arena_format(codegen->modules->arena,
+            "return _sd%d; }\n", unique_id));
+        codegen->output.length = expression_start;
+        emit_formatted(codegen, "gray_copy_%s(%s)", c_struct, source_variable);
+    } else {
+        emit_formatted(codegen, "_sd%d; })", unique_id);
+    }
 }
 
 static VisitStack emit_enum_deep_copy_visiting;
@@ -9412,8 +9427,8 @@ static bool emit_threads_call(CodeGen *codegen, AstNode *node, const char *funct
         }
         emit_formatted(codegen, "gray_threads_spawn_arg(gray_spawn_call%d, _sf%d, &_sc%d, sizeof(_sc%d), _sn%d); })",
             unique_id, unique_id, unique_id, unique_id, unique_id);
-        append_string_to_buffer(&codegen->spawn_thunks, "static void gray_spawn_call");
-        append_string_to_buffer(&codegen->spawn_thunks, arena_format(codegen->modules->arena,
+        append_string_to_buffer(&codegen->body_helpers, "static void gray_spawn_call");
+        append_string_to_buffer(&codegen->body_helpers, arena_format(codegen->modules->arena,
             "%d(void *entry, void *argument) { ((void (*)(%s))entry)(*(%s *)argument); }\n", unique_id, c_type, c_type));
         return true;
     }
@@ -15158,7 +15173,7 @@ CodeGen codegen_create(const char *file) {
     CodeGen codegen = {0};
     codegen.output = buffer_create(OUTPUT_BUFFER_INITIAL_SIZE);
     codegen.global_initializer = buffer_create(MESSAGE_BUFFER_SIZE);
-    codegen.spawn_thunks = buffer_create(MESSAGE_BUFFER_SIZE);
+    codegen.body_helpers = buffer_create(MESSAGE_BUFFER_SIZE);
     codegen.indent = 0;
     codegen.has_mem = false;
     codegen.has_fmt = false;
@@ -16424,18 +16439,18 @@ void codegen_generate(CodeGen *codegen, AstNode *program) {
     codegen_emit_type_definitions(codegen, &top_level);
     codegen_emit_json_helpers(codegen);
     codegen_emit_forward_declarations(codegen, &top_level);
-    size_t spawn_thunk_anchor = codegen->output.length;
+    size_t helper_anchor = codegen->output.length;
     codegen_emit_bodies(codegen, &top_level);
     codegen_emit_main(codegen, &top_level);
-    /* Splice the spawn_arg helpers in after the forward declarations: they
+    /* Splice generated helpers in after the forward declarations: they
      * need the argument types, and the bodies that call them come after. */
-    if (codegen->spawn_thunks.length > 0) {
+    if (codegen->body_helpers.length > 0) {
         StringBuffer *output = &codegen->output;
-        size_t tail_length = output->length - spawn_thunk_anchor;
-        append_bytes_to_buffer(output, codegen->spawn_thunks.data, codegen->spawn_thunks.length);
-        memmove(output->data + spawn_thunk_anchor + codegen->spawn_thunks.length,
-                output->data + spawn_thunk_anchor, tail_length);
-        memcpy(output->data + spawn_thunk_anchor, codegen->spawn_thunks.data, codegen->spawn_thunks.length);
+        size_t tail_length = output->length - helper_anchor;
+        append_bytes_to_buffer(output, codegen->body_helpers.data, codegen->body_helpers.length);
+        memmove(output->data + helper_anchor + codegen->body_helpers.length,
+                output->data + helper_anchor, tail_length);
+        memcpy(output->data + helper_anchor, codegen->body_helpers.data, codegen->body_helpers.length);
     }
     emit(codegen, "\nconst GrayFunctionSignatureEntry gray_function_signatures[] = {\n");
     for (int index = 0; index < codegen->function_signature_count; index++)
@@ -16498,7 +16513,8 @@ const char *codegen_result(CodeGen *codegen) {
 void codegen_destroy(CodeGen *codegen) {
     buffer_destroy(&codegen->output);
     buffer_destroy(&codegen->global_initializer);
-    buffer_destroy(&codegen->spawn_thunks);
+    buffer_destroy(&codegen->body_helpers);
+    free(codegen->copy_helpers.names);
     free(codegen->file_owned);
     free(codegen->file_literal_source);
     free(codegen->file_literal_text);

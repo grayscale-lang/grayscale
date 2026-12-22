@@ -39,10 +39,19 @@ typedef struct WatermarkProbe {
     struct WatermarkProbe *outer;
 } WatermarkProbe;
 
+/* The type names a recursive walk is inside of, so that circular references
+ * (A -> [B] -> B -> A) end instead of recursing until the stack overflows. */
+typedef struct {
+    const char **names;
+    int count;
+    int capacity;
+} VisitStack;
+
 typedef struct {
     StringBuffer output;
     StringBuffer global_initializer; /* Deferred initialization for file-scope arrays */
-    StringBuffer spawn_thunks;       /* One threads.spawn_arg call helper per call site, spliced in before the function bodies */
+    StringBuffer body_helpers; /* Generated copy functions and thread entry points */
+    VisitStack copy_helpers;   /* C struct names with a recursive copy function */
     int indent;
     bool has_mem;       /* Whether @mem was imported */
     bool has_fmt;       /* Whether @fmt was imported */
