@@ -1,0 +1,33 @@
+import @maps
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    sizes [string:i64] = {"archive": 4294967296}
+
+    if maps.get_or_default(sizes, "archive", 0) == sizes["archive"] {
+        passed += 1
+    } otherwise {
+        println("[FAIL] literal default truncated the stored i64")
+        failed += 1
+    }
+
+    if maps.get_or_default(sizes, "missing", -1) == -1 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] missing key did not return the default")
+        failed += 1
+    }
+
+    offsets [i64:i64] = {5: 5000000000}
+    if maps.get_or_default(offsets, 5, 0) == 5000000000 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] literal key and default with i64 slots")
+        failed += 1
+    }
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { panic("Map lookup tests failed") }
+    println("ALL TESTS PASSED")
+}

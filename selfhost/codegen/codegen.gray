@@ -3714,16 +3714,19 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
         return "({ ${key_c} _k = ${key_text}; gray_map_remove(${address_of_arg(generator, arguments[0])}, &_k, ${location_args(generator, node)}); })"
     }
     if module_name == "maps" && function_name == "get_or_default" {
-        default_map_value = map_value_type(expr_type(generator, arguments[0]))
-        mut default_declaration = "__auto_type _gd"
-        mut key_declaration = "__auto_type _gk"
-        if is_wide_name(map_key_type(expr_type(generator, arguments[0]))) { key_declaration = "${wide_prefix(map_key_type(expr_type(generator, arguments[0])))} _gk" }
-        if is_wide_name(default_map_value) { default_declaration = "${wide_prefix(default_map_value)} _gd" }
-        if default_map_value != "" && type_shares_storage(generator, default_map_value) {
-            // the value is a composite: it is copied out of the map's slot (or the default)
-            return "({ ${key_declaration} = ${gen_expr(generator, arguments[1])}; ${default_declaration} = ${gen_expr(generator, arguments[2])}; void *_gv = gray_map_get(&${gen_expr(generator, arguments[0])}, &_gk); __auto_type _gr = _gv ? *(__typeof__(_gd) *)_gv : _gd; ${value_deep_copy(generator, default_map_value, "_gr")}; })"
+        map_type = expr_type(generator, arguments[0])
+        key_type = map_key_type(map_type)
+        value_type = map_value_type(map_type)
+        key_c = map_slot_c(generator, key_type)
+        value_c = map_slot_c(generator, value_type)
+        key_text = gen_coerced(generator, key_type, arguments[1])
+        default_text = gen_coerced(generator, value_type, arguments[2])
+        lookup = "${key_c} _gk = ${key_text}; ${value_c} _gd = ${default_text}; void *_gv = gray_map_get(${address_of_arg(generator, arguments[0])}, &_gk);"
+        result = "_gv ? *(__typeof__(_gd) *)_gv : _gd"
+        if type_shares_storage(generator, value_type) {
+            return "({ ${lookup} __auto_type _gr = ${result}; ${value_deep_copy(generator, value_type, "_gr")}; })"
         }
-        return "({ ${key_declaration} = ${gen_expr(generator, arguments[1])}; ${default_declaration} = ${gen_expr(generator, arguments[2])}; void *_gv = gray_map_get(&${gen_expr(generator, arguments[0])}, &_gk); _gv ? *(__typeof__(_gd) *)_gv : _gd; })"
+        return "({ ${lookup} ${result}; })"
     }
     if module_name == "arrays" && function_name == "fill" && len(arguments) == 3 && type_shares_storage(generator, array_element_type(expr_type(generator, arguments[0]))) {
         // every filled slot needs its own copy of the value, or the slots and the source would share one backing store

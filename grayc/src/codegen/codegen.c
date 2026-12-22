@@ -7681,30 +7681,19 @@ static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function
         return true;
     }
     if (strcmp(function_name, "get_or_default") == 0 && node->data.call.argument_count == 3) {
-        /* get_or_default(m, key, default); lookup key, return default if missing.
-         * The default is evaluated on every call, after the key and before the lookup.
-         * A wide-integer key or value needs its explicit struct type instead of
-         * __auto_type/__typeof__, which would infer a plain int from a literal. */
-        GrayType *map_type = codegen_type_of(codegen, node->data.call.arguments[0]);
-        const char *wide_integer_key = (map_type && map_type->kind == TYPE_KIND_MAP && map_type->key_type &&
-            is_wide_integer_type_name(map_type->key_type)) ? map_type->key_type : NULL;
-        const char *wide_integer_value = (map_type && map_type->kind == TYPE_KIND_MAP && map_type->value_type &&
-            is_wide_integer_type_name(map_type->value_type)) ? map_type->value_type : NULL;
-        emit(codegen, "({ ");
-        if (wide_integer_key) emit_formatted(codegen, "%s _gk = ", wide_integer_prefix(wide_integer_key));
-        else emit(codegen, "__auto_type _gk = ");
-        emit_map_slot_value(codegen, wide_integer_key, node->data.call.arguments[1]);
-        if (wide_integer_value) emit_formatted(codegen, "; %s _gd = ", wide_integer_prefix(wide_integer_value));
-        else emit(codegen, "; __auto_type _gd = ");
-        emit_map_slot_value(codegen, wide_integer_value, node->data.call.arguments[2]);
+        /* Evaluate the default even on a hit. A literal's C type may be
+         * narrower than the map slot used for the lookup or result. */
+        emit_formatted(codegen, "({ %s _gk = ", keyed_c_key);
+        emit_map_slot_value(codegen, keyed_key_type, node->data.call.arguments[1]);
+        emit_formatted(codegen, "; %s _gd = ", keyed_c_value);
+        emit_map_slot_value(codegen, keyed_value_type, node->data.call.arguments[2]);
         emit(codegen, "; void *_gv = gray_map_get(");
         emit_address_of(codegen, node->data.call.arguments[0]);
         emit(codegen, ", &_gk); ");
-        if (map_type && map_type->kind == TYPE_KIND_MAP && map_type->value_type &&
-            type_shares_storage(codegen, map_type->value_type)) {
+        if (type_shares_storage(codegen, keyed_value_type)) {
             /* The value is a composite: copy it out of the map's slot (or the default). */
             emit(codegen, "__auto_type _gr = _gv ? *(__typeof__(_gd) *)_gv : _gd; ");
-            emit_value_deep_copy(codegen, map_type->value_type, "_gr");
+            emit_value_deep_copy(codegen, keyed_value_type, "_gr");
         } else {
             emit(codegen, "_gv ? *(__typeof__(_gd) *)_gv : _gd");
         }
