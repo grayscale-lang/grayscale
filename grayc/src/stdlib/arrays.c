@@ -266,18 +266,18 @@ GrayMap gray_arrays_counts_enum(GrayArena *arena, GrayArray *array) {
     return result;
 }
 
-GrayArray gray_arrays_flatten(GrayArena *arena, GrayArray *array) {
+GrayArray gray_arrays_flatten(GrayArena *arena, GrayArray *array, int32_t element_size, int32_t element_kind) {
     /* Flatten one level: [[T]] -> [T]. Each element of `array` is a GrayArray,
      * and the result holds elements as wide as the inner arrays' own. */
     size_t out_es = 0;
-    int32_t out_kind = GRAY_ELEM_I64;
+    int32_t out_kind = element_kind;
     int64_t total = 0;
     for (int32_t i = 0; i < array->len; i++) {
         GrayArray *inner = (GrayArray *)((char *)array->data + (size_t)i * array->elem_size);
         total += inner->len;
         if (out_es == 0) { out_es = (size_t)inner->elem_size; out_kind = inner->elem_kind; }
     }
-    if (out_es == 0) out_es = sizeof(int64_t);
+    if (out_es == 0) out_es = (size_t)element_size;
     GrayArray result = gray_array_new(arena, (int32_t)out_es, (int32_t)total, out_kind);
     char *output = (char *)result.data;
     int32_t position = 0;

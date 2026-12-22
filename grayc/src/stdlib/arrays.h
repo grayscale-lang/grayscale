@@ -347,7 +347,7 @@ GrayMap gray_arrays_counts_enum(GrayArena *arena, GrayArray *array);
  *   println(arrays.flatten(nested))
  *@end
  */
-GrayArray gray_arrays_flatten(GrayArena *arena, GrayArray *array);
+GrayArray gray_arrays_flatten(GrayArena *arena, GrayArray *array, int32_t element_size, int32_t element_kind);
 
 /*@man split_every
  *@module arrays

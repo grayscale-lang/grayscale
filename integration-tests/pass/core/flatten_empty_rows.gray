@@ -1,0 +1,40 @@
+import @arrays
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    rows [[f64]] = {}
+    mut values = arrays.flatten(rows)
+    arrays.append(values, 2.5)
+    if arrays.average(values) == 2.5 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] empty f64 rows lost their element kind")
+        failed += 1
+    }
+
+    samples [[f32]] = {}
+    mut readings = arrays.flatten(samples)
+    arrays.append(readings, 1.5)
+    arrays.append(readings, 3.5)
+    if readings[1] == 3.5 && arrays.average(readings) == 2.5 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] empty f32 rows lost their element width or kind")
+        failed += 1
+    }
+
+    batches [[f64]] = {{}, {1.5, 3.5}}
+    flat = arrays.flatten(batches)
+    if len(flat) == 2 && flat[0] == 1.5 && flat[1] == 3.5 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] flatten with an empty first row")
+        failed += 1
+    }
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { panic("Flatten tests failed") }
+    println("ALL TESTS PASSED")
+}

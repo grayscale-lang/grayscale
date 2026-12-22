@@ -567,7 +567,7 @@ static void test_arrays_flatten(void) {
     GrayArray outer = gray_array_new(arena, sizeof(GrayArray), 2, GRAY_ELEM_ARRAY);
     GRAY_ARRAY_PUSH(arena, &outer, &inner1);
     GRAY_ARRAY_PUSH(arena, &outer, &inner2);
-    GrayArray flat = gray_arrays_flatten(arena, &outer);
+    GrayArray flat = gray_arrays_flatten(arena, &outer, sizeof(int64_t), GRAY_ELEM_I64);
     ASSERT_EQ(flat.len, 4);
     ASSERT_EQ(GRAY_ARRAY_GET(flat, int64_t, 0), 1);
     ASSERT_EQ(GRAY_ARRAY_GET(flat, int64_t, 3), 4);

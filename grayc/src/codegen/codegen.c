@@ -8975,6 +8975,10 @@ static bool emit_arrays_call(CodeGen *codegen, AstNode *node, const char *functi
     emit_formatted(codegen, counts_enum ? "gray_arrays_counts_enum(" : "gray_arrays_%s(", function_name);
     if (needs_arena) emit(codegen, "gray_default_arena, ");
     emit_array_argument_address(codegen, node->data.call.arguments[0]);
+    if (strcmp(function_name, "flatten") == 0) {
+        const char *slot = array_slot_c_type(codegen, codegen_array_element_type(codegen, node));
+        emit_formatted(codegen, ", sizeof(%s), GRAY_ELEM_KIND_OF(%s)", slot, slot);
+    }
     for (int i = 1; i < node->data.call.argument_count; i++) {
         emit(codegen, ", ");
         if (has_reference_arguments) {
