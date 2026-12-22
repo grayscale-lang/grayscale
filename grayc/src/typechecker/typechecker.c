@@ -12565,7 +12565,7 @@ static GrayType *resolve_infix_expression(TypeChecker *checker, AstNode *node) {
             GrayType *element_type = type_from_name(right->element_type);
             if (element_type->kind != TYPE_KIND_UNKNOWN &&
                 !types_assignable(checker, element_type, left) &&
-                !(left->name && strcmp(left->name, right->element_type) == 0)) {
+                !(left_type_name && strcmp(left_type_name, right->element_type) == 0)) {
                 mismatch = true;
             }
         } else if (right->kind == TYPE_KIND_MAP && right->key_type) {

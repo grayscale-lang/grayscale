@@ -2646,7 +2646,7 @@ fn resolve_infix_expr(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayTyp
         right_type_name = types.type_display_name(right)
         if right^.kind == types.TypeKind.ARRAY && right^.element_type != "" {
             element_type = checker_type_from_name(checker, right^.element_type)
-            if element_type^.kind != types.TypeKind.UNKNOWN && !types_assignable(checker, element_type, left) && left^.name != right^.element_type {
+            if element_type^.kind != types.TypeKind.UNKNOWN && !types_assignable(checker, element_type, left) && left_type_name != right^.element_type {
                 mismatch = true
             }
         } or right^.kind == types.TypeKind.MAP && right^.key_type != "" {
