@@ -1,0 +1,14 @@
+/*
+ * Error Test: E3053 - a struct value cannot initialize an integer field
+ * Expected: E3053 "type mismatch in a struct field; expected 'u32', got 'User'"
+ */
+
+const User struct {
+    id u32
+}
+
+fn main() {
+    other = User{}
+    mut u = User{id: other}
+    println(u)
+}

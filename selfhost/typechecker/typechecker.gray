@@ -3081,7 +3081,6 @@ fn resolve_expression_inner(checker ^TypeChecker, node ^ast.AstNode) -> ^types.G
 fn struct_literal_value_mismatches_field(checker ^TypeChecker, expected_type ^types.GrayType, value_type ^types.GrayType) -> bool {
     if value_type^.kind == types.TypeKind.UNKNOWN || expected_type^.kind == types.TypeKind.UNKNOWN { return false }
     if expected_type^.kind == types.TypeKind.ENUM && is_int_kind(value_type^.kind) { return false }
-    if is_int_kind(expected_type^.kind) && value_type^.kind == types.TypeKind.STRUCT { return false }
     if value_type^.kind == types.TypeKind.NIL_TYPE && (expected_type^.kind == types.TypeKind.POINTER || expected_type^.kind == types.TypeKind.ERROR) { return false }
     if !types_assignable(checker, expected_type, value_type) { return true }
     if expected_type^.kind == types.TypeKind.POINTER && expected_type^.name != "" && value_type^.name != "" && expected_type^.name != value_type^.name { return true }

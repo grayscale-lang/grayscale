@@ -13058,8 +13058,8 @@ static GrayType *resolve_pointee_field(TypeChecker *checker, AstNode *node, cons
 
 /* A struct literal field value that does not fit its field: the kinds differ,
  * or both are pointers to different types, structs with different names, or
- * enums with different names. An enum field takes an integer, an integer field
- * takes a struct, and nil is a valid value for pointer and Error fields. */
+ * enums with different names. An enum field takes an integer, and nil is a valid
+ * value for pointer and Error fields. */
 static bool struct_literal_value_mismatches_field(TypeChecker *checker, GrayType *expected_type, GrayType *value_type) {
     return value_type->kind != TYPE_KIND_UNKNOWN &&
         expected_type->kind != TYPE_KIND_UNKNOWN &&
@@ -13074,7 +13074,6 @@ static bool struct_literal_value_mismatches_field(TypeChecker *checker, GrayType
           expected_type->name && value_type->name &&
           !typechecker_same_enum_type(checker, expected_type->name, value_type->name))) &&
         !(expected_type->kind == TYPE_KIND_ENUM && is_integer_kind(value_type->kind)) &&
-        !(is_integer_kind(expected_type->kind) && value_type->kind == TYPE_KIND_STRUCT) &&
         !(value_type->kind == TYPE_KIND_NIL &&
           (expected_type->kind == TYPE_KIND_POINTER || expected_type->kind == TYPE_KIND_ERROR));
 }
