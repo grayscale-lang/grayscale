@@ -166,6 +166,10 @@ typedef struct {
 
 /* TCP client */
 GraySocket gray_net_dial(GrayArena *arena, GrayString host, int64_t port);
+/* Internal HTTP transport. Deadlines use monotonic milliseconds. */
+GraySocket gray_net_dial_until(GrayString host, int64_t port, int64_t deadline);
+int64_t gray_net_send_until(GraySocket sock, GrayString data, int64_t deadline);
+GrayString gray_net_recv_until(GrayArena *arena, GraySocket sock, int64_t maximum_bytes, int *error_number, int64_t deadline);
 void gray_net_close(GraySocket sock);
 
 /* Members of a Socket or Listener value, read by generated code. */

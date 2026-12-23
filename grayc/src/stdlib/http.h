@@ -11,10 +11,34 @@
 #define GRAY_HTTP_H
 
 #define GRAY_HTTP_DEFAULT_RESPONSE_BYTES 1048576
+#define GRAY_HTTP_DEFAULT_TIMEOUT_MS 10000
+#define GRAY_HTTP_DEFAULT_REDIRECTS 10
 
 #include "../runtime/runtime.h"
 #include "../runtime/map.h"
 #include "io.h"
+
+/*@man HttpClient
+ *@module http
+ *@group Types
+ *@kind type
+ *@field timeout_ms i64
+ *@field max_response_bytes i64
+ *@field follow_redirects bool
+ *@field max_redirects i64
+ *@field headers map[string:string]
+ *@desc Reusable request settings. HttpClient{} defaults to a 10000 ms total timeout, a 1048576 byte response limit, redirects disabled, a maximum of 10 redirects, and empty headers.
+ *@example
+ *   mut client = HttpClient{timeout_ms: 5000, headers: {"Accept": "application/json"}}
+ *@end
+ */
+typedef struct {
+    int64_t timeout_ms;
+    int64_t max_response_bytes;
+    bool follow_redirects;
+    int64_t max_redirects;
+    GrayMap headers;
+} GrayHttpClient;
 
 /*@man HttpStream
  *@module http
@@ -197,6 +221,23 @@ GrayHttpResponse gray_http_patch(GrayArena *arena, GrayString url, GrayString bo
 
 /* _result variants */
 typedef struct { GrayHttpResponse v0; GrayError *v1; } GrayResult_http;
+
+/*@man request
+ *@module http
+ *@group Requests
+ *@sig request(client HttpClient, method string, url string, body string = "") -> (HttpResponse, Error)
+ *@desc Send an HTTP request with a method token and optional body. One timeout covers DNS, connection, redirects and the response. A nonpositive timeout, negative limit or malformed method returns InvalidInput. The response limit includes headers and framing. Zero removes the explicit byte limit. Exceeding the byte or redirect limit returns OutOfRange. The deadline returns Timeout. Set follow_redirects to true to follow 301, 302, 303, 307 and 308. Client headers are dropped when the origin changes.
+ *@example
+ *   import @http
+ *   fn main() {
+ *       client = HttpClient{timeout_ms: 5000, headers: {"Accept": "application/json"}}
+ *       resp, err = http.request(client, "GET", "http://127.0.0.1:8080/users")
+ *       if err == nil { println(resp.body) }
+ *   }
+ *@end
+ */
+GrayResult_http gray_http_request_result(GrayArena *arena, GrayHttpClient client, GrayString method,
+                                         GrayString url, GrayString body);
 
 GrayResult_http gray_http_get_result(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes);
 GrayResult_http gray_http_post_result(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers, int64_t max_response_bytes);

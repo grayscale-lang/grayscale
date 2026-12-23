@@ -349,6 +349,7 @@ fn stdlib_c_table() -> [StdlibC] {
         StdlibC{module: "net", name: "close", c_name: "gray_net_close", takes_arena: false, pointer_params: {}, defaults: {""}},
         StdlibC{module: "net", name: "set_timeout", c_name: "gray_net_set_timeout", takes_arena: false, pointer_params: {}, defaults: {"", ""}},
         StdlibC{module: "net", name: "resolve", c_name: "gray_net_resolve_result", takes_arena: true, pointer_params: {}, defaults: {""}},
+        StdlibC{module: "http", name: "request", c_name: "gray_http_request_result", takes_arena: true, pointer_params: {}, defaults: {"", "", "", "gray_string_lit(\"\")"}},
         StdlibC{module: "http", name: "close", c_name: "gray_http_close", takes_arena: false, pointer_params: {}, defaults: {""}},
         StdlibC{module: "http", name: "get_stream", c_name: "gray_http_get_stream_result", takes_arena: true, pointer_params: {1}, defaults: {"", "NULL"}},
         StdlibC{module: "http", name: "read", c_name: "gray_http_read_result", takes_arena: true, pointer_params: {}, defaults: {"", ""}},

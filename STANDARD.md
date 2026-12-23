@@ -4292,6 +4292,32 @@ A request with a body sends `Content-Type: application/x-www-form-urlencoded` on
 
 A failed request returns an Error with a fixed message and a specific code: `Unsupported` for an `https://` URL or an IPv6 address literal, `InvalidInput` for a malformed URL, the system's code for a failed connection (for example `ConnectionRefused`), `ParseFailure` for a response that is not HTTP, and `Timeout` when the 10 second read timeout elapses.
 
+#### Reusable HTTP clients
+
+`http.request(client HttpClient, method string, url string, body string = "") -> (HttpResponse, Error)` sends a buffered request with the supplied settings. The method must be a nonempty HTTP token. Custom methods such as `PROPFIND` are allowed. A malformed method or invalid configuration returns `InvalidInput`.
+
+`HttpClient{}` uses the following defaults. A literal can override any subset of the fields.
+
+| Field | Type | Default | Behavior |
+|-------|------|---------|----------|
+| `timeout_ms` | `i64` | `10000` | One positive time budget in milliseconds covers name resolution, connecting, sending, redirects and reading the response. Expiry returns `Timeout`. |
+| `max_response_bytes` | `i64` | `1048576` | The same byte limit as `http.get`, including headers and framing. Zero removes the explicit limit. Negative values are invalid. |
+| `follow_redirects` | `bool` | `false` | Return the redirect response unless enabled. |
+| `max_redirects` | `i64` | `10` | Maximum number of redirects to follow. Negative values are invalid. Exceeding the limit returns `OutOfRange`. |
+| `headers` | `map[string:string]` | `{:}` | Headers for requests made with this client. |
+
+When enabled, redirects follow relative or absolute `Location` values. Statuses 301, 302 and 303 drop the body and use GET unless the method is HEAD. Statuses 307 and 308 preserve the method and body. A change of host or effective port drops all client headers for the rest of the redirect chain, including custom authentication headers. HTTPS remains unsupported.
+
+```gray
+import @http
+
+fn main() {
+    client = HttpClient{timeout_ms: 5000, headers: {"Accept": "application/json"}}
+    resp, err = http.request(client, "GET", "http://127.0.0.1:8080/users")
+    if err == nil { println(resp.body) }
+}
+```
+
 #### Streaming HTTP responses
 
 | Function | Signature |

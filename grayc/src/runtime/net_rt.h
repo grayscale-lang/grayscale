@@ -14,6 +14,7 @@
 #define GRAY_NET_RT_H
 
 #include "platform_rt.h"
+#include <errno.h>
 
 #if GRAY_RUNTIME_WINDOWS
 
@@ -73,6 +74,7 @@ static inline void gray_net_startup(void) {
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -131,5 +133,63 @@ static inline void gray_sock_suppress_sigpipe(int file_descriptor) {
 #endif
 
 #endif
+
+/* Deadline-bound client sockets stay nonblocking. Wait only for the
+ * remaining budget and translate Winsock's pending-operation errors. */
+static inline bool gray_sock_nonblocking(int fd) {
+#if GRAY_RUNTIME_WINDOWS
+    u_long enabled = 1;
+    return ioctlsocket(fd, FIONBIO, &enabled) == 0;
+#else
+    int flags = fcntl(fd, F_GETFL, 0);
+    return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+#endif
+}
+
+static inline int gray_sock_io_error(void) {
+#if GRAY_RUNTIME_WINDOWS
+    switch (WSAGetLastError()) {
+        case WSAEWOULDBLOCK: return EAGAIN;
+        case WSAEINPROGRESS: return EINPROGRESS;
+        case WSAETIMEDOUT: return ETIMEDOUT;
+        case WSAECONNREFUSED: return ECONNREFUSED;
+        case WSAECONNRESET: return ECONNRESET;
+        case WSAEINTR: return EINTR;
+        default: return EIO;
+    }
+#else
+    return errno;
+#endif
+}
+
+static inline int gray_sock_wait(int fd, bool writing, int ms) {
+#if GRAY_RUNTIME_WINDOWS
+    fd_set ready, errors;
+    FD_ZERO(&ready);
+    FD_ZERO(&errors);
+    FD_SET((SOCKET)fd, &ready);
+    FD_SET((SOCKET)fd, &errors);
+    struct timeval timeout = {ms / 1000, (ms % 1000) * 1000};
+    int result = select(0, writing ? NULL : &ready, writing ? &ready : NULL, &errors, &timeout);
+    if (result < 0) errno = gray_sock_io_error();
+    return result;
+#else
+    struct pollfd item = {fd, writing ? POLLOUT : POLLIN, 0};
+    return poll(&item, 1, ms);
+#endif
+}
+
+static inline int gray_sock_connect_error(int fd) {
+    int error = 0;
+    gray_socklen_t size = sizeof(error);
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (void *)&error, &size) != 0) return gray_sock_io_error();
+#if GRAY_RUNTIME_WINDOWS
+    if (error) {
+        WSASetLastError(error);
+        return gray_sock_io_error();
+    }
+#endif
+    return error;
+}
 
 #endif

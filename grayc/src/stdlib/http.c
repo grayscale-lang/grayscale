@@ -18,7 +18,6 @@
 #include <stdlib.h>
 
 #define GRAY_HTTP_DEFAULT_PORT    80
-#define GRAY_HTTP_TIMEOUT_MILLISECONDS      10000
 #define GRAY_HTTP_URL_BUFFER_SIZE         4096
 #define GRAY_HTTP_HOST_BUFFER_SIZE        256
 #define GRAY_HTTP_PATH_BUFFER_SIZE        2048
@@ -127,6 +126,7 @@ typedef struct {
     char *data;
     int32_t total;
     int32_t limit;
+    int64_t deadline;
     size_t capacity;
     bool allocation_failed;
     int receive_error;
@@ -148,8 +148,8 @@ static int32_t read_response_part(ResponseReader *reader, int32_t offset, int64_
         int remaining = reader->limit - reader->total;
         int capacity = remaining > GRAY_HTTP_READ_SIZE ? GRAY_HTTP_READ_SIZE : remaining;
         gray_arena_reset(reader->scratch);
-        GrayString part = gray_net_recv_status(reader->scratch, reader->sock, capacity ? capacity : 1,
-                                               &reader->receive_error);
+        GrayString part = gray_net_recv_until(reader->scratch, reader->sock, capacity ? capacity : 1,
+                                               &reader->receive_error, reader->deadline);
         if (!part.len) return -1;
         if (!remaining) {
             reader->over_limit = true;
@@ -410,7 +410,7 @@ static bool header_is_valid(GrayString name, GrayString value) {
     if (name.len == 0) return false;
     for (int32_t i = 0; i < name.len; i++) {
         unsigned char character = (unsigned char)name.data[i];
-        if (!character || (!isalnum(character) && !strchr("!#$%&'*+-.^_`|~", character))) return false;
+        if (!character || character >= 128 || (!isalnum(character) && !strchr("!#$%&'*+-.^_`|~", character))) return false;
     }
     for (int32_t i = 0; i < value.len; i++) {
         if (value.data[i] == '\r' || value.data[i] == '\n' || value.data[i] == '\0') return false;
@@ -431,7 +431,7 @@ static GrayHttpResponse request_failure(GrayArena *arena, GrayHttpResponse failu
 static GrayHttpResponse request_response(GrayArena *arena, const char *method,
                                   GrayString url, GrayString body, GrayMap *custom_headers,
                                   int64_t max_response_bytes, int64_t *error_code,
-                                  ResponseReader *stream, int32_t *body_start) {
+                                  ResponseReader *stream, int32_t *body_start, int64_t deadline) {
     GrayHttpResponse error_response;
     error_response.status = 0;
     error_response.body = (GrayString){"", 0};
@@ -488,13 +488,14 @@ static GrayHttpResponse request_response(GrayArena *arena, const char *method,
 
     /* Connect */
     GrayString host_text = gray_string_new(arena, host, (int32_t)strlen(host));
-    GraySocket sock = gray_net_dial(arena, host_text, port);
+    GraySocket sock = deadline ? gray_net_dial_until(host_text, port, deadline) : gray_net_dial(arena, host_text, port);
     if (sock.id == 0) {
+        if (deadline && errno == ETIMEDOUT)
+            return request_failure(arena, error_response, error_code, GRAY_ERR_Timeout, "request timed out");
         return request_failure(arena, error_response, error_code, gray_errno_code(errno), "connection failed");
     }
 
-    /* Set 10s timeout */
-    gray_net_set_timeout(sock, GRAY_HTTP_TIMEOUT_MILLISECONDS);
+    if (!deadline) gray_net_set_timeout(sock, GRAY_HTTP_DEFAULT_TIMEOUT_MS);
 
     /* The Host header carries the port unless it is the default one. */
     char host_header[GRAY_HTTP_HOST_BUFFER_SIZE + 8];
@@ -563,12 +564,12 @@ static GrayHttpResponse request_response(GrayArena *arena, const char *method,
     }
 
     GrayString header_text = {header, (int32_t)header_length};
-    bool sent = gray_net_send(sock, header_text) >= 0;
+    bool sent = gray_net_send_until(sock, header_text, deadline) >= 0;
     if (sent && body.data && body.len > 0) {
-        sent = gray_net_send(sock, body) >= 0;
+        sent = gray_net_send_until(sock, body, deadline) >= 0;
     }
     if (!sent) {
-        int64_t code = gray_errno_code(errno);
+        int64_t code = deadline && errno == ETIMEDOUT ? GRAY_ERR_Timeout : gray_errno_code(errno);
         gray_net_close(sock);
         return request_failure(arena, error_response, error_code, code, "request send failed");
     }
@@ -583,7 +584,7 @@ static GrayHttpResponse request_response(GrayArena *arena, const char *method,
         return request_failure(arena, error_response, error_code, GRAY_ERR_Unavailable, "out of memory");
     }
     ResponseReader reader = {.sock = sock, .scratch = gray_arena_create(16384), .data = response_buffer,
-                             .limit = limit, .capacity = initial};
+                             .limit = limit, .capacity = initial, .deadline = deadline};
     const char *response_failure;
     GrayHttpResponse result = parse_response(arena, &reader, strcmp(method, "HEAD") == 0, body_start, &response_failure);
     if (stream && result.status && !response_failure && !reader.receive_error &&
@@ -598,7 +599,6 @@ static GrayHttpResponse request_response(GrayArena *arena, const char *method,
 
     int receive_error = reader.receive_error;
     if (receive_error != 0) {
-        /* The socket is blocking, so this is the 10 s timeout elapsing. */
         if (receive_error == EAGAIN || receive_error == EWOULDBLOCK || receive_error == ETIMEDOUT)
             return request_failure(arena, error_response, error_code, GRAY_ERR_Timeout, "request timed out");
         return request_failure(arena, error_response, error_code, gray_errno_code(receive_error), "receive failed");
@@ -623,7 +623,7 @@ static GrayHttpResponse request_response(GrayArena *arena, const char *method,
 
 static GrayHttpResponse do_request(GrayArena *arena, const char *method, GrayString url, GrayString body,
                                    GrayMap *headers, int64_t limit, int64_t *error_code) {
-    return request_response(arena, method, url, body, headers, limit, error_code, NULL, NULL);
+    return request_response(arena, method, url, body, headers, limit, error_code, NULL, NULL, 0);
 }
 
 GrayHttpResponse gray_http_get(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes) {
@@ -812,7 +812,7 @@ GrayResult_http_stream gray_http_get_stream_result(GrayArena *arena, GrayString 
     s->arena = gray_arena_create(16384);
     int64_t code = GRAY_ERR_Unknown;
     s->response = request_response(s->arena, "GET", url, (GrayString){"", 0}, headers,
-                                  GRAY_HTTP_DEFAULT_RESPONSE_BYTES, &code, &s->reader, &s->offset);
+                                  GRAY_HTTP_DEFAULT_RESPONSE_BYTES, &code, &s->reader, &s->offset, 0);
     if (!s->response.status) {
         GrayString detail = gray_string_new(arena, s->response.body.data, s->response.body.len);
         destroy_stream(s);
@@ -926,4 +926,121 @@ GrayResult_string gray_http_read_result(GrayArena *arena, GrayHttpStream stream,
         return stream_error(arena, GRAY_ERR_Timeout, "request timed out");
     if (error) return stream_error(arena, gray_errno_code(error), "receive failed");
     return stream_error(arena, GRAY_ERR_ParseFailure, "malformed or incomplete HTTP body");
+}
+
+/* Resolve Location against the preceding URL. Keep the query out of dot
+ * segment removal and compare parsed authorities, including default ports. */
+static const char *redirect_url(const char *base, GrayString location, char *next,
+                                bool *same_origin, int64_t *code) {
+    *code = GRAY_ERR_InvalidInput;
+    if (location.len >= GRAY_HTTP_URL_BUFFER_SIZE || memchr(location.data, 0, (size_t)location.len))
+        return "invalid redirect location";
+    char target[GRAY_HTTP_URL_BUFFER_SIZE];
+    gray_cstr(location, target, sizeof(target));
+    target[strcspn(target, "#")] = 0;
+    char host[GRAY_HTTP_HOST_BUFFER_SIZE], path[GRAY_HTTP_PATH_BUFFER_SIZE];
+    int port;
+    const char *failure = parse_url(base, host, sizeof(host), &port, path, sizeof(path), code);
+    if (failure) return failure;
+
+    char absolute[GRAY_HTTP_URL_BUFFER_SIZE];
+    int written;
+    if (starts_with_ignore_case(target, "http://")) {
+        written = snprintf(absolute, sizeof(absolute), "%s", target);
+    } else if (strncmp(target, "//", 2) == 0) {
+        written = snprintf(absolute, sizeof(absolute), "http:%s", target);
+    } else {
+        if (target[strcspn(target, "/?:")] == ':') {
+            *code = GRAY_ERR_Unsupported;
+            return "unsupported redirect scheme";
+        }
+        int origin_length = 7 + (int)strcspn(base + 7, "/?#");
+        if (target[0] == '/') path[0] = 0;
+        else if (target[0]) {
+            path[strcspn(path, "?")] = 0;
+            if (target[0] != '?') strrchr(path, '/')[1] = 0;
+        }
+        written = snprintf(absolute, sizeof(absolute), "%.*s%s%s", origin_length, base, path, target);
+    }
+    if (written < 0 || written >= (int)sizeof(absolute)) return "redirect URL is too long";
+
+    char new_host[GRAY_HTTP_HOST_BUFFER_SIZE];
+    int new_port;
+    failure = parse_url(absolute, new_host, sizeof(new_host), &new_port, path, sizeof(path), code);
+    if (failure) return failure;
+    *same_origin = port == new_port && http_ascii_equal_ignore_case(host, (int32_t)strlen(host), new_host);
+    size_t origin = 7 + strcspn(absolute + 7, "/?#");
+    if (origin + strlen(path) >= GRAY_HTTP_URL_BUFFER_SIZE) return "redirect URL is too long";
+    memcpy(next, absolute, origin);
+    char *out = next + origin;
+    const char *cursor = path;
+    while (*cursor == '/') {
+        const char *segment = ++cursor;
+        cursor += strcspn(cursor, "/?");
+        size_t length = (size_t)(cursor - segment);
+        if ((length == 1 && segment[0] == '.') || (length == 2 && !memcmp(segment, "..", 2))) {
+            if (length == 2) {
+                while (out > next + origin && *--out != '/') {}
+            }
+            if (*cursor != '/') *out++ = '/';
+        } else {
+            *out++ = '/';
+            memcpy(out, segment, length);
+            out += length;
+        }
+    }
+    strcpy(out, cursor);
+    return NULL;
+}
+
+static GrayResult_http client_failure(GrayArena *arena, int64_t code, const char *detail) {
+    GrayHttpResponse empty = {0};
+    empty.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 4,
+                                      GRAY_ELEM_STRING, GRAY_ELEM_STRING);
+    empty.body = gray_string_lit(detail);
+    return http_result(arena, empty, code);
+}
+
+GrayResult_http gray_http_request_result(GrayArena *arena, GrayHttpClient client, GrayString method,
+                                         GrayString url, GrayString body) {
+    int64_t start = (int64_t)(gray_runtime_uptime() * 1000);
+    if (client.timeout_ms <= 0 || client.max_response_bytes < 0 || client.max_redirects < 0)
+        return client_failure(arena, GRAY_ERR_InvalidInput, "invalid HTTP client configuration");
+    if (!header_is_valid(method, gray_string_lit("")))
+        return client_failure(arena, GRAY_ERR_InvalidInput, "invalid HTTP method");
+    if (method.len >= GRAY_HTTP_HEADER_BUFFER_SIZE || url.len >= GRAY_HTTP_URL_BUFFER_SIZE)
+        return client_failure(arena, GRAY_ERR_OutOfRange, "request method or URL too long");
+    int64_t deadline = client.timeout_ms > INT64_MAX - start ? INT64_MAX : start + client.timeout_ms;
+    char verb[GRAY_HTTP_HEADER_BUFFER_SIZE];
+    gray_cstr(method, verb, sizeof(verb));
+    GrayMap *headers = &client.headers;
+    GrayString key = gray_string_lit("Location");
+    char current[GRAY_HTTP_URL_BUFFER_SIZE], next[GRAY_HTTP_URL_BUFFER_SIZE];
+    for (int64_t redirects = 0; ; redirects++) {
+        int64_t code = GRAY_ERR_Unknown;
+        GrayHttpResponse response = request_response(arena, verb, url, body, headers, client.max_response_bytes,
+                                                     &code, NULL, NULL, deadline);
+        if ((int64_t)(gray_runtime_uptime() * 1000) >= deadline)
+            return client_failure(arena, GRAY_ERR_Timeout, "request timed out");
+        int64_t status = response.status;
+        bool rewrite = status == 301 || status == 302 || status == 303;
+        if (!client.follow_redirects || (!rewrite && status != 307 && status != 308))
+            return http_result(arena, response, code);
+        GrayString *location = gray_map_get(&response.headers, &key);
+        if (!location || !location->len) return http_result(arena, response, code);
+        if (redirects >= client.max_redirects)
+            return client_failure(arena, GRAY_ERR_OutOfRange, "too many HTTP redirects");
+        gray_cstr(url, current, sizeof(current));
+        bool same_origin;
+        const char *failure = redirect_url(current, *location, next, &same_origin, &code);
+        if (failure) return client_failure(arena, code, failure);
+        /* An application can put credentials under any header name. Once a
+         * chain leaves its origin, do not reattach any client headers. */
+        if (!same_origin) headers = NULL;
+        if (rewrite) {
+            if (strcmp(verb, "HEAD") != 0) strcpy(verb, "GET");
+            body = gray_string_lit("");
+        }
+        url = gray_string_lit(next);
+    }
 }

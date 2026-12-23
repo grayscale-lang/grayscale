@@ -57,7 +57,9 @@
     X(GRAY_FALLBACK_ATOMIC_UPDATE) \
     X(GRAY_FMT_H) \
     X(GRAY_GENERATED_C) \
+    X(GRAY_HTTP_DEFAULT_REDIRECTS) \
     X(GRAY_HTTP_DEFAULT_RESPONSE_BYTES) \
+    X(GRAY_HTTP_DEFAULT_TIMEOUT_MS) \
     X(GRAY_HTTP_H) \
     X(GRAY_I128_ZERO) \
     X(GRAY_I256_ZERO) \
@@ -129,6 +131,7 @@
     X(GrayError) \
     X(GrayFmtOut) \
     X(GrayFunctionSignatureEntry) \
+    X(GrayHttpClient) \
     X(GrayHttpResponse) \
     X(GrayHttpStream) \
     X(GrayIoFileInfo) \
@@ -584,6 +587,7 @@
     X(gray_http_put) \
     X(gray_http_put_result) \
     X(gray_http_read_result) \
+    X(gray_http_request_result) \
     X(gray_http_stream_headers_copy) \
     X(gray_i128) \
     X(gray_i128_abs_checked) \
@@ -840,16 +844,19 @@
     X(gray_net_detach) \
     X(gray_net_dial) \
     X(gray_net_dial_result) \
+    X(gray_net_dial_until) \
     X(gray_net_listen) \
     X(gray_net_listen_result) \
     X(gray_net_receive_line_result) \
     X(gray_net_recv) \
     X(gray_net_recv_result) \
     X(gray_net_recv_status) \
+    X(gray_net_recv_until) \
     X(gray_net_resolve) \
     X(gray_net_resolve_result) \
     X(gray_net_send) \
     X(gray_net_send_result) \
+    X(gray_net_send_until) \
     X(gray_net_set_timeout) \
     X(gray_net_startup) \
     X(gray_os_arch) \
@@ -976,11 +983,15 @@
     X(gray_sized_neg_check) \
     X(gray_sized_sub_check) \
     X(gray_sock_close) \
+    X(gray_sock_connect_error) \
     X(gray_sock_interrupt) \
+    X(gray_sock_io_error) \
+    X(gray_sock_nonblocking) \
     X(gray_sock_set_errno) \
     X(gray_sock_suppress_sigpipe) \
     X(gray_sock_timeout_arg) \
     X(gray_sock_timeout_value) \
+    X(gray_sock_wait) \
     X(gray_socklen_t) \
     X(gray_spin_lock) \
     X(gray_spin_trylock) \

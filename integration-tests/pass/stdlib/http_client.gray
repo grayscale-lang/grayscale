@@ -1,0 +1,141 @@
+import @http, @net, @threads, @strings
+
+const URL string = "http://127.0.0.1:47364/api/start"
+const OK string = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+const MOVED string = "HTTP/1.1 302 Found\r\nContent-Length: 0\r\nLocation: ../end?q=1\r\n\r\n"
+
+fn serve(listener Listener, reply string, expected string, token string) {
+    conn, _ = net.accept(listener)
+    net.set_timeout(conn, 2000)
+    mut request string = ""
+    loop {
+        part, err = net.receive(conn, 8192)
+        assert(err == nil)
+        request += part
+        if strings.contains(request, "\r\n\r\n") {
+            if !strings.contains(request, "Content-Length: 4\r\n") || strings.ends_with(request, "data") { break }
+        }
+    }
+    assert(strings.starts_with(request, expected), request)
+    if token == "" {
+        assert(!strings.contains(request, "Authorization:") && !strings.contains(request, "X-Token:"))
+    } otherwise {
+        assert(strings.contains(request, "Authorization: " + token))
+    }
+    mut _, _ = net.send(conn, reply)
+    net.close(conn)
+}
+
+fn slow(listener Listener) {
+    conn, _ = net.accept(listener)
+    mut _, _ = net.receive(conn, 8192)
+    sleep_ms(120)
+    mut _, _ = net.send(conn, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\no")
+    sleep_ms(120)
+    mut _, _ = net.send(conn, "k")
+    net.close(conn)
+}
+
+fn slow_redirect(listener Listener) {
+    conn, _ = net.accept(listener)
+    mut _, _ = net.receive(conn, 8192)
+    sleep_ms(120)
+    mut _, _ = net.send(conn, MOVED)
+    net.close(conn)
+    last, _ = net.accept(listener)
+    mut _, _ = net.receive(last, 8192)
+    sleep_ms(120)
+    mut _, _ = net.send(last, OK)
+    net.close(last)
+}
+
+fn configured() -> HttpClient {
+    mut c = http.HttpClient{headers: {:}}
+    c.headers["Authorization"] = "first"
+    return c
+}
+
+fn invalid(client HttpClient, verb string) {
+    mut _, err = http.request(client, verb, URL)
+    assert(err != nil && err.code == .InvalidInput)
+}
+
+unsafe fn main() {
+    mut a = HttpClient{}
+    assert(a.timeout_ms == 10000 && a.max_response_bytes == 1048576)
+    assert(!a.follow_redirects && a.max_redirects == 10 && len(a.headers) == 0)
+    a = configured()
+    mut b = HttpClient{follow_redirects: true, headers: {"Authorization": "second", "X-Token": "secret"}}
+    invalid(a, "")
+    invalid(a, "GET\r\n")
+    invalid(b, "BAD METHOD")
+    invalid(a, "A\0B")
+    invalid(HttpClient{timeout_ms: 0}, "GET")
+    invalid(HttpClient{max_redirects: -1}, "GET")
+    invalid(HttpClient{max_response_bytes: -1}, "GET")
+
+    listener, bind_err = net.listen(47364, "127.0.0.1")
+    assert(bind_err == nil)
+    defer net.close(listener)
+    other, other_err = net.listen(47365, "127.0.0.1")
+    assert(other_err == nil)
+    defer net.close(other)
+
+    worker = threads.spawn_arg(()serve, listener, MOVED, "OPTIONS /api/start ", "first")
+    original, err = http.request(a, "OPTIONS", URL)
+    assert(err == nil && original.status == 302)
+    threads.join(worker)
+
+    // A relative 302 rewrites POST to GET, retaining same-origin headers.
+    next = threads.spawn_arg(()follow, listener)
+    final, redirect_err = http.request(b, "POST", URL, "data")
+    assert(redirect_err == nil && final.body == "ok")
+    threads.join(next)
+
+    cross = "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:47365/new\r\nContent-Length: 0\r\n\r\n"
+    first = threads.spawn_arg(()serve, listener, cross, "PROPFIND /api/start ", "second")
+    second = threads.spawn_arg(()serve, other, OK, "PROPFIND /new ", "")
+    redirected, cross_err = http.request(b, "PROPFIND", URL, "data")
+    assert(cross_err == nil && redirected.body == "ok")
+    threads.join(first)
+    threads.join(second)
+
+    b.max_redirects = 0
+    limited = threads.spawn_arg(()serve, listener, MOVED, "GET ", "second")
+    mut _, too_many = http.request(b, "GET", URL)
+    assert(too_many.code == .OutOfRange)
+    threads.join(limited)
+
+    a.max_response_bytes = len(OK)
+    exact = threads.spawn_arg(()serve, listener, OK, "GET ", "first")
+    whole, exact_err = http.request(a, "GET", URL)
+    assert(exact_err == nil && whole.body == "ok")
+    threads.join(exact)
+    a.max_response_bytes -= 1
+    small = threads.spawn_arg(()serve, listener, OK, "GET ", "first")
+    mut _, too_large = http.request(a, "GET", URL)
+    assert(too_large.code == .OutOfRange)
+    threads.join(small)
+
+    a.max_response_bytes = 0
+    unlimited = threads.spawn_arg(()serve, listener, OK, "GET ", "first")
+    unbounded, unlimited_err = http.request(a, "GET", URL)
+    assert(unlimited_err == nil && unbounded.body == "ok")
+    threads.join(unlimited)
+
+    delayed = threads.spawn_arg(()slow, listener)
+    mut _, timeout = http.request(HttpClient{timeout_ms: 180}, "GET", URL)
+    assert(timeout != nil && timeout.code == .Timeout)
+    threads.join(delayed)
+    chained = threads.spawn_arg(()slow_redirect, listener)
+    short = HttpClient{timeout_ms: 180, follow_redirects: true}
+    mut _, timed_out = http.request(short, "GET", URL)
+    assert(timed_out != nil && timed_out.code == .Timeout)
+    threads.join(chained)
+    println("[PASS] HTTP client configuration, redirects and deadline")
+}
+
+fn follow(listener Listener) {
+    serve(listener, MOVED, "POST /api/start ", "second")
+    serve(listener, OK, "GET /end?q=1 ", "second")
+}

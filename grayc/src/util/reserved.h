@@ -169,7 +169,7 @@ static const char *const gray_reserved_stdlib_struct_names[] = {
     "ExecResult",
     "FileInfo",
     "HttpRequest",
-    "HttpResponse", "HttpStream",
+    "HttpClient", "HttpResponse", "HttpStream",
     "Listener",
     "Mutex",
     "Router",

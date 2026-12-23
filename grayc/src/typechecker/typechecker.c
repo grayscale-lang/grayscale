@@ -3965,6 +3965,7 @@ static const StdlibFunctionMetadata stdlib_function_metadata[] = {
     {"fmt", "printfln",      2, 2, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_STRING}}, "void"},
     {"fmt", "sprintf",       2, 2, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_STRING}}, "string"},
     /* http */
+    {"http", "request", 3, 4, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_STRING}, {3, EXPECTED_ARGUMENT_STRING}}, "HttpResponse"},
     {"http", "close", 1, 1, false, FALLIBLE_TYPE_NONE, 0, {{0}}, "void"},
     {"http", "get_stream", 1, 2, true, FALLIBLE_TYPE_STRUCT_HTTP_STREAM, 2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING_MAP}}, "HttpStream"},
     {"http", "read", 2, 2, true, FALLIBLE_TYPE_STRING, 1, {{1, EXPECTED_ARGUMENT_I64}}, "string"},
@@ -4875,6 +4876,7 @@ static const struct { const char *type; const char *module_name; } stdlib_opaque
         {"Database",     "sqlite"},
         {"Router",       "server"},
         {"HttpRequest",  "server"},
+        {"HttpClient", "http"},
         {"HttpStream", "http"},
         {"HttpResponse", "http"},
         {"HttpResponse", "server"},
@@ -8643,12 +8645,14 @@ static GrayType *resolve_stdlib_call(TypeChecker *checker, AstNode *node, const 
                 "func(^HttpRequest,^HttpResponse)");
         }
     } else if (strcmp(module_name, "http") == 0 && node->data.call.argument_count > 0 &&
-               (strcmp(member_function_name, "read") == 0 || strcmp(member_function_name, "close") == 0)) {
+               (strcmp(member_function_name, "read") == 0 || strcmp(member_function_name, "close") == 0 ||
+                strcmp(member_function_name, "request") == 0)) {
+        const char *expected = strcmp(member_function_name, "request") == 0 ? "HttpClient" : "HttpStream";
         AstNode *argument = node->data.call.arguments[0];
         GrayType *type = resolve_expression(checker, argument);
-        if (type->kind != TYPE_KIND_STRUCT || strcmp(type->name, "HttpStream") != 0)
+        if (type->kind != TYPE_KIND_STRUCT || strcmp(type->name, expected) != 0)
             typechecker_error_argument_type(checker, argument, 1, typechecker_format(checker, "http.%s", member_function_name),
-                                            "HttpStream", type_name(type));
+                                            expected, type_name(type));
     } else if (strcmp(module_name, "net") == 0) {
         /* E5026: functions that take a socket/listener as first arg */
         if (strcmp(member_function_name, "send") == 0 || strcmp(member_function_name, "receive") == 0 ||
@@ -13172,7 +13176,7 @@ static GrayType *resolve_struct_value(TypeChecker *checker, AstNode *node) {
      * the name, since `Database` etc. are free for a user struct otherwise. */
     {
         const char *opaque_bare = unqualified_display_name(struct_name);
-        if (is_stdlib_opaque_type_available(checker, opaque_bare)) {
+        if (strcmp(opaque_bare, "HttpClient") != 0 && is_stdlib_opaque_type_available(checker, opaque_bare)) {
             /* The name resolves to the stdlib opaque type unless a user
              * struct/enum shadows it (only possible when the module is not
              * imported — but be defensive). Only a user declaration has a
@@ -22023,6 +22027,14 @@ void typechecker_check(TypeChecker *checker, AstNode *program) {
     }
 
     /* Register stdlib struct types scoped to their module imports */
+    if (program_imports_module(checker, "http")) {
+        static const char *names[] = {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"};
+        GrayType **types = arena_allocate(checker->arena, 5 * sizeof(*types));
+        types[0] = types[1] = types[3] = &TYPE_I64;
+        types[2] = &TYPE_BOOL;
+        types[4] = type_from_name("map[string:string]");
+        register_struct(checker, "HttpClient", "HttpClient", names, types, 5);
+    }
     if (program_imports_module(checker, "server") || program_imports_module(checker, "http")) {
         const char **field_names = arena_allocate(checker->arena, sizeof(const char *) * 3);
         GrayType **field_types = arena_allocate(checker->arena, sizeof(GrayType *) * 3);

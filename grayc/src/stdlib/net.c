@@ -9,6 +9,7 @@
  */
 
 #include "net.h"
+#include <time.h>
 #include <string.h>
 #include <stdio.h>
 #include "../runtime/net_rt.h"
@@ -201,6 +202,115 @@ static void net_host_cstring(GrayString host, char *buffer, size_t buffer_size) 
     gray_cstr(host, buffer, buffer_size);
 }
 
+static int wait_until(int fd, bool writing, int64_t deadline) {
+    for (;;) {
+        int64_t left = deadline - (int64_t)(gray_runtime_uptime() * 1000);
+        if (left <= 0) return ETIMEDOUT;
+        int ready = gray_sock_wait(fd, writing, left > INT32_MAX ? INT32_MAX : (int)left);
+        if (ready > 0) return 0;
+        if (ready < 0 && errno != EINTR) return errno;
+    }
+}
+
+/* getaddrinfo has no portable timeout. A late lookup owns its input and
+ * frees its own result. It never opens a socket or touches caller memory. */
+typedef struct {
+    pthread_mutex_t lock;
+    pthread_cond_t ready;
+    bool done, abandoned;
+    char host[GRAY_NET_HOST_BUFFER_SIZE];
+    struct sockaddr_in address;
+    int error;
+} TimedLookup;
+
+static void lookup_free(TimedLookup *job) {
+    pthread_cond_destroy(&job->ready);
+    pthread_mutex_destroy(&job->lock);
+    free(job);
+}
+
+static void *lookup_host(void *context) {
+    TimedLookup *job = context;
+    struct addrinfo hints = {0}, *addresses = NULL;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(job->host, NULL, &hints, &addresses) == 0) {
+        memcpy(&job->address, addresses->ai_addr, sizeof(job->address));
+        freeaddrinfo(addresses);
+    } else job->error = ENOENT;
+    pthread_mutex_lock(&job->lock);
+    bool abandoned = job->abandoned;
+    job->done = true;
+    pthread_cond_signal(&job->ready);
+    pthread_mutex_unlock(&job->lock);
+    if (abandoned) lookup_free(job);
+    return NULL;
+}
+
+static int resolve_until(GrayString host, int64_t deadline, struct sockaddr_in *address) {
+    char name[GRAY_NET_HOST_BUFFER_SIZE];
+    net_host_cstring(host, name, sizeof(name));
+    address->sin_family = AF_INET;
+    if (inet_pton(AF_INET, name, &address->sin_addr) == 1) return 0;
+    TimedLookup *job = calloc(1, sizeof(*job));
+    if (!job) return ENOMEM;
+    strcpy(job->host, name);
+    int error = pthread_mutex_init(&job->lock, NULL);
+    if (error) { free(job); return error; }
+    error = pthread_cond_init(&job->ready, NULL);
+    if (error) { pthread_mutex_destroy(&job->lock); free(job); return error; }
+    pthread_t worker;
+    error = pthread_create(&worker, NULL, lookup_host, job);
+    if (error) { lookup_free(job); return error; }
+    pthread_detach(worker);
+    pthread_mutex_lock(&job->lock);
+    while (!job->done) {
+        int64_t left = deadline - (int64_t)(gray_runtime_uptime() * 1000);
+        if (left <= 0) { error = ETIMEDOUT; break; }
+        if (left > 1000) left = 1000;
+        /* pthread_cond_timedwait uses an absolute wall-clock time. Keep
+         * the budget on the monotonic runtime clock across wakeups. */
+        struct timespec wake;
+        clock_gettime(CLOCK_REALTIME, &wake);
+        wake.tv_nsec += (long)left * 1000000;
+        wake.tv_sec += wake.tv_nsec / 1000000000;
+        wake.tv_nsec %= 1000000000;
+        error = pthread_cond_timedwait(&job->ready, &job->lock, &wake);
+        if (error && error != ETIMEDOUT) break;
+    }
+    bool done = job->done;
+    if (done) {
+        *address = job->address;
+        error = job->error;
+    } else job->abandoned = true;
+    pthread_mutex_unlock(&job->lock);
+    if (done) lookup_free(job);
+    return error;
+}
+
+GraySocket gray_net_dial_until(GrayString host, int64_t port, int64_t deadline) {
+    gray_net_startup();
+    struct sockaddr_in address = {0};
+    int error = resolve_until(host, deadline, &address);
+    if (!error && (int64_t)(gray_runtime_uptime() * 1000) >= deadline) error = ETIMEDOUT;
+    if (error) { errno = error; return (GraySocket){0}; }
+    address.sin_port = htons((uint16_t)port);
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { errno = gray_sock_io_error(); return (GraySocket){0}; }
+    if (!gray_sock_nonblocking(fd)) error = gray_sock_io_error();
+    else if (connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
+        error = gray_sock_io_error();
+        if (error == EINPROGRESS || error == EAGAIN || error == EWOULDBLOCK) {
+            error = wait_until(fd, true, deadline);
+            if (!error) error = gray_sock_connect_error(fd);
+        }
+    }
+    if (!error) return net_register(fd);
+    gray_sock_close(fd);
+    errno = error;
+    return (GraySocket){0};
+}
+
 GraySocket gray_net_dial(GrayArena *arena, GrayString host, int64_t port) {
     (void)arena;
     gray_net_startup();
@@ -265,31 +375,39 @@ void gray_net_close(GraySocket sock) {
 
 /* Writes all of data, looping over short writes. Returns 0 on success, else
  * the system error or GRAY_NET_HANDLE_CLOSED; *written holds the bytes sent. */
-static int net_send_all(GraySocket sock, GrayString data, int64_t *written) {
+static int net_send_all(GraySocket sock, GrayString data, int64_t *written, int64_t deadline) {
     *written = 0;
     int file_descriptor;
     if (!net_acquire(sock, &file_descriptor)) return GRAY_NET_HANDLE_CLOSED;
     int error_number = data.data ? 0 : EINVAL;
     gray_sock_suppress_sigpipe(file_descriptor);
     while (!error_number && *written < data.len) {
+        if (deadline && (error_number = wait_until(file_descriptor, true, deadline)) != 0) break;
         int64_t sent = (int64_t)send(file_descriptor, data.data + *written, (int)(data.len - *written), GRAY_SEND_FLAGS);
         if (sent >= 0) *written += sent;
-        else if (errno != EINTR) error_number = errno;
+        else {
+            int failure = deadline ? gray_sock_io_error() : errno;
+            if (failure != EINTR && !(deadline && (failure == EAGAIN || failure == EWOULDBLOCK))) error_number = failure;
+        }
     }
     if (net_release(sock) && error_number) error_number = GRAY_NET_HANDLE_CLOSED;
     return error_number;
 }
 
 int64_t gray_net_send(GraySocket sock, GrayString data) {
+    return gray_net_send_until(sock, data, 0);
+}
+
+int64_t gray_net_send_until(GraySocket sock, GrayString data, int64_t deadline) {
     int64_t written;
-    int error_number = net_send_all(sock, data, &written);
+    int error_number = net_send_all(sock, data, &written, deadline);
     if (error_number > 0) errno = error_number;
     return error_number ? -1 : written;
 }
 
 /* The body of a receive on an acquired socket. */
 static GrayString net_receive(GrayArena *arena, uint64_t id, int file_descriptor, int64_t maximum_bytes,
-                              int *error_number) {
+                              int *error_number, int64_t deadline) {
     if (maximum_bytes <= 0) return (GrayString){"", 0};
 
     int32_t pending_length;
@@ -307,9 +425,14 @@ static GrayString net_receive(GrayArena *arena, uint64_t id, int file_descriptor
     char *buffer = gray_arena_alloc_uninitialized(arena, buffer_size + 1);
 
     int64_t bytes_received;
-    do {
+    for (;;) {
+        if (deadline && (*error_number = wait_until(file_descriptor, false, deadline)) != 0)
+            return (GrayString){"", 0};
         bytes_received = (int64_t)recv(file_descriptor, buffer, (int)buffer_size, 0);
-    } while (bytes_received < 0 && errno == EINTR);
+        if (bytes_received >= 0) break;
+        if (deadline) errno = gray_sock_io_error();
+        if (errno != EINTR && !(deadline && (errno == EAGAIN || errno == EWOULDBLOCK))) break;
+    }
     if (bytes_received <= 0) {
         if (bytes_received < 0) *error_number = errno;
         return (GrayString){"", 0};
@@ -323,13 +446,17 @@ static GrayString net_receive(GrayArena *arena, uint64_t id, int file_descriptor
  * error that ended the read, GRAY_NET_HANDLE_CLOSED, or 0 when the peer closed
  * cleanly. */
 GrayString gray_net_recv_status(GrayArena *arena, GraySocket sock, int64_t maximum_bytes, int *error_number) {
+    return gray_net_recv_until(arena, sock, maximum_bytes, error_number, 0);
+}
+
+GrayString gray_net_recv_until(GrayArena *arena, GraySocket sock, int64_t maximum_bytes, int *error_number, int64_t deadline) {
     *error_number = 0;
     int file_descriptor;
     if (!net_acquire(sock, &file_descriptor)) {
         *error_number = GRAY_NET_HANDLE_CLOSED;
         return (GrayString){"", 0};
     }
-    GrayString result = net_receive(arena, sock.id, file_descriptor, maximum_bytes, error_number);
+    GrayString result = net_receive(arena, sock.id, file_descriptor, maximum_bytes, error_number, deadline);
     if (net_release(sock) && result.len == 0) *error_number = GRAY_NET_HANDLE_CLOSED;
     return result;
 }
@@ -492,7 +619,7 @@ GrayResult_socket gray_net_accept_result(GrayArena *arena, GraySocket listener) 
 
 GrayResult_i64 gray_net_send_result(GrayArena *arena, GraySocket sock, GrayString data) {
     GrayResult_i64 result;
-    int error_number = net_send_all(sock, data, &result.v0);
+    int error_number = net_send_all(sock, data, &result.v0, 0);
     result.v1 = NULL;
     if (error_number == GRAY_NET_HANDLE_CLOSED) {
         result.v1 = net_closed_error(arena);

@@ -557,6 +557,7 @@ fn c_type(type_name string) -> string {
     if type_name == "FileInfo" { return "GrayIoFileInfo" }
     if type_name == "ExecResult" { return "GrayOsExecResult" }
     if type_name == "HttpRequest" { return "GrayRequest" }
+    if type_name == "HttpClient" { return "GrayHttpClient" }
     if type_name == "HttpStream" { return "GrayHttpStream" }
     if type_name == "HttpResponse" { return "GrayHttpResponse" }
     if type_name == "Thread" { return "GrayThread" }
@@ -1893,6 +1894,7 @@ fn gen_struct_literal(generator ^CodeGen, node ^ast.AstNode) -> string {
     }
     for i in range(0, len(data^.field_names)) {
         given[data^.field_names[i]] = true
+        if data^.name == "HttpClient" && !maps.contains_key(generator^.structs, data^.name) && data^.field_names[i] == "headers" { expect_type(data^.field_values[i], "map[string:string]") }
         if maps.contains_key(generator^.structs, data^.name) {
             for_each declared in generator^.structs[data^.name]^.struct_decl^.struct_fields {
                 if declared.name == data^.field_names[i] { expect_type(data^.field_values[i], declared.type_name) }
@@ -1917,6 +1919,12 @@ fn gen_struct_literal(generator ^CodeGen, node ^ast.AstNode) -> string {
         }
         data^.field_values[i]^.zero_fill_length = saved_fill
         arrays.append(field_inits, ".${data^.field_names[i]} = ${field_value}")
+    }
+    if data^.name == "HttpClient" && !maps.contains_key(generator^.structs, data^.name) {
+        if !maps.contains_key(given, "timeout_ms") { arrays.append(field_inits, ".timeout_ms = GRAY_HTTP_DEFAULT_TIMEOUT_MS") }
+        if !maps.contains_key(given, "max_response_bytes") { arrays.append(field_inits, ".max_response_bytes = GRAY_HTTP_DEFAULT_RESPONSE_BYTES") }
+        if !maps.contains_key(given, "max_redirects") { arrays.append(field_inits, ".max_redirects = GRAY_HTTP_DEFAULT_REDIRECTS") }
+        if !maps.contains_key(given, "headers") { arrays.append(field_inits, ".headers = GRAY_MAP_NEW_OF(gray_default_arena, GrayString, GrayString, 8)") }
     }
     // Declared defaults fill the fields the literal leaves out
     if maps.contains_key(generator^.structs, data^.name) {
@@ -2211,7 +2219,7 @@ fn needs_copy_walk(generator ^CodeGen, written_type string, count_strings bool) 
             return enum_found
         }
         // the stdlib HttpResponse holds a string and a headers map
-        return is_http_response_type(type_name)
+        return is_http_response_type(type_name) || unqualified_type_name(type_name) == "HttpClient"
     }
     if arrays.contains(generator^.copy_walk, type_name) { return false }
     arrays.append(generator^.copy_walk, type_name)
@@ -2246,6 +2254,10 @@ fn value_deep_copy(generator ^CodeGen, written_type string, source string) -> st
     if is_array_type(type_name) { return array_deep_copy(generator, type_name, source) }
     if is_map_type(type_name) { return map_deep_copy(generator, type_name, source) }
     if !maps.contains_key(generator^.structs, type_name) && is_tagged_enum(generator, type_name) { return enum_deep_copy(generator, type_name, source) }
+    if !maps.contains_key(generator^.structs, type_name) && unqualified_type_name(type_name) == "HttpClient" {
+        id = next_id(generator)
+        return "({ GrayHttpClient _client${id} = ${source}; _client${id}.headers = ${value_deep_copy(generator, "map[string:string]", "_client${id}.headers")}; _client${id}; })"
+    }
     if !maps.contains_key(generator^.structs, type_name) && is_http_response_type(type_name) { return http_response_deep_copy(generator, source) }
     return struct_deep_copy(generator, type_name, source)
 }
@@ -2409,7 +2421,7 @@ fn unqualified_type_name(type_name string) -> string {
 // the same name is found in generator^.structs first.
 fn compiler_struct_name(type_name string) -> string {
     bare_name = unqualified_type_name(type_name)
-    if arrays.contains({"SourceLocation", "ExecResult", "FileInfo", "HttpRequest", "HttpResponse", "UUID"}, bare_name) { return bare_name }
+    if arrays.contains({"SourceLocation", "ExecResult", "FileInfo", "HttpRequest", "HttpClient", "HttpResponse", "UUID"}, bare_name) { return bare_name }
     return ""
 }
 
@@ -2433,6 +2445,10 @@ fn compiler_struct_fields(struct_name string) -> ([string], [string]) {
         is "HttpRequest" {
             names = {"method", "path", "body", "query", "headers", "params"}
             field_types = {"string", "string", "string", "map[string:string]", "map[string:string]", "map[string:string]"}
+        }
+        is "HttpClient" {
+            names = {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"}
+            field_types = {"i64", "i64", "bool", "i64", "map[string:string]"}
         }
         is "HttpResponse" {
             names = {"status", "body", "headers"}
@@ -4280,7 +4296,7 @@ fn register_reference(generator ^CodeGen, name string, value ^ast.AstNode) -> bo
 // arithmetic expression that is not a string, float or bool.
 // True for a struct the program declares and for the stdlib types that are structs in C.
 fn is_struct_kind_type(generator ^CodeGen, type_name string) -> bool {
-    return maps.contains_key(generator^.structs, type_name) || is_handle_type(type_name) || type_name == "UUID" || type_name == "ExecResult" || is_http_response_type(type_name)
+    return maps.contains_key(generator^.structs, type_name) || is_handle_type(type_name) || type_name == "UUID" || type_name == "ExecResult" || type_name == "HttpClient" || is_http_response_type(type_name)
 }
 
 fn declares_auto_type(generator ^CodeGen, value ^ast.AstNode) -> bool {
@@ -7240,6 +7256,12 @@ fn gen_more_module_call(generator ^CodeGen, node ^ast.AstNode, module_name strin
     mut result_suffix = ""
     if is_result { result_suffix = "_result" }
     if module_name == "http" {
+        if function_name == "request" {
+            mut pieces [string] = {}
+            for_each arg in arguments { arrays.append(pieces, gen_expr(generator, arg)) }
+            if len(arguments) == 3 { arrays.append(pieces, "gray_string_lit(\"\")") }
+            return "gray_http_request_result(gray_default_arena, ${strings.join(pieces, ", ")})"
+        }
         if function_name == "close" { return "gray_http_close(${gen_expr(generator, arguments[0])})" }
         if function_name == "read" { return "gray_http_read_result(gray_default_arena, ${gen_expr(generator, arguments[0])}, ${gen_expr(generator, arguments[1])})" }
         mut body_methods = false

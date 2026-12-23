@@ -894,6 +894,7 @@ static const char *gray_type_to_c_codegen(CodeGen *codegen, const char *type_nam
         }
     }
     if (strcmp(type_name, "HttpRequest") == 0) return "GrayRequest";
+    if (strcmp(type_name, "HttpClient") == 0) return "GrayHttpClient";
     if (strcmp(type_name, "HttpStream") == 0) return "GrayHttpStream";
     if (strcmp(type_name, "HttpResponse") == 0) return "GrayHttpResponse";
     if (strcmp(type_name, "ExecResult") == 0) return "GrayOsExecResult";
@@ -1149,7 +1150,7 @@ static bool type_needs_copy_walk(CodeGen *codegen, const char *gray_type_name, b
     AstNode *struct_declaration = find_struct_declaration(codegen, gray_type_name);
     if (!struct_declaration) {
         AstNode *enum_declaration = tagged_enum_declaration(codegen, gray_type_name);
-        if (!enum_declaration) return is_stdlib_http_response(codegen, gray_type_name); /* headers map */
+        if (!enum_declaration) return is_stdlib_http_response(codegen, gray_type_name) || strcmp(gray_type_to_c_codegen(codegen, gray_type_name), "GrayHttpClient") == 0; /* headers map */
         /* A tagged enum holds whatever its variants' payloads hold. */
         if (visit_stack_contains(&copy_walk_visiting, gray_type_name)) return false;
         visit_stack_push(&copy_walk_visiting, gray_type_name);
@@ -1348,6 +1349,15 @@ static bool emit_copy_call_if_recursive(CodeGen *codegen, const char *type, cons
 
 static void emit_struct_deep_copy(CodeGen *codegen, const char *struct_type_name, const char *source_variable) {
     AstNode *struct_declaration = find_struct_declaration(codegen, struct_type_name);
+    if (!struct_declaration && strcmp(gray_type_to_c_codegen(codegen, struct_type_name), "GrayHttpClient") == 0) {
+        int id = codegen_next_id(codegen);
+        char headers[MESSAGE_BUFFER_SIZE];
+        snprintf(headers, sizeof(headers), "_client%d.headers", id);
+        emit_formatted(codegen, "({ GrayHttpClient _client%d = %s; %s = ", id, source_variable, headers);
+        emit_value_deep_copy(codegen, "map[string:string]", headers);
+        emit_formatted(codegen, "; _client%d; })", id);
+        return;
+    }
     if (!struct_declaration && is_stdlib_http_response(codegen, struct_type_name)) {
         int unique_id = codegen_next_id(codegen);
         emit_formatted(codegen, "({ GrayHttpResponse _ss%d = %s; GrayHttpResponse _sd%d = _ss%d; _sd%d.body = ",
@@ -3236,7 +3246,9 @@ static void emit_struct_value(CodeGen *codegen, AstNode *node) {
      * value lands inside a function-like macro call (GRAY_ARRAY_SET_AT and
      * friends). ((T){.a=x, .b=y}) reads as one token run everywhere. */
     emit(codegen, "(");
-    emit_formatted(codegen, "(GrayStruct_%s){", struct_name_text);
+    bool http_client = !hoist_declaration && strcmp(struct_name_text, "HttpClient") == 0;
+    if (http_client) emit(codegen, "(GrayHttpClient){");
+    else emit_formatted(codegen, "(GrayStruct_%s){", struct_name_text);
     /* Look up the struct decl so we can thread each field's declared
      * type into emit_expression as current_variable_type. Without it, an
      * empty array literal in a field slot (e.g. `Bag{items: {}}`)
@@ -3248,7 +3260,7 @@ static void emit_struct_value(CodeGen *codegen, AstNode *node) {
         if (i > 0) emit(codegen, ", ");
         const char *field_name = node->data.struct_value.field_names[i];
         emit_formatted(codegen, ".%s = ", sanitize_name(field_name));
-        const char *field_type = NULL;
+        const char *field_type = http_client && strcmp(field_name, "headers") == 0 ? "map[string:string]" : NULL;
         if (struct_declaration_for_fields) {
             for (int field_index = 0; field_index < struct_declaration_for_fields->data.struct_declaration.field_count; field_index++) {
                 if (strcmp(struct_declaration_for_fields->data.struct_declaration.fields[field_index].name, field_name) == 0) {
@@ -3281,6 +3293,16 @@ static void emit_struct_value(CodeGen *codegen, AstNode *node) {
     /* Track whether an initialiser has been emitted so the separating comma
      * follows what was actually written, not the field's position. */
     bool emitted_field = (node->data.struct_value.count > 0);
+    if (http_client) {
+        const char *names[] = {"timeout_ms", "max_response_bytes", "max_redirects", "headers"};
+        const char *defaults[] = {"GRAY_HTTP_DEFAULT_TIMEOUT_MS", "GRAY_HTTP_DEFAULT_RESPONSE_BYTES",
+                                  "GRAY_HTTP_DEFAULT_REDIRECTS", "GRAY_MAP_NEW_OF(gray_default_arena, GrayString, GrayString, 8)"};
+        for (int i = 0; i < 4; i++) {
+            if (struct_literal_specifies_field(node, names[i])) continue;
+            emit_formatted(codegen, "%s.%s = %s", emitted_field ? ", " : "", names[i], defaults[i]);
+            emitted_field = true;
+        }
+    }
     /* Emit default values for fields not specified in the literal.
      * Field defaults and omitted array/map element types are written as the
      * struct's own module spells them, so resolve them against that module
@@ -6105,6 +6127,8 @@ static const CompilerStruct compiler_structs[] = {
                  {"i64", "i64", "i64", "bool", "bool", "bool"}},
     {"HttpRequest", {"method", "path", "body", "query", "headers", "params"},
                     {"string", "string", "string", "map[string:string]", "map[string:string]", "map[string:string]"}},
+    {"HttpClient", {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"},
+                   {"i64", "i64", "bool", "i64", "map[string:string]"}},
     {"HttpResponse", {"status", "body", "headers"}, {"i64", "string", "map[string:string]"}},
     {"UUID", {"value"}, {"string"}},
 };
@@ -7994,6 +8018,16 @@ static bool emit_server_call(CodeGen *codegen, AstNode *node, const char *functi
 /* --- @http module --- */
 
 static bool emit_http_call(CodeGen *codegen, AstNode *node, const char *function_name) {
+    if (strcmp(function_name, "request") == 0) {
+        emit(codegen, "gray_http_request_result(gray_default_arena");
+        for (int i = 0; i < node->data.call.argument_count; i++) {
+            emit(codegen, ", ");
+            emit_expression(codegen, node->data.call.arguments[i]);
+        }
+        if (node->data.call.argument_count == 3) emit(codegen, ", gray_string_lit(\"\")");
+        emit(codegen, ")");
+        return true;
+    }
     if (strcmp(function_name, "close") == 0 || strcmp(function_name, "read") == 0) {
         bool read = strcmp(function_name, "read") == 0;
         emit(codegen, read ? "gray_http_read_result(gray_default_arena, " : "gray_http_close(");

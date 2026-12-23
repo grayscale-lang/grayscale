@@ -355,7 +355,7 @@ fn checker_substitute_generics(checker ^TypeChecker, type_text string) -> string
 fn strip_stdlib_qualifiers(checker ^TypeChecker, written_name string) -> string {
     if !strings.contains(written_name, ".") { return written_name }
     mut result string = written_name
-    for_each opaque_name in {"Arena", "Builder", "Thread", "Mutex", "SpinLock", "Channel", "Socket", "Listener", "Database", "Router", "HttpRequest", "HttpResponse", "HttpStream", "ExecResult", "FileInfo", "UUID"} {
+    for_each opaque_name in {"Arena", "Builder", "Thread", "Mutex", "SpinLock", "Channel", "Socket", "Listener", "Database", "Router", "HttpRequest", "HttpClient", "HttpResponse", "HttpStream", "ExecResult", "FileInfo", "UUID"} {
         for_each owner in stdlib_opaque_modules(opaque_name) {
             result = strings.replace(result, "${owner}.${opaque_name}", opaque_name)
             for_each alias_entry in checker^.import_aliases {
@@ -3090,6 +3090,10 @@ fn struct_literal_value_mismatches_field(checker ^TypeChecker, expected_type ^ty
 
 // Struct literal.
 fn resolve_struct_value(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayType {
+    // HttpClient is a stdlib type with a public literal constructor.
+    if strip_stdlib_qualifiers(checker, node^.struct_value^.name) == "HttpClient" && program_imports_module(checker, "http") {
+        node^.struct_value^.name = "HttpClient"
+    }
     struct_name = resolve_type_alias(checker, checker_substitute_generics(checker, node^.struct_value^.name))
 
     mark_written_type_module_used(checker, struct_name)
@@ -3102,7 +3106,7 @@ fn resolve_struct_value(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayT
     }
     // A stdlib opaque type (UUID, Mutex, ...) has no literal form, and SourceLocation is
     // compiler-provided: only here() makes one
-    if (stdlib_opaque_type_available(checker, struct_name) && (si == nil || !si^.is_user_declared)) || struct_name == "SourceLocation" {
+    if (struct_name != "HttpClient" && stdlib_opaque_type_available(checker, struct_name) && (si == nil || !si^.is_user_declared)) || struct_name == "SourceLocation" {
         add_diagnostic(checker, "E4016", error_registry.registry_message_formatted("E4016", {struct_name}), node^.tok.file, node^.tok.line, node^.tok.col)
         return checker^.pool^.type_unknown
     }
@@ -5831,9 +5835,11 @@ fn check_stdlib_module_arguments(checker ^TypeChecker, node ^ast.AstNode, signat
         } or signature^.name == "add_middleware" && argument_count == 2 && len(arg_types) >= 2 {
             check_function_argument_signature(checker, arguments[1], arg_types[1], callee, 2, "func(^HttpRequest,^HttpResponse)")
         }
-    } or signature^.module == "http" && (signature^.name == "read" || signature^.name == "close") && len(arg_types) > 0 {
-        if arg_types[0]^.kind != types.TypeKind.STRUCT || arg_types[0]^.name != "HttpStream" {
-            report_argument_type(checker, arguments[0], 1, callee, "HttpStream", shown_type(checker, arg_types[0]))
+    } or signature^.module == "http" && (signature^.name == "read" || signature^.name == "close" || signature^.name == "request") && len(arg_types) > 0 {
+        mut expected = "HttpStream"
+        if signature^.name == "request" { expected = "HttpClient" }
+        if arg_types[0]^.kind != types.TypeKind.STRUCT || arg_types[0]^.name != expected {
+            report_argument_type(checker, arguments[0], 1, callee, expected, shown_type(checker, arg_types[0]))
         }
     } or signature^.module == "net" {
         if (signature^.name == "send" || signature^.name == "receive" || signature^.name == "receive_line" || signature^.name == "close" || signature^.name == "set_timeout" || signature^.name == "accept") && argument_count >= 1 && len(arg_types) >= 1 {
@@ -12788,7 +12794,7 @@ fn stdlib_opaque_modules(name string) -> [string] {
         is "Database" { return {"sqlite"} }
         is "Router" { return {"server"} }
         is "HttpRequest" { return {"server"} }
-        is "HttpStream" { return {"http"} }
+        is "HttpClient", "HttpStream" { return {"http"} }
         is "HttpResponse" { return {"http", "server"} }
         is "ExecResult" { return {"os"} }
         is "FileInfo" { return {"io"} }
@@ -13206,6 +13212,7 @@ fn register_stdlib_structs(checker ^TypeChecker) {
     register_struct(checker, "SourceLocation", "SourceLocation", {"file", "line", "column"}, {pool^.type_string, pool^.type_i64, pool^.type_i64})
     headers = types.type_from_name(pool, "map[string:string]")
     if program_imports_module(checker, "http") {
+        register_struct(checker, "HttpClient", "HttpClient", {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"}, {pool^.type_i64, pool^.type_i64, pool^.type_bool, pool^.type_i64, headers})
         register_struct(checker, "HttpStream", "HttpStream", {"status", "headers", "is_open"}, {pool^.type_i64, headers, pool^.type_bool})
     }
     if program_imports_module(checker, "server") || program_imports_module(checker, "http") {

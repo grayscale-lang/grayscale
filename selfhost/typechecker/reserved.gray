@@ -64,7 +64,7 @@ fn is_reserved_name(name string) -> bool {
 fn reserved_stdlib_struct_names() -> [string] {
     names [string] = {
         "Arena", "Builder", "Channel", "Database", "ExecResult", "FileInfo",
-        "HttpRequest", "HttpResponse", "HttpStream", "Listener", "Mutex", "Router", "Socket",
+        "HttpRequest", "HttpClient", "HttpResponse", "HttpStream", "Listener", "Mutex", "Router", "Socket",
         "SourceLocation", "SpinLock", "Thread", "UUID"
     }
     return names
