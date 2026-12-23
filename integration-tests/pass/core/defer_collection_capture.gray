@@ -1,0 +1,48 @@
+mut log string = ""
+
+const Box struct {
+    items [i64]
+    counts map[string:i64]
+    fn save(self Box) { record_box(self) }
+}
+
+fn record_array(a [i64]) { log = "${log}${a[0]}" }
+fn record_map(m map[string:i64]) { log = "${log}${m["key"]}" }
+fn record_box(b Box) {
+    record_array(b.items)
+    record_map(b.counts)
+}
+
+fn capture() {
+    mut a [i64] = {1}
+    mut m map[string:i64] = {"key": 2}
+    mut b = Box{items: {3}, counts: {"key": 4}}
+    defer record_array(a)
+    defer record_map(m)
+    defer record_array(b.items)
+    defer record_map(b.counts)
+    defer record_box(b)
+    defer b.save()
+    a[0] = 9
+    m["key"] = 9
+    b.items[0] = 9
+    b.counts["key"] = 9
+}
+
+fn change(&a [i64]) { a[0] = 5 }
+fn capture_mutable(&a [i64]) { defer change(a) }
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    capture()
+    if log == "34344321" { passed += 1 } otherwise {
+        println("Expected 34344321, got ${log}")
+        failed += 1
+    }
+    mut a [i64] = {1}
+    capture_mutable(a)
+    if a[0] == 5 { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

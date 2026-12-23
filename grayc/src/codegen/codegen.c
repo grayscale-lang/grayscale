@@ -13062,6 +13062,27 @@ static char *ensure_temporary_name(AstNode *statement, int slot) {
     return name;
 }
 
+/* A deferred value must own its collection storage until the call runs.
+ * An & parameter deliberately keeps the original storage. */
+static void emit_ensure_value(CodeGen *codegen, AstNode *call, AstNode *value, int slot) {
+    const char *type = inferred_composite_type(codegen, value);
+    if (type) {
+        int index = slot + (ensure_receiver(codegen, call) ? 1 : 0);
+        AstNode *callee = resolve_called_function(codegen, call);
+        GrayType *function = codegen_type_of(codegen, call->data.call.function);
+        GrayFunctionSignature *signature = function ? function->function_signature : NULL;
+        bool mutable = callee
+            ? index < callee->data.function_declaration.parameter_count &&
+              callee->data.function_declaration.parameters[index].is_mutable
+            : signature && index < signature->parameter_count && signature->is_parameter_mutable[index];
+        if (!mutable) {
+            emit_deep_copy_operand(codegen, type, value);
+            return;
+        }
+    }
+    emit_expression(codegen, value);
+}
+
 /* Evaluate the statement's receiver and arguments now, into their temporaries. */
 static void emit_ensure_capture(CodeGen *codegen, AstNode *statement) {
     AstNode *call = statement->data.ensure_statement.expression;
@@ -13070,7 +13091,7 @@ static void emit_ensure_capture(CodeGen *codegen, AstNode *statement) {
     if (receiver && ensure_value_is_captured(codegen, receiver)) {
         emit_indent(codegen);
         emit_formatted(codegen, "__auto_type %s = ", ensure_temporary_name(statement, -1));
-        emit_expression(codegen, receiver);
+        emit_ensure_value(codegen, call, receiver, -1);
         emit(codegen, ";\n");
     }
     for (int i = 0; i < call->data.call.argument_count; i++) {
@@ -13078,7 +13099,7 @@ static void emit_ensure_capture(CodeGen *codegen, AstNode *statement) {
         if (!ensure_value_is_captured(codegen, argument)) continue;
         emit_indent(codegen);
         emit_formatted(codegen, "__auto_type %s = ", ensure_temporary_name(statement, i));
-        emit_expression(codegen, argument);
+        emit_ensure_value(codegen, call, argument, i);
         emit(codegen, ";\n");
     }
 }

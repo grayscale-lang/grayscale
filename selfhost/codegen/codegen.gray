@@ -5314,18 +5314,42 @@ fn ensure_temporary_label(statement ^ast.AstNode, original ^ast.AstNode, slot i6
     return label
 }
 
+// Snapshot shared collection storage unless the parameter takes it by reference.
+fn ensure_value(generator ^CodeGen, call ^ast.AstNode, value ^ast.AstNode, slot i64) -> string {
+    value_type = expr_type(generator, value)
+    if !stored_value_aliases(generator, value_type, value) { return gen_expr(generator, value) }
+    mut index = slot
+    if ensure_receiver(generator, call) != nil { index += 1 }
+    callee = call^.call^.function
+    name = referenced_function_name(generator, callee)
+    if name != "" {
+        decl = generator^.funcs[name]^.func_decl
+        if index < len(decl^.params) && decl^.params[index].is_mutable { return gen_expr(generator, value) }
+    } otherwise {
+        signature = expr_type(generator, callee)
+        if strings.starts_with(signature, "func(") {
+            close = matching_paren(signature, FUNC_OPEN_PAREN_INDEX)
+            if close > FUNC_PARAMS_START {
+                params = split_top_level(strings.slice(signature, FUNC_PARAMS_START, close))
+                if index < len(params) && strings.starts_with(strings.trim(params[index]), "&") { return gen_expr(generator, value) }
+            }
+        }
+    }
+    return deep_copy_operand(generator, value_type, value)
+}
+
 // The declarations that evaluate the statement's receiver and arguments now.
 fn ensure_capture(generator ^CodeGen, statement ^ast.AstNode) {
     call = statement^.ensure_stmt^.expr
     if call^.kind != ast.NodeKind.CALL_EXPR { return }
     receiver = ensure_receiver(generator, call)
     if receiver != nil && ensure_value_is_captured(generator, receiver) {
-        emit_line(generator, "__auto_type ${ensure_temporary_name(statement, 0)} = ${gen_expr(generator, receiver)};")
+        emit_line(generator, "__auto_type ${ensure_temporary_name(statement, 0)} = ${ensure_value(generator, call, receiver, -1)};")
     }
     for slot in range(0, len(call^.call^.args)) {
         argument = call^.call^.args[slot]
         if !ensure_value_is_captured(generator, argument) { continue }
-        emit_line(generator, "__auto_type ${ensure_temporary_name(statement, slot + 1)} = ${gen_expr(generator, argument)};")
+        emit_line(generator, "__auto_type ${ensure_temporary_name(statement, slot + 1)} = ${ensure_value(generator, call, argument, slot)};")
     }
 }
 
