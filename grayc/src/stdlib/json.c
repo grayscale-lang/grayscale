@@ -524,7 +524,7 @@ static GrayMap json_decode_object(GrayArena *arena, GrayString text, GrayMap *qu
         GrayString value = parse_json_value_as_string(arena, &cursor, end_cursor);
         /* Only json.parse (which passes `quoted`) rejects a repeated key. */
         if (quoted && gray_map_get(&map, &key))
-            gray_panic_code_at(file, line, "P0151", "json.parse: duplicate key '%.*s'", (int)key.len, key.data);
+            gray_panic_string_at(file, line, "P0151", "json.parse: duplicate key '", key, "'");
         GRAY_MAP_SET(arena, &map, &key, &value);
         if (quoted && value_is_quoted) {
             GrayString marker = gray_string_lit("");
@@ -567,8 +567,7 @@ GrayMap gray_json_decode_fields(GrayArena *arena, GrayString text, GrayMap *quot
 void gray_json_check_field_quoting(GrayMap *quoted, GrayString key, bool expects_string, const char *expected, const char *file, int line) {
     bool is_string = gray_map_get(quoted, &key) != NULL;
     if (is_string == expects_string) return;
-    gray_panic_code_at(file, line, "P0135", "json.parse: field '%.*s' expects %s, but the JSON value is %s",
-        (int)key.len, key.data, expected, is_string ? "a string" : "not a string");
+    gray_panic_string_at(file, line, "P0135", "json.parse: field '", key, "' expects %s, but the JSON value is %s", expected, is_string ? "a string" : "not a string");
 }
 
 /* An array field's value must be a JSON array; a quoted string, object,
@@ -578,23 +577,20 @@ void gray_json_require_array_field(GrayMap *quoted, GrayString key, GrayString v
     skip_whitespace(&cursor, value.data + value.len);
     bool is_quoted = gray_map_get(quoted, &key) != NULL;
     if (!is_quoted && cursor < value.data + value.len && *cursor == '[') return;
-    gray_panic_code_at(file, line, "P0135", "json.parse: field '%.*s' expects %s, but the JSON value is %s",
-        (int)key.len, key.data, "an array", is_quoted ? "a string" : "not an array");
+    gray_panic_string_at(file, line, "P0135", "json.parse: field '", key, "' expects %s, but the JSON value is %s", "an array", is_quoted ? "a string" : "not an array");
 }
 
 /* One element of a [string] field: the raw element text must be a JSON string. */
 GrayString gray_json_element_as_string(GrayArena *arena, GrayString element, GrayString key, const char *file, int line) {
     if (element.len < 2 || element.data[0] != '"')
-        gray_panic_code_at(file, line, "P0135", "json.parse: field '%.*s' expects %s, but the JSON value is %s",
-            (int)key.len, key.data, "a string", "not a string");
+        gray_panic_string_at(file, line, "P0135", "json.parse: field '", key, "' expects %s, but the JSON value is %s", "a string", "not a string");
     return gray_json_unquote(arena, element);
 }
 
 bool gray_json_field_as_bool(GrayString value, GrayString key, const char *file, int line) {
     if (value.len == 4 && memcmp(value.data, "true", 4) == 0) return true;
     if (value.len == 5 && memcmp(value.data, "false", 5) == 0) return false;
-    gray_panic_code_at(file, line, "P0135", "json.parse: field '%.*s' expects %s, but the JSON value is %s",
-        (int)key.len, key.data, "a bool", "not a bool");
+    gray_panic_string_at(file, line, "P0135", "json.parse: field '", key, "' expects %s, but the JSON value is %s", "a bool", "not a bool");
     return false;
 }
 
@@ -923,8 +919,7 @@ void gray_json_field_decode(GrayString text, int32_t kind, void *output, const c
         float narrowed = (float)parsed;
         /* Overflow to infinity and underflow to zero both lose the value. */
         if (isinf(narrowed) || (narrowed == 0.0f && parsed != 0.0)) {
-            gray_panic_code_at(file, line, "P0136", "cannot convert '%.*s' to f32; value is outside its range",
-                (int)text.len, text.data);
+            gray_panic_string_at(file, line, "P0136", "cannot convert '", text, "' to f32; value is outside its range");
         }
         *(float *)output = narrowed;
         break;

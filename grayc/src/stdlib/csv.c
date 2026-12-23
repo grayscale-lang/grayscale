@@ -178,8 +178,7 @@ static int32_t csv_column_index(GrayArray *data, GrayString name) {
 }
 
 static _Noreturn void csv_no_such_column(GrayString name) {
-    gray_panic_code("P0125", "csv: column '%.*s' is not in the header",
-        (int)name.len, name.data);
+    gray_panic_string_at(gray_panic_call_file, gray_panic_call_line, "P0125", "csv: column '", name, "' is not in the header");
 }
 
 GrayArray gray_csv_to_maps(GrayArena *arena, GrayArray *data) {

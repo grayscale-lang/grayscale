@@ -891,11 +891,13 @@
     X(gray_os_set_env) \
     X(gray_os_unset_env) \
     X(gray_out_printf) \
+    X(gray_out_string) \
     X(gray_out_write) \
     X(gray_panic_call_file) \
     X(gray_panic_call_line) \
     X(gray_panic_code) \
     X(gray_panic_code_at) \
+    X(gray_panic_string_at) \
     X(gray_path_absolute_path) \
     X(gray_path_file_extension) \
     X(gray_path_is_absolute) \

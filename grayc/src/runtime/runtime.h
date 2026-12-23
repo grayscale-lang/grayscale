@@ -295,7 +295,10 @@ extern jmp_buf gray_test_env;
  * A failure on any other thread is recorded and ends that thread. */
 bool gray_test_on_runner_thread(void);
 
-_Noreturn void gray_test_vfail(const char *code, const char *file, int line,
+_Noreturn void gray_panic_string_at(const char *file, int line, const char *code,
+    const char *prefix, GrayString value, const char *suffix, ...)
+    __attribute__((format(printf, 6, 7)));
+_Noreturn void gray_test_vfail(const char *file, int line, const char *prefix, GrayString value,
                                const char *format, va_list arguments);
 _Noreturn void gray_test_fail(const char *code, const char *file, int line,
                               const char *format, ...)
@@ -640,8 +643,9 @@ static inline GrayString gray_enum_cast_check_string(GrayString value, const Gra
     for (int32_t i = 0; i < count; i++) {
         if (variants[i].len == value.len && memcmp(variants[i].data, value.data, (size_t)value.len) == 0) return value;
     }
-    gray_panic_code_at(file, line, "P0147", "cast to %s failed; value '%.*s' does not match any variant of %s",
-        type_name, (int)value.len, value.data, type_name);
+    gray_panic_string_at(file, line, "P0147",
+        gray_string_format(gray_default_arena, "cast to %s failed; value '", type_name).data,
+        value, "' does not match any variant of %s", type_name);
     return value;
 }
 

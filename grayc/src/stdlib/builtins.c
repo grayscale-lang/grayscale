@@ -153,8 +153,7 @@ void gray_builtin_assert(bool condition, GrayString message, const char *file, i
      * longjmp back to the runner instead of ending the process. */
     if (gray_test_active) {
         if (message.len > 0)
-            gray_test_fail("P0075", file, line, "assertion failed: %.*s",
-                           (int)message.len, message.data);
+            gray_panic_string_at(file, line, "P0075", "assertion failed: ", message, "%s", "");
         else
             gray_test_fail("P0075", file, line, "assertion failed");
     }
@@ -175,7 +174,7 @@ void gray_builtin_assert(bool condition, GrayString message, const char *file, i
 void gray_builtin_panic_msg(GrayString message) {
     /* Under `gray test`, a panic is a test failure — same as gray_builtin_assert. */
     if (gray_test_active)
-        gray_test_fail("P0076", NULL, 0, "%.*s", (int)message.len, message.data);
+        gray_panic_string_at(NULL, 0, "P0076", "", message, "%s", "");
 
     fflush(stdout);
     fprintf(stderr, "panic[P0076]: ");

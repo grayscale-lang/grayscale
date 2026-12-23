@@ -546,6 +546,13 @@ GrayString gray_fmt_out_finish(GrayArena *arena, GrayFmtOut *output);
 #define gray_out_write(data, size, count, stream) \
     _Generic((stream), FILE *: fwrite, GrayFmtOut *: gray_fmt_out_write)((data), (size), (count), (stream))
 
+#define gray_out_string(stream, value, quoted) do { \
+    GrayString _gray_text = (value); \
+    if (quoted) gray_out_printf(stream, "\""); \
+    if (_gray_text.len) gray_out_write(_gray_text.data, 1, _gray_text.len, stream); \
+    if (quoted) gray_out_printf(stream, "\""); \
+} while (0)
+
 /* to_char / char_count — Unicode codepoint access */
 int32_t gray_builtin_to_char(GrayString string, int64_t index, const char *file, int line);
 int64_t gray_builtin_char_count(GrayString string);

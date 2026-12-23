@@ -6235,13 +6235,8 @@ static void emit_value_print(CodeGen *codegen, const char *c_expression, GrayTyp
         break;
     case TYPE_KIND_STRING:
         emit_indent(codegen);
-        if (in_container) {
-            emit_formatted(codegen, "gray_out_printf(%s, \"\\\"%%.*s\\\"\", (int)(%s).len, (%s).data);\n",
-                   stream, c_expression, c_expression);
-        } else {
-            emit_formatted(codegen, "gray_out_printf(%s, \"%%.*s\", (int)(%s).len, (%s).data);\n",
-                   stream, c_expression, c_expression);
-        }
+        emit_formatted(codegen, "gray_out_string(%s, (%s), %s);\n",
+                       stream, c_expression, in_container ? "true" : "false");
         break;
     case TYPE_KIND_BOOL:
         emit_indent(codegen);
@@ -6477,9 +6472,11 @@ static void emit_value_print(CodeGen *codegen, const char *c_expression, GrayTyp
     case TYPE_KIND_ERROR: {
         int error_id = codegen_next_id(codegen);
         emit_indent(codegen);
-        emit_formatted(codegen, "{ GrayError *_pe%d = (%s); if (_pe%d) gray_out_printf(%s, \"Error{code: %%s, msg: \\\"%%.*s\\\"}\", "
-            "gray_error_code_name(_pe%d->code), (int)_pe%d->msg.len, _pe%d->msg.data); "
-            "else gray_out_printf(%s, \"nil\"); }\n", error_id, c_expression, error_id, stream, error_id, error_id, error_id, stream);
+        emit_formatted(codegen, "{ GrayError *_pe%d = (%s); if (_pe%d) { "
+            "gray_out_printf(%s, \"Error{code: %%s, msg: \", gray_error_code_name(_pe%d->code)); "
+            "gray_out_string(%s, _pe%d->msg, true); gray_out_printf(%s, \"}\"); } "
+            "else gray_out_printf(%s, \"nil\"); }\n",
+            error_id, c_expression, error_id, stream, error_id, stream, error_id, stream, stream);
         break;
     }
     case TYPE_KIND_POINTER: {

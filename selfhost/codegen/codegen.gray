@@ -2545,8 +2545,8 @@ fn value_print(generator ^CodeGen, value string, written_name string, stream str
         return "{ GrayString _bs = ${wide_prefix(type_name)}_to_string(gray_default_arena, ${value}); gray_out_printf(${stream}, \"%.*s\", (int)_bs.len, _bs.data); }\n"
     }
     if type_name == "string" || is_string_enum(generator, type_name) {
-        if in_container { return "gray_out_printf(${stream}, \"\\\"%.*s\\\"\", (int)(${value}).len, (${value}).data);\n" }
-        return "gray_out_printf(${stream}, \"%.*s\", (int)(${value}).len, (${value}).data);\n"
+        if in_container { return "gray_out_string(${stream}, (${value}), true);\n" }
+        return "gray_out_string(${stream}, (${value}), false);\n"
     }
     if type_name == "bool" { return "gray_out_printf(${stream}, \"%s\", (${value}) ? \"true\" : \"false\");\n" }
     if type_name == "char" {
@@ -2560,7 +2560,7 @@ fn value_print(generator ^CodeGen, value string, written_name string, stream str
     if is_error_code_type(generator, type_name) { return "gray_out_printf(${stream}, \"%s\", gray_error_code_name((int64_t)(${value})));\n" }
     if type_name == "Error" {
         id = next_id(generator)
-        return "{ GrayError *_pe${id} = (${value}); if (_pe${id}) gray_out_printf(${stream}, \"Error{code: %s, msg: \\\"%.*s\\\"}\", gray_error_code_name(_pe${id}->code), (int)_pe${id}->msg.len, _pe${id}->msg.data); else gray_out_printf(${stream}, \"nil\"); }\n"
+        return "{ GrayError *_pe${id} = (${value}); if (_pe${id}) { gray_out_printf(${stream}, \"Error{code: %s, msg: \", gray_error_code_name(_pe${id}->code)); gray_out_string(${stream}, _pe${id}->msg, true); gray_out_printf(${stream}, \"}\"); } else gray_out_printf(${stream}, \"nil\"); }\n"
     }
     if is_float_name(type_name) {
         bits = F64_BITS

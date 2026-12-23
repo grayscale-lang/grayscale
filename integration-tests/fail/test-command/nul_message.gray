@@ -1,0 +1,9 @@
+// expect-contains: after-nul
+
+#test
+fn embedded_nul() {
+    mut message = "before\x00after-nul"
+    assert(false, message)
+}
+
+fn main() {}
