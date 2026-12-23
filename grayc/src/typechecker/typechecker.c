@@ -9623,6 +9623,12 @@ static const char *size_of_type_spelling(TypeChecker *checker, AstNode *argument
     if (argument->kind == NODE_MEMBER_EXPRESSION && argument->data.member.object &&
         argument->data.member.object->kind == NODE_LABEL &&
         typechecker_is_imported_module(checker, argument->data.member.object->data.label.value)) {
+        const char *module = argument->data.member.object->data.label.value;
+        if (scope_lookup(checker->current_scope, module) || qualified_module_symbol(checker, argument)) return NULL;
+        ResolveScope scope = checker_scope(checker);
+        DeclarationEntry *entry = module_resolve_qualified(checker->modules, &scope, module,
+                                                            argument->data.member.member, NULL);
+        if (entry && entry->kind == DECLARATION_CONST) return NULL;
         char message[MESSAGE_BUFFER_SIZE];
         snprintf(message, sizeof(message), "%s.%s",
                  argument->data.member.object->data.label.value, argument->data.member.member);
@@ -10313,7 +10319,22 @@ static GrayType *resolve_builtin_call(TypeChecker *checker, AstNode *node, const
             }
             const char *written = size_of_type_spelling(checker, argument);
             if (!written) {
-                NODE_ERROR(checker, argument, "E5069");
+                GrayType *value = resolve_expression(checker, argument);
+                /* The unbound pass cannot size a generic operand yet. */
+                if (checker->generics.count && !checker->generics.types[0]) return &TYPE_I64;
+                if (value->kind == TYPE_KIND_RANGE) {
+                    NODE_ERROR(checker, argument, "E3205");
+                } else if (value->kind == TYPE_KIND_VOID || value->kind == TYPE_KIND_NIL ||
+                           value->kind == TYPE_KIND_C_FUNCTION || value->kind == TYPE_KIND_UNKNOWN) {
+                    NODE_ERROR(checker, argument, "E5069");
+                } else {
+                    /* Keep only the static type so codegen cannot evaluate the operand. */
+                    AstNode *label = ast_allocate(checker->arena, NODE_LABEL, argument->token);
+                    label->data.label.value = arena_copy_string(checker->arena, type_name(value));
+                    /* A fresh argument list lets each instantiation retain its own call form. */
+                    if (checker->generics.count) node->data.call.arguments = arena_allocate(checker->arena, sizeof(AstNode *));
+                    node->data.call.arguments[0] = label;
+                }
                 result = &TYPE_I64;
                 return result;
             }

@@ -1521,7 +1521,7 @@ static bool names_existing_storage(AstNode *value) {
     }
 }
 
-/* type_of, fields and size_of read their argument's type at compile time;
+/* type_of and fields read their argument's type at compile time;
  * the argument still runs, so its calls and runtime panics are kept. A bare
  * label (a variable or a type name) or a literal has nothing to run. */
 static bool emit_type_builtin_argument_prefix(CodeGen *codegen, AstNode *argument) {
@@ -6708,9 +6708,7 @@ static bool emit_builtin_call(CodeGen *codegen, AstNode *node, const char *funct
 
     if (strcmp(function_name, "size_of") == 0 && node->data.call.argument_count == 1) {
         AstNode *type_argument = node->data.call.arguments[0];
-        bool wrapped = emit_type_builtin_argument_prefix(codegen, type_argument);
         emit_formatted(codegen, "(int64_t)sizeof(%s)", gray_type_to_c_codegen(codegen, type_argument->data.label.value));
-        if (wrapped) emit(codegen, "; })");
         return true;
     }
 

@@ -4650,6 +4650,9 @@ fn size_of_type_spelling(checker ^TypeChecker, argument ^ast.AstNode) -> string 
         return argument^.label^.value
     }
     if argument^.kind == ast.NodeKind.MEMBER_EXPR && argument^.member^.object != nil && argument^.member^.object^.kind == ast.NodeKind.LABEL && is_imported_module_name(checker, argument^.member^.object^.label^.value) {
+        qualifier = argument^.member^.object^.label^.value
+        if scope.scope_lookup(checker^.current_scope, qualifier) != nil { return "" }
+        if stdlib_constant_type(checker, resolve_import_alias(checker, qualifier), argument^.member^.member) != nil { return "" }
         return "${argument^.member^.object^.label^.value}.${argument^.member^.member}"
     }
     return ""
@@ -5042,8 +5045,22 @@ fn resolve_builtin_call(checker ^TypeChecker, node ^ast.AstNode, name string) ->
         }
         written = size_of_type_spelling(checker, argument)
         if written == "" {
-            add_diagnostic(checker, "E5069", error_registry.registry_message("E5069"), argument^.tok.file, argument^.tok.line, argument^.tok.col)
-            resolve_quietly(checker, argument)
+            value_type = resolve_expression(checker, argument)
+            // The unbound pass cannot size a generic operand yet.
+            if len(checker^.generics.names) > 0 && checker^.generics.types[0] == "" { return checker^.pool^.type_i64 }
+            kind = value_type^.kind
+            if kind == types.TypeKind.RANGE {
+                add_diagnostic(checker, "E3205", error_registry.registry_message("E3205"), argument^.tok.file, argument^.tok.line, argument^.tok.col)
+            } or kind == types.TypeKind.VOID || kind == types.TypeKind.NIL_TYPE || kind == types.TypeKind.C_FUNCTION || kind == types.TypeKind.UNKNOWN {
+                add_diagnostic(checker, "E5069", error_registry.registry_message("E5069"), argument^.tok.file, argument^.tok.line, argument^.tok.col)
+            } otherwise {
+                // Keep only the static type so codegen cannot evaluate the operand.
+                label_node = ast.ast_alloc(ast.NodeKind.LABEL, argument^.tok)
+                ast.ast_convert_to_label(label_node, types.type_display_name(value_type))
+                // Each instantiation retains its own call form.
+                resolved_args [^ast.AstNode] = {label_node}
+                node^.call^.args = resolved_args
+            }
             return checker^.pool^.type_i64
         }
         // A type parameter is checked where its argument is named; codegen sizes

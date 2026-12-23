@@ -2696,7 +2696,7 @@ fn display_type_name(generator ^CodeGen, type_name string) -> string {
     return type_name
 }
 
-// type_of, fields and size_of read their argument's type at compile time; the
+// type_of and fields read their argument's type at compile time; the
 // argument still runs, so its calls and runtime panics are kept. A bare label
 // or a literal has nothing to run.
 fn type_builtin_value(generator ^CodeGen, arg ^ast.AstNode, value string) -> string {
@@ -2733,18 +2733,8 @@ fn gen_fields(generator ^CodeGen, arg ^ast.AstNode) -> string {
 }
 
 fn gen_size_of(generator ^CodeGen, arg ^ast.AstNode) -> string {
-    mut c_name = ""
-    when arg^.kind {
-        is ast.NodeKind.LABEL { c_name = ctype(generator, arg^.label^.value) }
-        is ast.NodeKind.INT_VALUE { c_name = "int64_t" }
-        is ast.NodeKind.FLOAT_VALUE { c_name = "double" }
-        is ast.NodeKind.BOOL_VALUE { c_name = "bool" }
-        is ast.NodeKind.STRING_VALUE { c_name = "GrayString" }
-        is ast.NodeKind.INTERPOLATED_STRING { c_name = "GrayString" }
-        is ast.NodeKind.CHAR_VALUE { c_name = "int32_t" }
-        default { c_name = ctype(generator, expr_type(generator, arg)) }
-    }
-    return type_builtin_value(generator, arg, "(int64_t)sizeof(${c_name})")
+    c_name = ctype(generator, arg^.label^.value)
+    return "(int64_t)sizeof(${c_name})"
 }
 
 // `here()`: the position of the `here` identifier itself, known at compile time.

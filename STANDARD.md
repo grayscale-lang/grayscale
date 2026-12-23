@@ -3447,7 +3447,7 @@ The members of `Arena`, `Channel`, `Database`, `ExecResult`, `FileInfo`, `Listen
 |----------|-----------|-------------|
 | `len` | `(collection T) -> i64` | Length of a string (byte length, not character count), array, map, Channel (values buffered), Builder (bytes written), or range (iteration count); panics if a range has more than `i64.MAX` elements, e.g. `len(range(i64.MIN, i64.MAX))`, including a `u64` or wide-integer range whose count does not fit an `i64` |
 | `type_of` | `(value T) -> string` | Returns the Grayscale type name as a string (e.g. `"i64"`, `"u64"`, `"f64"`, `"string"`, `"i128"`, `"u256"`). Accepts any type. |
-| `size_of` | `(Type) -> i64` | Size of type in bytes |
+| `size_of` | `(Type or value) -> i64` | Returns the static type’s size in bytes without evaluating the argument. Excludes dynamically allocated backing storage. |
 | `fields` | `(instance T) -> [string]` | Returns the field names of a struct as an array of strings in declaration order. Accepts struct instances and pointers to structs. |
 | `copy` | `(value T) -> T` | Create deep copy. Accepts any type. |
 | `new` | `(Type) -> ^Type` | Allocate zero-initialized value of any type on the heap arena |

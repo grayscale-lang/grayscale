@@ -1,0 +1,44 @@
+import @math, @uuid
+
+const User struct {
+    id i64
+    name string
+}
+
+const Color enum { RED; BLUE }
+
+fn side_effect() -> i16 {
+    assert(false, "size_of evaluated its argument")
+    return 1
+}
+
+fn width(T generic, x T) -> i64 { return size_of(x) }
+
+fn main() {
+    mut x i64 = 42
+    mut user = User{id: 1, name: "Marshall"}
+    mut color = Color.RED
+    mut numbers [i64] = {1, 2}
+    mut counts map[string:i64] = {"a": 1}
+    mut pointer = addr(x)
+    mut err Error = nil
+    mut id = uuid.NIL_UUID
+    assert(size_of(x) == size_of(i64), "typed variable")
+    assert(size_of(user) == size_of(User), "inferred struct")
+    assert(size_of(user.id) == size_of(i64), "field")
+    assert(size_of("hello") == size_of(string), "string literal")
+    assert(size_of(color) == size_of(Color), "enum")
+    assert(size_of(numbers) == size_of([i64]), "array")
+    assert(size_of(counts) == size_of(map[string:i64]), "map")
+    assert(size_of(pointer) == size_of(^i64), "pointer")
+    assert(size_of(x + 1) == size_of(i64), "arithmetic")
+    assert(size_of(side_effect()) == size_of(i16), "call")
+    assert(size_of(math.PI) == size_of(f64), "module constant")
+    assert(size_of(err) == size_of(Error), "builtin Error")
+    assert(size_of(id) == size_of(UUID), "stdlib struct")
+    assert(size_of(42) == size_of(i64), "integer literal")
+    assert(size_of(true) == size_of(bool), "boolean literal")
+    assert(width(i8, 1) == size_of(i8), "first instantiation")
+    assert(width(i64, 2) == size_of(i64), "second instantiation")
+    println("[PASS] size_of values")
+}
