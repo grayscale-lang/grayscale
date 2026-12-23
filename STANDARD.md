@@ -3458,7 +3458,7 @@ The members of `Arena`, `Channel`, `Database`, `ExecResult`, `FileInfo`, `Listen
 | `wrap_sub` | `(a T, b T) -> T` | Wrapping subtraction on any integer type. Wrapping negation is `wrap_sub(0, x)`. Unsafe, like `wrap_add` |
 | `wrap_mult` | `(a T, b T) -> T` | Wrapping multiplication on any integer type. Unsafe, like `wrap_add` |
 | `wrap_div` | `(a T, b T) -> T` | Division on any integer type that returns `MIN` for `MIN / -1` instead of panicking. Division by zero still panics. Unsafe, like `wrap_add` |
-| `error` | `(code ErrorCode, message string = "") -> Error` | Create error value |
+| `error` | `(code ErrorCode, message string = "") -> Error` | Create an error with a [builtin or custom error code](#105-errorcode). |
 | `assert` | `(condition bool, message string = "")` | Terminate if condition is false. Message is optional. |
 | `panic` | `(message string)` | Terminate with error message |
 | `exit` | `(code i64)` | Exit program with code |
@@ -5314,13 +5314,38 @@ when err.code {
 
 `ErrorCode` is a single, program-wide enum whose variant set is **open**: it is assembled at compile time from a compiler-owned builtin list plus every user enum marked `#error_code`. The compiler owns the numbering, so `cast(someErrorCode, i64)` is that variant's global slot, not a 0-based position within one enum.
 
-Builtin variants:
+#### Builtin error codes
 
-`Unknown` (slot 0), `NotFound`, `AlreadyExists`, `PermissionDenied`, `InvalidInput`, `OutOfRange`, `Unsupported`, `Timeout`, `Interrupted`, `Closed`, `WouldBlock`, `Unavailable`, `IoFailure`, `ParseFailure`, `EncodingFailure`, `ConversionFailure`, `NotAuthenticated`, `ConnectionRefused`, `ConnectionReset`, `AddressInUse`, `BrokenPipe`, `WriteZero`.
+Pass a code as the first argument to `error()`. For example, use `error(.NotFound, "no such file")` when a file is missing. The message is optional. Use `nil` for success.
 
-#### `#error_code`
+| Code | When to use it |
+|---|---|
+| `.Unknown` | No more specific code applies. This is slot 0. |
+| `.NotFound` | The requested resource does not exist. |
+| `.AlreadyExists` | A resource with the requested name already exists. |
+| `.PermissionDenied` | The caller lacks permission to perform the operation. |
+| `.InvalidInput` | An argument or input is invalid for the operation. |
+| `.OutOfRange` | A value falls outside the allowed bounds. |
+| `.Unsupported` | The operation or feature is unsupported. |
+| `.Timeout` | The operation exceeded its time limit. |
+| `.Interrupted` | An interruption stopped the operation before it finished. |
+| `.Closed` | The resource or connection has closed. |
+| `.WouldBlock` | A nonblocking operation would have to wait. |
+| `.Unavailable` | A required resource or service is unavailable. |
+| `.IoFailure` | An input or output operation failed without a more specific cause. |
+| `.ParseFailure` | Input does not follow the expected syntax. |
+| `.EncodingFailure` | Data could not be encoded or decoded. |
+| `.ConversionFailure` | A value could not be converted to the requested type or format. |
+| `.NotAuthenticated` | The caller has not established its identity. |
+| `.ConnectionRefused` | The destination refused the connection attempt. |
+| `.ConnectionReset` | The peer abruptly reset an established connection. |
+| `.AddressInUse` | The requested address is already in use. |
+| `.BrokenPipe` | A write failed because the receiving end closed. |
+| `.WriteZero` | A write of nonempty data made no progress. |
 
-The `#error_code` attribute marks a normal named enum as contributing its variants to the `ErrorCode` set:
+#### Defining custom error codes
+
+Mark a named enum with `#error_code` to add its variants to `ErrorCode`. Use the same dot syntax to create an error and check its code.
 
 ```gray
 #error_code
@@ -5328,6 +5353,13 @@ const PaymentErrors enum {
     PAYMENT_DECLINED
     PAYMENT_CANCELED
     PAYMENT_EXPIRED
+}
+
+fn main() {
+    mut err = error(.PAYMENT_DECLINED, "Payment declined")
+    if err.code == .PAYMENT_DECLINED {
+        println(err.msg)
+    }
 }
 ```
 
