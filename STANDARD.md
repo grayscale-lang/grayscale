@@ -4275,16 +4275,18 @@ HTTP client for making requests. Currently supports HTTP only.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `get` | `(url string, headers map[string:string] = {:}) -> (HttpResponse, Error)` | GET request — always use destructuring |
-| `post` | `(url string, body string, headers map[string:string] = {:}) -> (HttpResponse, Error)` | POST request — always use destructuring |
-| `put` | `(url string, body string, headers map[string:string] = {:}) -> (HttpResponse, Error)` | PUT request — always use destructuring |
-| `patch` | `(url string, body string, headers map[string:string] = {:}) -> (HttpResponse, Error)` | PATCH request — always use destructuring |
-| `delete` | `(url string, headers map[string:string] = {:}) -> (HttpResponse, Error)` | DELETE request — always use destructuring |
-| `head` | `(url string, headers map[string:string] = {:}) -> (HttpResponse, Error)` | HEAD request — always use destructuring |
+| `get` | `(url string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | GET request — always use destructuring |
+| `post` | `(url string, body string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | POST request — always use destructuring |
+| `put` | `(url string, body string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | PUT request — always use destructuring |
+| `patch` | `(url string, body string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | PATCH request — always use destructuring |
+| `delete` | `(url string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | DELETE request — always use destructuring |
+| `head` | `(url string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | HEAD request — always use destructuring |
 
 `get`, `post`, `put`, `patch`, `delete`, and `head` are fallible: destructure the result (`mut resp, err = ...` or `mut resp, _ = ...`).
 
-A response larger than 1 MB (1,048,576 bytes, headers included) returns an Error with code `OutOfRange` and no truncated body. A `Transfer-Encoding: chunked` body is decoded: `resp.body` is the concatenated chunk data, and a malformed chunk returns an Error with code `ParseFailure`. So does a response that ends before the blank line after its headers, or whose body is shorter than its `Content-Length`; replies to `head` and statuses 204 and 304 carry no body and are exempt. Interim `1xx` responses are skipped, and the status, headers and body come from the final response that follows; `101 Switching Protocols` is final. A connection that closes before the final response returns an Error with code `ParseFailure`. A response with neither `Content-Length` nor chunked encoding is read until the connection closes.
+`max_response_bytes` counts the entire response as received, including the status line, headers, body and chunk framing. The default is 1,048,576 bytes. A positive value sets the limit in bytes. A response exactly at the limit succeeds. A larger response returns `OutOfRange` without a partial body. Zero removes the explicit limit. Runtime memory and string size limits still apply. A negative value returns `InvalidInput`.
+
+A `Transfer-Encoding: chunked` body is decoded: `resp.body` is the concatenated chunk data, and a malformed chunk returns an Error with code `ParseFailure`. So does a response that ends before the blank line after its headers, or whose body is shorter than its `Content-Length`; replies to `head` and statuses 204 and 304 carry no body and are exempt. Interim `1xx` responses are skipped, and the status, headers and body come from the final response that follows; `101 Switching Protocols` is final. A connection that closes before the final response returns an Error with code `ParseFailure`. A response with neither `Content-Length` nor chunked encoding is read until the connection closes.
 
 A request with a body sends `Content-Type: application/x-www-form-urlencoded` only when the caller's headers name no `Content-Type` (names are compared case-insensitively). `Host`, `Content-Length`, and `Connection` are always set by the client; a caller entry for any of them is not sent.
 

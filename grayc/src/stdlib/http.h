@@ -10,6 +10,8 @@
 #ifndef GRAY_HTTP_H
 #define GRAY_HTTP_H
 
+#define GRAY_HTTP_DEFAULT_RESPONSE_BYTES 1048576
+
 #include "../runtime/runtime.h"
 #include "../runtime/map.h"
 
@@ -40,8 +42,8 @@ typedef struct {
 /*@man get
  *@module http
  *@group Requests
- *@sig get(url string, headers map[string:string] = {:}) -> (HttpResponse, Error)
- *@desc Sends an HTTP GET request to url with optional custom headers (omit headers to send none). A response over 1 MB returns an OutOfRange Error; a chunked body is decoded, and a malformed one returns a ParseFailure Error. Always use destructuring (`mut resp, err = ...` or `mut resp, _ = ...`) — single-variable assignment is a compile error.
+ *@sig get(url string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)
+ *@desc Sends an HTTP GET request to url with optional custom headers (omit headers to send none). A chunked body is decoded, and a malformed one returns a ParseFailure Error. Always use destructuring (`mut resp, err = ...` or `mut resp, _ = ...`) — single-variable assignment is a compile error. The limit counts headers and body framing. Exceeding it returns OutOfRange without a partial body. Set max_response_bytes to 0 for no explicit limit. Negative values return InvalidInput.
  *@example
  *   import @http
  *   mut headers map[string:string] = {"Authorization": "Bearer token"}
@@ -55,8 +57,8 @@ typedef struct {
 /*@man post
  *@module http
  *@group Requests
- *@sig post(url string, body string, headers map[string:string] = {:}) -> (HttpResponse, Error)
- *@desc Sends an HTTP POST request to url with the given body and optional custom headers (omit headers to send none). Sends form-urlencoded as the Content-Type unless headers names one; Host, Content-Length and Connection in headers are not sent. Always use destructuring (`mut resp, err = ...` or `mut resp, _ = ...`) — single-variable assignment is a compile error.
+ *@sig post(url string, body string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)
+ *@desc Sends an HTTP POST request to url with the given body and optional custom headers (omit headers to send none). Sends form-urlencoded as the Content-Type unless headers names one; Host, Content-Length and Connection in headers are not sent. Always use destructuring (`mut resp, err = ...` or `mut resp, _ = ...`) — single-variable assignment is a compile error. The limit counts headers and body framing. Exceeding it returns OutOfRange without a partial body. Set max_response_bytes to 0 for no explicit limit. Negative values return InvalidInput.
  *@example
  *   import @http
  *   mut headers map[string:string] = {"Content-Type": "application/json"}
@@ -68,8 +70,8 @@ typedef struct {
 /*@man put
  *@module http
  *@group Requests
- *@sig put(url string, body string, headers map[string:string] = {:}) -> (HttpResponse, Error)
- *@desc Sends an HTTP PUT request to url with the given body and optional custom headers (omit headers to send none). Sends form-urlencoded as the Content-Type unless headers names one; Host, Content-Length and Connection in headers are not sent. Always use destructuring (`mut resp, err = ...` or `mut resp, _ = ...`) — single-variable assignment is a compile error.
+ *@sig put(url string, body string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)
+ *@desc Sends an HTTP PUT request to url with the given body and optional custom headers (omit headers to send none). Sends form-urlencoded as the Content-Type unless headers names one; Host, Content-Length and Connection in headers are not sent. Always use destructuring (`mut resp, err = ...` or `mut resp, _ = ...`) — single-variable assignment is a compile error. The limit counts headers and body framing. Exceeding it returns OutOfRange without a partial body. Set max_response_bytes to 0 for no explicit limit. Negative values return InvalidInput.
  *@example
  *   import @http
  *   mut headers map[string:string] = {"Content-Type": "application/json"}
@@ -81,8 +83,8 @@ typedef struct {
 /*@man patch
  *@module http
  *@group Requests
- *@sig patch(url string, body string, headers map[string:string] = {:}) -> (HttpResponse, Error)
- *@desc Sends an HTTP PATCH request to url with the given body and optional custom headers (omit headers to send none). Sends form-urlencoded as the Content-Type unless headers names one; Host, Content-Length and Connection in headers are not sent. Always use destructuring (`mut resp, err = ...` or `mut resp, _ = ...`) — single-variable assignment is a compile error.
+ *@sig patch(url string, body string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)
+ *@desc Sends an HTTP PATCH request to url with the given body and optional custom headers (omit headers to send none). Sends form-urlencoded as the Content-Type unless headers names one; Host, Content-Length and Connection in headers are not sent. Always use destructuring (`mut resp, err = ...` or `mut resp, _ = ...`) — single-variable assignment is a compile error. The limit counts headers and body framing. Exceeding it returns OutOfRange without a partial body. Set max_response_bytes to 0 for no explicit limit. Negative values return InvalidInput.
  *@example
  *   import @http
  *   mut headers map[string:string] = {"Content-Type": "application/json"}
@@ -94,8 +96,8 @@ typedef struct {
 /*@man delete
  *@module http
  *@group Requests
- *@sig delete(url string, headers map[string:string] = {:}) -> (HttpResponse, Error)
- *@desc Sends an HTTP DELETE request to url with optional custom headers (omit headers to send none). Always use destructuring (`mut resp, err = ...` or `mut resp, _ = ...`) — single-variable assignment is a compile error.
+ *@sig delete(url string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)
+ *@desc Sends an HTTP DELETE request to url with optional custom headers (omit headers to send none). Always use destructuring (`mut resp, err = ...` or `mut resp, _ = ...`) — single-variable assignment is a compile error. The limit counts headers and body framing. Exceeding it returns OutOfRange without a partial body. Set max_response_bytes to 0 for no explicit limit. Negative values return InvalidInput.
  *@example
  *   import @http
  *   mut headers map[string:string] = {"Authorization": "Bearer token"}
@@ -107,8 +109,8 @@ typedef struct {
 /*@man head
  *@module http
  *@group Requests
- *@sig head(url string, headers map[string:string] = {:}) -> (HttpResponse, Error)
- *@desc Sends an HTTP HEAD request to url with optional custom headers (omit headers to send none). Returns only headers with no body. Always use destructuring (`mut resp, err = ...` or `mut resp, _ = ...`) — single-variable assignment is a compile error.
+ *@sig head(url string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)
+ *@desc Sends an HTTP HEAD request to url with optional custom headers (omit headers to send none). Returns only headers with no body. Always use destructuring (`mut resp, err = ...` or `mut resp, _ = ...`) — single-variable assignment is a compile error. The limit counts headers and body framing. Exceeding it returns OutOfRange without a partial body. Set max_response_bytes to 0 for no explicit limit. Negative values return InvalidInput.
  *@example
  *   import @http
  *   mut headers map[string:string] = {"Authorization": "Bearer token"}
@@ -118,21 +120,21 @@ typedef struct {
  */
 
 /* HTTP methods */
-GrayHttpResponse gray_http_get(GrayArena *arena, GrayString url, GrayMap *headers);
-GrayHttpResponse gray_http_post(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers);
-GrayHttpResponse gray_http_put(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers);
-GrayHttpResponse gray_http_delete(GrayArena *arena, GrayString url, GrayMap *headers);
-GrayHttpResponse gray_http_head(GrayArena *arena, GrayString url, GrayMap *headers);
-GrayHttpResponse gray_http_patch(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers);
+GrayHttpResponse gray_http_get(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes);
+GrayHttpResponse gray_http_post(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers, int64_t max_response_bytes);
+GrayHttpResponse gray_http_put(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers, int64_t max_response_bytes);
+GrayHttpResponse gray_http_delete(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes);
+GrayHttpResponse gray_http_head(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes);
+GrayHttpResponse gray_http_patch(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers, int64_t max_response_bytes);
 
 /* _result variants */
 typedef struct { GrayHttpResponse v0; GrayError *v1; } GrayResult_http;
 
-GrayResult_http gray_http_get_result(GrayArena *arena, GrayString url, GrayMap *headers);
-GrayResult_http gray_http_post_result(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers);
-GrayResult_http gray_http_put_result(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers);
-GrayResult_http gray_http_delete_result(GrayArena *arena, GrayString url, GrayMap *headers);
-GrayResult_http gray_http_head_result(GrayArena *arena, GrayString url, GrayMap *headers);
-GrayResult_http gray_http_patch_result(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers);
+GrayResult_http gray_http_get_result(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes);
+GrayResult_http gray_http_post_result(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers, int64_t max_response_bytes);
+GrayResult_http gray_http_put_result(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers, int64_t max_response_bytes);
+GrayResult_http gray_http_delete_result(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes);
+GrayResult_http gray_http_head_result(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes);
+GrayResult_http gray_http_patch_result(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers, int64_t max_response_bytes);
 
 #endif

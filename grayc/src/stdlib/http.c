@@ -22,7 +22,7 @@
 #define GRAY_HTTP_HOST_BUFFER_SIZE        256
 #define GRAY_HTTP_PATH_BUFFER_SIZE        2048
 #define GRAY_HTTP_HEADER_BUFFER_SIZE         4096
-#define GRAY_HTTP_RESPONSE_BUFFER_SIZE        1048576
+#define GRAY_HTTP_READ_SIZE                   8192
 #define GRAY_HTTP_MINIMUM_RESPONSE_LENGTH    12
 
 
@@ -125,6 +125,9 @@ typedef struct {
     GrayArena *scratch;
     char *data;
     int32_t total;
+    int32_t limit;
+    size_t capacity;
+    bool allocation_failed;
     int receive_error;
     bool over_limit;
 } ResponseReader;
@@ -141,8 +144,8 @@ static int32_t read_response_part(ResponseReader *reader, int32_t offset, int64_
         } else if (reader->total - offset >= count) {
             return offset + (int32_t)count;
         }
-        int remaining = GRAY_HTTP_RESPONSE_BUFFER_SIZE - reader->total;
-        int capacity = remaining > 8192 ? 8192 : remaining;
+        int remaining = reader->limit - reader->total;
+        int capacity = remaining > GRAY_HTTP_READ_SIZE ? GRAY_HTTP_READ_SIZE : remaining;
         gray_arena_reset(reader->scratch);
         GrayString part = gray_net_recv_status(reader->scratch, reader->sock, capacity ? capacity : 1,
                                                &reader->receive_error);
@@ -150,6 +153,20 @@ static int32_t read_response_part(ResponseReader *reader, int32_t offset, int64_
         if (!remaining) {
             reader->over_limit = true;
             return -1;
+        }
+        /* The read is bounded by remaining. Reserve one extra byte for NUL. */
+        size_t needed = (size_t)reader->total + part.len;
+        if (needed > reader->capacity) {
+            size_t next = reader->capacity * 2;
+            if (next < needed) next = needed;
+            if (next > (size_t)reader->limit) next = (size_t)reader->limit;
+            char *grown = realloc(reader->data, next + 1);
+            if (!grown) {
+                reader->allocation_failed = true;
+                return -1;
+            }
+            reader->data = grown;
+            reader->capacity = next;
         }
         memcpy(reader->data + reader->total, part.data, (size_t)part.len);
         reader->total += part.len;
@@ -159,8 +176,8 @@ static int32_t read_response_part(ResponseReader *reader, int32_t offset, int64_
 
 /* Compact chunk data in place, keeping the wire length for the size limit. */
 static bool decode_chunked_body(GrayArena *arena, ResponseReader *reader, int32_t position, GrayString *decoded) {
-    char *data = reader->data;
-    char *output = data + position;
+    /* Reads can relocate the buffer. Keep offsets across reads. */
+    int32_t output = position;
     int32_t output_length = 0;
     for (;;) {
         int32_t data_length = read_response_part(reader, position, -1);
@@ -169,7 +186,7 @@ static bool decode_chunked_body(GrayArena *arena, ResponseReader *reader, int32_
         int64_t size = 0;
         int32_t digit_count = 0;
         while (position < data_length) {
-            char digit = data[position];
+            char digit = reader->data[position];
             int value;
             if (digit >= '0' && digit <= '9') value = digit - '0';
             else if (digit >= 'a' && digit <= 'f') value = digit - 'a' + 10;
@@ -180,31 +197,31 @@ static bool decode_chunked_body(GrayArena *arena, ResponseReader *reader, int32_
             position++;
         }
         if (digit_count == 0) return false;
-        if (position < data_length && data[position] != ';' && data[position] != '\r' && data[position] != '\n') return false;
+        if (position < data_length && reader->data[position] != ';' && reader->data[position] != '\r' && reader->data[position] != '\n') return false;
         position = data_length;
         if (size == 0) break;
         int32_t end = read_response_part(reader, position, size);
         if (end < 0) return false;
-        memmove(output + output_length, data + position, (size_t)size);
+        memmove(reader->data + output + output_length, reader->data + position, (size_t)size);
         output_length += (int32_t)size;
         position = read_response_part(reader, end, 1);
         if (position < 0) return false;
-        if (data[end] == '\r') position = read_response_part(reader, position, 1);
-        if (position < 0 || data[position - 1] != '\n') return false;
+        if (reader->data[end] == '\r') position = read_response_part(reader, position, 1);
+        if (position < 0 || reader->data[position - 1] != '\n') return false;
     }
     /* The zero chunk is followed by trailers and a required blank line. */
     for (;;) {
         int32_t end = read_response_part(reader, position, -1);
         if (end < 0) return false;
-        if (end == position + 1 || (end == position + 2 && data[position] == '\r')) break;
+        if (end == position + 1 || (end - position == 2 && reader->data[position] == '\r')) break;
         position = end;
     }
-    *decoded = gray_string_new(arena, output, output_length);
+    *decoded = gray_string_new(arena, reader->data + output, output_length);
     return true;
 }
 
 /* A missing length means the body is delimited by connection close. */
-static int32_t response_content_length(GrayMap *headers) {
+static int64_t response_content_length(GrayMap *headers) {
     for (int32_t i = 0; i < headers->order_len; i++) {
         int32_t slot = headers->order[i];
         if (slot < 0) continue;
@@ -216,13 +233,13 @@ static int32_t response_content_length(GrayMap *headers) {
         while (position < value->len && value->data[position] == '\t') position++;
         int32_t start = position;
         while (position < value->len && value->data[position] >= '0' && value->data[position] <= '9') {
-            if (declared <= GRAY_HTTP_RESPONSE_BUFFER_SIZE)
+            if (declared <= INT32_MAX)
                 declared = declared * 10 + (value->data[position] - '0');
             position++;
         }
         if (position == start) return -1;
         while (position < value->len && (value->data[position] == ' ' || value->data[position] == '\t')) position++;
-        return position == value->len ? (int32_t)declared : -1;
+        return position == value->len ? declared : -1;
     }
     return -1;
 }
@@ -248,19 +265,18 @@ static GrayHttpResponse parse_response(GrayArena *arena, ResponseReader *reader,
     resp.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 16, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
 
     int32_t offset = 0;
-    const char *data;
-    const char *header_end;
+    int32_t status_start, header_end_offset;
     do {
-        data = reader->data + offset;
+        status_start = offset;
         int32_t end = read_response_part(reader, offset, -1);
         if (end < 0 || end - offset < GRAY_HTTP_MINIMUM_RESPONSE_LENGTH) {
             *failure = "response ended before the final response";
             return resp;
         }
-        resp.status = response_status(data);
+        resp.status = response_status(reader->data + status_start);
         offset = end;
         for (;;) {
-            header_end = reader->data + offset;
+            header_end_offset = offset;
             end = read_response_part(reader, offset, -1);
             if (end < 0) {
                 *failure = "response ended before the end of its headers";
@@ -268,12 +284,13 @@ static GrayHttpResponse parse_response(GrayArena *arena, ResponseReader *reader,
             }
             int32_t length = end - offset;
             offset = end;
-            if (length == 1 || (length == 2 && *header_end == '\r')) break;
+            if (length == 1 || (length == 2 && reader->data[header_end_offset] == '\r')) break;
         }
     } while (resp.status >= 100 && resp.status < 200 && resp.status != 101);
 
     /* Parse headers */
-    const char *line = strchr(data, '\n');
+    const char *header_end = reader->data + header_end_offset;
+    const char *line = strchr(reader->data + status_start, '\n');
     if (line) line++;
     while (line && line < header_end) {
         const char *end_of_line = strchr(line, '\n');
@@ -312,10 +329,10 @@ static GrayHttpResponse parse_response(GrayArena *arena, ResponseReader *reader,
             *failure = "malformed chunked response body";
         return resp;
     }
-    int32_t length = response_content_length(&resp.headers);
+    int64_t length = response_content_length(&resp.headers);
     if (length < 0) {
         /* Only an unframed response needs EOF, including at the exact limit. */
-        read_response_part(reader, offset, GRAY_HTTP_RESPONSE_BUFFER_SIZE + 1);
+        read_response_part(reader, offset, (int64_t)reader->limit + 1);
         length = reader->total - offset;
     } else if (read_response_part(reader, offset, length) < 0) {
         *failure = "response body is shorter than its Content-Length";
@@ -369,11 +386,16 @@ static GrayHttpResponse request_failure(GrayArena *arena, GrayHttpResponse failu
 
 /* Core HTTP request function */
 static GrayHttpResponse do_request(GrayArena *arena, const char *method,
-                                  GrayString url, GrayString body, GrayMap *custom_headers, int64_t *error_code) {
+                                  GrayString url, GrayString body, GrayMap *custom_headers,
+                                  int64_t max_response_bytes, int64_t *error_code) {
     GrayHttpResponse error_response;
     error_response.status = 0;
     error_response.body = (GrayString){"", 0};
     error_response.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 4, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
+
+    if (max_response_bytes < 0)
+        return request_failure(arena, error_response, error_code, GRAY_ERR_InvalidInput,
+            "max_response_bytes must be nonnegative");
 
     /* The URL is handled as a C string below, so a NUL would cut it short and
      * send the request to a different host than the full URL names. */
@@ -507,17 +529,21 @@ static GrayHttpResponse do_request(GrayArena *arena, const char *method,
         return request_failure(arena, error_response, error_code, code, "request send failed");
     }
 
-    /* Receive response (up to 1MB) — heap-allocated to avoid stack overflow */
-    char *response_buffer = malloc(GRAY_HTTP_RESPONSE_BUFFER_SIZE + 1);
+    /* GrayString lengths and response offsets are signed 32-bit values. */
+    int32_t limit = max_response_bytes > 0 && max_response_bytes < INT32_MAX
+        ? (int32_t)max_response_bytes : INT32_MAX;
+    size_t initial = limit < GRAY_HTTP_READ_SIZE ? limit : GRAY_HTTP_READ_SIZE;
+    char *response_buffer = malloc(initial + 1);
     if (!response_buffer) {
         gray_net_close(sock);
         return request_failure(arena, error_response, error_code, GRAY_ERR_Unavailable, "out of memory");
     }
-    ResponseReader reader = {.sock = sock, .scratch = gray_arena_create(16384), .data = response_buffer};
+    ResponseReader reader = {.sock = sock, .scratch = gray_arena_create(16384), .data = response_buffer,
+                             .limit = limit, .capacity = initial};
     const char *response_failure;
     GrayHttpResponse result = parse_response(arena, &reader, strcmp(method, "HEAD") == 0, &response_failure);
     gray_arena_destroy(reader.scratch, __FILE__, __LINE__);
-    free(response_buffer);
+    free(reader.data);
     gray_net_close(sock);
 
     int receive_error = reader.receive_error;
@@ -528,9 +554,11 @@ static GrayHttpResponse do_request(GrayArena *arena, const char *method,
         return request_failure(arena, error_response, error_code, gray_errno_code(receive_error), "receive failed");
     }
 
+    if (reader.allocation_failed)
+        return request_failure(arena, error_response, error_code, GRAY_ERR_Unavailable, "out of memory");
     if (reader.over_limit) {
         return request_failure(arena, error_response, error_code, GRAY_ERR_OutOfRange,
-            "response exceeds the 1 MB limit");
+            "response exceeds the size limit");
     }
 
     if (result.status == 0) {
@@ -543,28 +571,28 @@ static GrayHttpResponse do_request(GrayArena *arena, const char *method,
     return result;
 }
 
-GrayHttpResponse gray_http_get(GrayArena *arena, GrayString url, GrayMap *headers) {
-    return do_request(arena, "GET", url, (GrayString){"", 0}, headers, NULL);
+GrayHttpResponse gray_http_get(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes) {
+    return do_request(arena, "GET", url, (GrayString){"", 0}, headers, max_response_bytes, NULL);
 }
 
-GrayHttpResponse gray_http_post(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers) {
-    return do_request(arena, "POST", url, body, headers, NULL);
+GrayHttpResponse gray_http_post(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers, int64_t max_response_bytes) {
+    return do_request(arena, "POST", url, body, headers, max_response_bytes, NULL);
 }
 
-GrayHttpResponse gray_http_put(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers) {
-    return do_request(arena, "PUT", url, body, headers, NULL);
+GrayHttpResponse gray_http_put(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers, int64_t max_response_bytes) {
+    return do_request(arena, "PUT", url, body, headers, max_response_bytes, NULL);
 }
 
-GrayHttpResponse gray_http_delete(GrayArena *arena, GrayString url, GrayMap *headers) {
-    return do_request(arena, "DELETE", url, (GrayString){"", 0}, headers, NULL);
+GrayHttpResponse gray_http_delete(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes) {
+    return do_request(arena, "DELETE", url, (GrayString){"", 0}, headers, max_response_bytes, NULL);
 }
 
-GrayHttpResponse gray_http_head(GrayArena *arena, GrayString url, GrayMap *headers) {
-    return do_request(arena, "HEAD", url, (GrayString){"", 0}, headers, NULL);
+GrayHttpResponse gray_http_head(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes) {
+    return do_request(arena, "HEAD", url, (GrayString){"", 0}, headers, max_response_bytes, NULL);
 }
 
-GrayHttpResponse gray_http_patch(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers) {
-    return do_request(arena, "PATCH", url, body, headers, NULL);
+GrayHttpResponse gray_http_patch(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers, int64_t max_response_bytes) {
+    return do_request(arena, "PATCH", url, body, headers, max_response_bytes, NULL);
 }
 
 /* _result variants — status==0 indicates connection/request failure */
@@ -581,38 +609,38 @@ static GrayResult_http http_result(GrayArena *arena, GrayHttpResponse resp, int6
     return result;
 }
 
-GrayResult_http gray_http_get_result(GrayArena *arena, GrayString url, GrayMap *headers) {
+GrayResult_http gray_http_get_result(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes) {
     int64_t error_code = GRAY_ERR_Unknown;
-    GrayHttpResponse resp = do_request(arena, "GET", url, (GrayString){"", 0}, headers, &error_code);
+    GrayHttpResponse resp = do_request(arena, "GET", url, (GrayString){"", 0}, headers, max_response_bytes, &error_code);
     return http_result(arena, resp, error_code);
 }
 
-GrayResult_http gray_http_post_result(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers) {
+GrayResult_http gray_http_post_result(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers, int64_t max_response_bytes) {
     int64_t error_code = GRAY_ERR_Unknown;
-    GrayHttpResponse resp = do_request(arena, "POST", url, body, headers, &error_code);
+    GrayHttpResponse resp = do_request(arena, "POST", url, body, headers, max_response_bytes, &error_code);
     return http_result(arena, resp, error_code);
 }
 
-GrayResult_http gray_http_put_result(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers) {
+GrayResult_http gray_http_put_result(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers, int64_t max_response_bytes) {
     int64_t error_code = GRAY_ERR_Unknown;
-    GrayHttpResponse resp = do_request(arena, "PUT", url, body, headers, &error_code);
+    GrayHttpResponse resp = do_request(arena, "PUT", url, body, headers, max_response_bytes, &error_code);
     return http_result(arena, resp, error_code);
 }
 
-GrayResult_http gray_http_delete_result(GrayArena *arena, GrayString url, GrayMap *headers) {
+GrayResult_http gray_http_delete_result(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes) {
     int64_t error_code = GRAY_ERR_Unknown;
-    GrayHttpResponse resp = do_request(arena, "DELETE", url, (GrayString){"", 0}, headers, &error_code);
+    GrayHttpResponse resp = do_request(arena, "DELETE", url, (GrayString){"", 0}, headers, max_response_bytes, &error_code);
     return http_result(arena, resp, error_code);
 }
 
-GrayResult_http gray_http_head_result(GrayArena *arena, GrayString url, GrayMap *headers) {
+GrayResult_http gray_http_head_result(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes) {
     int64_t error_code = GRAY_ERR_Unknown;
-    GrayHttpResponse resp = do_request(arena, "HEAD", url, (GrayString){"", 0}, headers, &error_code);
+    GrayHttpResponse resp = do_request(arena, "HEAD", url, (GrayString){"", 0}, headers, max_response_bytes, &error_code);
     return http_result(arena, resp, error_code);
 }
 
-GrayResult_http gray_http_patch_result(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers) {
+GrayResult_http gray_http_patch_result(GrayArena *arena, GrayString url, GrayString body, GrayMap *headers, int64_t max_response_bytes) {
     int64_t error_code = GRAY_ERR_Unknown;
-    GrayHttpResponse resp = do_request(arena, "PATCH", url, body, headers, &error_code);
+    GrayHttpResponse resp = do_request(arena, "PATCH", url, body, headers, max_response_bytes, &error_code);
     return http_result(arena, resp, error_code);
 }

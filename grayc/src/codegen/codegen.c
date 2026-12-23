@@ -7994,10 +7994,10 @@ static bool emit_http_call(CodeGen *codegen, AstNode *node, const char *function
         strcmp(function_name, "head") == 0;
     if (!has_body && !no_body) return false;
 
-    /* headers is the last argument and may be omitted */
+    /* Headers and the response limit are optional. */
     int headers_index = has_body ? 2 : 1;
     int argument_count = node->data.call.argument_count;
-    if (argument_count != headers_index && argument_count != headers_index + 1) return false;
+    if (argument_count < headers_index || argument_count > headers_index + 2) return false;
 
     emit_formatted(codegen, "gray_http_%s%s(gray_default_arena, ", function_name, suffix);
     emit_expression(codegen, node->data.call.arguments[0]);
@@ -8008,6 +8008,9 @@ static bool emit_http_call(CodeGen *codegen, AstNode *node, const char *function
     emit(codegen, ", ");
     if (argument_count > headers_index) emit_address_of(codegen, node->data.call.arguments[headers_index]);
     else emit(codegen, "NULL");
+    emit(codegen, ", ");
+    if (argument_count > headers_index + 1) emit_expression(codegen, node->data.call.arguments[headers_index + 1]);
+    else emit(codegen, "GRAY_HTTP_DEFAULT_RESPONSE_BYTES");
     emit(codegen, ")");
     return true;
 }

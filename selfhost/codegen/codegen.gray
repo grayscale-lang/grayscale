@@ -7232,15 +7232,18 @@ fn gen_more_module_call(generator ^CodeGen, node ^ast.AstNode, module_name strin
         mut body_methods = false
         if function_name == "post" || function_name == "put" || function_name == "patch" { body_methods = true }
         if body_methods || function_name == "get" || function_name == "delete" || function_name == "head" {
-            // the headers argument is last and may be omitted
+            // Headers and the response limit are optional.
             mut headers_index i64 = 1
             if body_methods { headers_index = 2 }
-            if len(arguments) == headers_index || len(arguments) == headers_index + 1 {
+            if len(arguments) >= headers_index && len(arguments) <= headers_index + 2 {
                 mut http_pieces [string] = {gen_expr(generator, arguments[0])}
                 if body_methods { arrays.append(http_pieces, gen_expr(generator, arguments[1])) }
                 mut headers_text = "NULL"
                 if len(arguments) > headers_index && !(arguments[headers_index]^.kind == ast.NodeKind.MAP_VALUE && len(arguments[headers_index]^.map_value^.keys) == 0) { headers_text = address_of_arg(generator, arguments[headers_index]) }
                 arrays.append(http_pieces, headers_text)
+                mut limit_text = "GRAY_HTTP_DEFAULT_RESPONSE_BYTES"
+                if len(arguments) > headers_index + 1 { limit_text = gen_expr(generator, arguments[headers_index + 1]) }
+                arrays.append(http_pieces, limit_text)
                 return "gray_http_${function_name}${result_suffix}(gray_default_arena, ${strings.join(http_pieces, ", ")})"
             }
         }
