@@ -1,0 +1,43 @@
+import @server, @net, @http, @threads, @strings
+
+const HOST string = "127.0.0.1"
+const PORT i64 = 47367
+
+fn large(req HttpRequest) -> HttpResponse {
+    return server.text(200, strings.repeat("x", 16 * 1024 * 1024))
+}
+
+fn health(req HttpRequest) -> HttpResponse {
+    return server.text(200, "ok")
+}
+
+fn serve() {
+    app = HttpServer{host: HOST, port: PORT, max_connections: 1, read_timeout_ms: 3000, write_timeout_ms: 100}
+    mut router = server.add_router()
+    server.add_route(router, "GET", "/large", ()large)
+    server.add_route(router, "GET", "/", ()health)
+    err = server.serve(app, router)
+    assert(err == nil)
+}
+
+unsafe fn main() {
+    worker = threads.spawn(()serve)
+    sleep_ms(300)
+    conn, err = net.connect(HOST, PORT)
+    assert(err == nil)
+    net.set_timeout(conn, 3000)
+    mut _, _ = net.send(conn, "GET /large HTTP/1.1\r\n")
+    // Reading a request can take longer than the write timeout.
+    sleep_ms(250)
+    mut _, _ = net.send(conn, "Host: localhost\r\n\r\n")
+    first, read_err = net.receive(conn, 1)
+    assert(read_err == nil && first == "H")
+
+    // Leave the response unread. The only slot must become available again.
+    sleep_ms(500)
+    reply, next_err = http.get("http://127.0.0.1:47367/")
+    assert(next_err == nil && reply.status == 200 && reply.body == "ok")
+    net.close(conn)
+    assert(worker.is_alive)
+    println("[PASS] independent server write timeout")
+}

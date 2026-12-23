@@ -410,6 +410,7 @@ fn stdlib_sig_table() -> [StdlibSig] {
         StdlibSig{module: "server", name: "json", min_args: 2, max_args: 2, fallible: false, success_type: "", return_type: "HttpResponse", argument_indexes: {1}, argument_kinds: {"STRING"}},
         StdlibSig{module: "server", name: "listen", min_args: 2, max_args: 3, fallible: false, success_type: "", return_type: "void", argument_indexes: {0, 1, 2}, argument_kinds: {"ROUTER", "I64", "STRING"}},
         StdlibSig{module: "server", name: "redirect", min_args: 2, max_args: 2, fallible: false, success_type: "", return_type: "HttpResponse", argument_indexes: {1}, argument_kinds: {"STRING"}},
+        StdlibSig{module: "server", name: "serve", min_args: 2, max_args: 2, fallible: false, success_type: "", return_type: "Error", argument_indexes: {0, 1}, argument_kinds: {"HTTP_SERVER", "ROUTER"}},
         StdlibSig{module: "server", name: "text", min_args: 2, max_args: 2, fallible: false, success_type: "", return_type: "HttpResponse", argument_indexes: {1}, argument_kinds: {"STRING"}},
         StdlibSig{module: "sqlite", name: "close", min_args: 1, max_args: 1, fallible: false, success_type: "", return_type: "void", argument_indexes: {0}, argument_kinds: {"DATABASE"}},
         StdlibSig{module: "sqlite", name: "exec", min_args: 2, max_args: 2, fallible: true, success_type: "bool", return_type: "bool", argument_indexes: {0, 1}, argument_kinds: {"DATABASE", "STRING"}},

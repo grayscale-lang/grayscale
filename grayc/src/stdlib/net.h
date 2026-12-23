@@ -11,6 +11,8 @@
 #ifndef GRAY_NET_H
 #define GRAY_NET_H
 
+#define GRAY_NET_HOST_BUFFER_SIZE 256
+
 #include "../runtime/runtime.h"
 #include "io.h" /* GrayResult_string */
 
@@ -167,6 +169,7 @@ typedef struct {
 /* TCP client */
 GraySocket gray_net_dial(GrayArena *arena, GrayString host, int64_t port);
 /* Internal HTTP transport. Deadlines use monotonic milliseconds. */
+int gray_net_wait_until(int fd, bool writing, int64_t deadline);
 GraySocket gray_net_dial_until(GrayString host, int64_t port, int64_t deadline);
 int64_t gray_net_send_until(GraySocket sock, GrayString data, int64_t deadline);
 GrayString gray_net_recv_until(GrayArena *arena, GraySocket sock, int64_t maximum_bytes, int *error_number, int64_t deadline);

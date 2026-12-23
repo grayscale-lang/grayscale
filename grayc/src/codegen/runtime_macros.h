@@ -77,6 +77,7 @@
     X(GRAY_MEM_H) \
     X(GRAY_MIN_ARENA_SIZE) \
     X(GRAY_NET_H) \
+    X(GRAY_NET_HOST_BUFFER_SIZE) \
     X(GRAY_NET_RT_H) \
     X(GRAY_OS_H) \
     X(GRAY_PATH_H) \
@@ -100,6 +101,12 @@
     X(GRAY_RUNTIME_MOD_H) \
     X(GRAY_RUNTIME_WINDOWS) \
     X(GRAY_SEND_FLAGS) \
+    X(GRAY_SERVER_DEFAULT_CONNECTIONS) \
+    X(GRAY_SERVER_DEFAULT_HOST) \
+    X(GRAY_SERVER_DEFAULT_PORT) \
+    X(GRAY_SERVER_DEFAULT_READ_MS) \
+    X(GRAY_SERVER_DEFAULT_REQUEST_BYTES) \
+    X(GRAY_SERVER_DEFAULT_WRITE_MS) \
     X(GRAY_SERVER_H) \
     X(GRAY_SHUTDOWN_WRITE) \
     X(GRAY_SOCK_TIMEOUT_TYPE) \
@@ -133,6 +140,7 @@
     X(GrayFunctionSignatureEntry) \
     X(GrayHttpClient) \
     X(GrayHttpResponse) \
+    X(GrayHttpServer) \
     X(GrayHttpStream) \
     X(GrayIoFileInfo) \
     X(GrayMap) \
@@ -859,6 +867,7 @@
     X(gray_net_send_until) \
     X(gray_net_set_timeout) \
     X(gray_net_startup) \
+    X(gray_net_wait_until) \
     X(gray_os_arch) \
     X(gray_os_args) \
     X(gray_os_cpu_count) \
@@ -976,6 +985,7 @@
     X(gray_server_redirect) \
     X(gray_server_route) \
     X(gray_server_router) \
+    X(gray_server_serve) \
     X(gray_server_text) \
     X(gray_set_panic_call) \
     X(gray_sized_add_check) \

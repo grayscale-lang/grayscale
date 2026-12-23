@@ -1,0 +1,99 @@
+import @server, @net, @http, @threads, @strings
+
+const HOST string = "127.0.0.1"
+const PORT i64 = 47366
+const URL string = "http://127.0.0.1:47366/"
+const LIMIT i64 = 100000
+
+fn health(req HttpRequest) -> HttpResponse {
+    return server.text(200, "ok")
+}
+
+fn echo(req HttpRequest) -> HttpResponse {
+    return server.text(200, "${len(req.body)}")
+}
+
+fn middleware(req ^HttpRequest, resp ^HttpResponse) {
+    resp^.headers["X-Test"] = "yes"
+}
+
+fn serve() {
+    app = HttpServer{host: HOST, port: PORT, max_connections: 2, max_request_bytes: LIMIT, read_timeout_ms: 600}
+    mut router = server.add_router()
+    server.cors(router, "*")
+    server.add_route(router, "GET", "/", ()health)
+    server.add_route(router, "POST", "/", ()echo)
+    server.add_middleware(router, ()middleware)
+    err = server.serve(app, router)
+    assert(err == nil, "server failed to listen")
+}
+
+fn invalid(app HttpServer) {
+    mut router = server.add_router()
+    err = server.serve(app, router)
+    assert(err != nil && err.code == .InvalidInput, "invalid server settings")
+}
+
+fn check_health() {
+    reply, err = http.get(URL)
+    assert(err == nil && reply.status == 200 && reply.body == "ok")
+    assert(reply.headers["Access-Control-Allow-Origin"] == "*" && reply.headers["X-Test"] == "yes")
+}
+
+fn send_request(wire string, status string) {
+    conn, err = net.connect(HOST, PORT)
+    assert(err == nil)
+    net.set_timeout(conn, 2000)
+    mut _, _ = net.send(conn, wire)
+    head, _ = net.receive(conn, 4096)
+    assert(strings.starts_with(head, "HTTP/1.1 " + status), head)
+    net.close(conn)
+}
+
+unsafe fn main() {
+    defaults = HttpServer{}
+    assert(defaults.host == "0.0.0.0" && defaults.port == 8080)
+    assert(defaults.read_timeout_ms == 30000 && defaults.write_timeout_ms == 30000)
+    assert(defaults.max_connections == 1024 && defaults.max_request_bytes == 1048576)
+    invalid(HttpServer{host: ""})
+    invalid(HttpServer{host: "127.0.0.1\0x"})
+    invalid(HttpServer{host: HOST, port: -1})
+    invalid(HttpServer{host: HOST, port: 65536})
+    invalid(HttpServer{host: HOST, read_timeout_ms: 0})
+    invalid(HttpServer{host: HOST, write_timeout_ms: -1})
+    invalid(HttpServer{host: HOST, max_connections: 0})
+    invalid(HttpServer{host: HOST, max_request_bytes: 0})
+
+    worker = threads.spawn(()serve)
+    sleep_ms(300)
+    check_health()
+    mut router = server.add_router()
+    busy = server.serve(server.HttpServer{host: HOST, port: PORT}, router)
+    assert(busy != nil && busy.code == .AddressInUse)
+
+    // Both lengths have five digits. Count headers and payload together.
+    prefix = "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: "
+    suffix = "\r\n\r\n"
+    size = LIMIT - len(prefix) - 5 - len(suffix)
+    send_request(prefix + "${size}" + suffix + strings.repeat("a", size), "200")
+    send_request(prefix + "${size + 1}" + suffix, "413")
+    send_request(prefix + "9223372036854775807" + suffix, "413")
+    send_request("GET / HTTP/1.1\r\nX-Test: " + strings.repeat("a", LIMIT), "413")
+
+    one, first_err = net.connect(HOST, PORT)
+    assert(first_err == nil)
+    net.set_timeout(one, 2000)
+    mut _, _ = net.send(one, "GET /")
+    check_health()
+    two, second_err = net.connect(HOST, PORT)
+    assert(second_err == nil)
+    sleep_ms(50)
+    send_request("GET / HTTP/1.1\r\n\r\n", "503")
+    net.close(two)
+    mut _, closed = net.receive(one, 1)
+    assert(closed != nil && closed.code == .Closed, "read deadline")
+    net.close(one)
+    check_health()
+    assert(worker.is_alive)
+    println("[PASS] server settings, request size, connection limit and read timeout")
+}

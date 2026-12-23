@@ -359,6 +359,7 @@ fn stdlib_c_table() -> [StdlibC] {
         StdlibC{module: "http", name: "patch", c_name: "gray_http_patch_result", takes_arena: true, pointer_params: {2}, defaults: {"", "", "", "GRAY_HTTP_DEFAULT_RESPONSE_BYTES"}},
         StdlibC{module: "http", name: "delete", c_name: "gray_http_delete_result", takes_arena: true, pointer_params: {1}, defaults: {"", "", "GRAY_HTTP_DEFAULT_RESPONSE_BYTES"}},
         StdlibC{module: "http", name: "head", c_name: "gray_http_head_result", takes_arena: true, pointer_params: {1}, defaults: {"", "", "GRAY_HTTP_DEFAULT_RESPONSE_BYTES"}},
+        StdlibC{module: "server", name: "serve", c_name: "gray_server_serve", takes_arena: true, pointer_params: {1}, defaults: {"", ""}},
         StdlibC{module: "server", name: "listen", c_name: "gray_server_listen", takes_arena: false, pointer_params: {1}, defaults: {"", "", "\"0.0.0.0\""}},
         StdlibC{module: "server", name: "cors", c_name: "gray_server_cors", takes_arena: false, pointer_params: {0}, defaults: {"", ""}},
         StdlibC{module: "server", name: "add_middleware", c_name: "gray_server_add_middleware", takes_arena: false, pointer_params: {0}, defaults: {"", "", ""}},

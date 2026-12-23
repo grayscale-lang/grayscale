@@ -3585,7 +3585,7 @@ typedef enum {
      * converted to f64. */
     EXPECTED_ARGUMENT_F64_NUMBER,
     EXPECTED_ARGUMENT_MUTEX, EXPECTED_ARGUMENT_THREAD, EXPECTED_ARGUMENT_SPINLOCK, EXPECTED_ARGUMENT_ARENA,
-    EXPECTED_ARGUMENT_DATABASE, EXPECTED_ARGUMENT_ROUTER, EXPECTED_ARGUMENT_POINTER,
+    EXPECTED_ARGUMENT_DATABASE, EXPECTED_ARGUMENT_HTTP_SERVER, EXPECTED_ARGUMENT_ROUTER, EXPECTED_ARGUMENT_POINTER,
     /* A value stored into or compared with the array in argument 0: checked
      * as that array's element type. */
     EXPECTED_ARGUMENT_ELEMENT_OF_FIRST,
@@ -3651,6 +3651,7 @@ static bool argument_kind_matches(ExpectedArgumentKind expected, GrayType *actua
     case EXPECTED_ARGUMENT_SPINLOCK:   return actual->kind == TYPE_KIND_STRUCT && actual->name && strcmp(actual->name, "SpinLock") == 0;
     case EXPECTED_ARGUMENT_ARENA:      return actual->kind == TYPE_KIND_STRUCT && actual->name && strcmp(actual->name, "Arena") == 0;
     case EXPECTED_ARGUMENT_DATABASE:   return actual->kind == TYPE_KIND_STRUCT && actual->name && strcmp(actual->name, "Database") == 0;
+    case EXPECTED_ARGUMENT_HTTP_SERVER: return actual->kind == TYPE_KIND_STRUCT && actual->name && strcmp(actual->name, "HttpServer") == 0;
     case EXPECTED_ARGUMENT_ROUTER:     return actual->kind == TYPE_KIND_STRUCT && actual->name && strcmp(actual->name, "Router") == 0;
     case EXPECTED_ARGUMENT_POINTER:  return actual->kind == TYPE_KIND_POINTER;
     /* An empty map literal `{:}` carries no key or value type yet. */
@@ -3710,6 +3711,7 @@ static const char *expected_kind_name(ExpectedArgumentKind kind) {
     case EXPECTED_ARGUMENT_SPINLOCK: return "SpinLock";
     case EXPECTED_ARGUMENT_ARENA:    return "Arena";
     case EXPECTED_ARGUMENT_DATABASE: return "Database";
+    case EXPECTED_ARGUMENT_HTTP_SERVER: return "HttpServer";
     case EXPECTED_ARGUMENT_ROUTER:   return "Router";
     case EXPECTED_ARGUMENT_POINTER:  return "a pointer";
     case EXPECTED_ARGUMENT_I64_POINTER: return "^i64";
@@ -4167,6 +4169,7 @@ static const StdlibFunctionMetadata stdlib_function_metadata[] = {
     {"server", "json",       2, 2, false, FALLIBLE_TYPE_NONE, 1, {{1, EXPECTED_ARGUMENT_STRING}}, "HttpResponse"},
     {"server", "listen",     2, 3, false, FALLIBLE_TYPE_NONE, 3, {{0, EXPECTED_ARGUMENT_ROUTER}, {1, EXPECTED_ARGUMENT_I64}, {2, EXPECTED_ARGUMENT_STRING}}, "void"},
     {"server", "redirect",   2, 2, false, FALLIBLE_TYPE_NONE, 1, {{1, EXPECTED_ARGUMENT_STRING}}, "HttpResponse"},
+    {"server", "serve",      2, 2, false, FALLIBLE_TYPE_NONE, 2, {{0, EXPECTED_ARGUMENT_HTTP_SERVER}, {1, EXPECTED_ARGUMENT_ROUTER}}, "Error"},
     {"server", "text",       2, 2, false, FALLIBLE_TYPE_NONE, 1, {{1, EXPECTED_ARGUMENT_STRING}}, "HttpResponse"},
     /* sqlite */
     {"sqlite", "close",        1, 1,  false, FALLIBLE_TYPE_NONE,            1, {{0, EXPECTED_ARGUMENT_DATABASE}}, "void"},
@@ -4876,6 +4879,7 @@ static const struct { const char *type; const char *module_name; } stdlib_opaque
         {"Database",     "sqlite"},
         {"Router",       "server"},
         {"HttpRequest",  "server"},
+        {"HttpServer", "server"},
         {"HttpClient", "http"},
         {"HttpStream", "http"},
         {"HttpResponse", "http"},
@@ -13176,7 +13180,7 @@ static GrayType *resolve_struct_value(TypeChecker *checker, AstNode *node) {
      * the name, since `Database` etc. are free for a user struct otherwise. */
     {
         const char *opaque_bare = unqualified_display_name(struct_name);
-        if (strcmp(opaque_bare, "HttpClient") != 0 && is_stdlib_opaque_type_available(checker, opaque_bare)) {
+        if (strcmp(opaque_bare, "HttpClient") != 0 && strcmp(opaque_bare, "HttpServer") != 0 && is_stdlib_opaque_type_available(checker, opaque_bare)) {
             /* The name resolves to the stdlib opaque type unless a user
              * struct/enum shadows it (only possible when the module is not
              * imported — but be defensive). Only a user declaration has a
@@ -22062,6 +22066,12 @@ void typechecker_check(TypeChecker *checker, AstNode *program) {
     }
 
     if (program_imports_module(checker, "server")) {
+        static const char *names[] = {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"};
+        GrayType **types = arena_allocate(checker->arena, 6 * sizeof(*types));
+        types[0] = &TYPE_STRING;
+        for (int i = 1; i < 6; i++) types[i] = &TYPE_I64;
+        register_struct(checker, "HttpServer", "HttpServer", names, types, 6);
+
         const char **field_names = arena_allocate(checker->arena, sizeof(const char *) * 6);
         GrayType **field_types = arena_allocate(checker->arena, sizeof(GrayType *) * 6);
         field_names[0] = "method"; field_names[1] = "path"; field_names[2] = "body";

@@ -15,6 +15,37 @@
 #include "../runtime/map.h"
 #include "http.h"
 
+#define GRAY_SERVER_DEFAULT_HOST "0.0.0.0"
+#define GRAY_SERVER_DEFAULT_PORT 8080
+#define GRAY_SERVER_DEFAULT_READ_MS 30000
+#define GRAY_SERVER_DEFAULT_WRITE_MS 30000
+#define GRAY_SERVER_DEFAULT_CONNECTIONS 1024
+#define GRAY_SERVER_DEFAULT_REQUEST_BYTES 1048576
+
+/*@man HttpServer
+ *@module server
+ *@group Types
+ *@kind type
+ *@field host string
+ *@field port i64
+ *@field read_timeout_ms i64
+ *@field write_timeout_ms i64
+ *@field max_connections i64
+ *@field max_request_bytes i64
+ *@desc HttpServer{} listens on 0.0.0.0 port 8080 with separate 30000 ms read and write deadlines, 1024 simultaneous connections and a 1048576 byte request limit including headers. Override any subset of these fields.
+ *@example
+ *   app = HttpServer{host: "127.0.0.1", port: 8080, max_connections: 500}
+ *@end
+ */
+typedef struct {
+    GrayString host;
+    int64_t port;
+    int64_t read_timeout_ms;
+    int64_t write_timeout_ms;
+    int64_t max_connections;
+    int64_t max_request_bytes;
+} GrayHttpServer;
+
 /*@man HttpRequest
  *@module server
  *@group Types
@@ -128,6 +159,29 @@ GrayRouter gray_server_router(void);
 /* Register a route: server.route(router, method, pattern, handler) */
 void gray_server_route(GrayRouter *router, GrayString method, GrayString pattern,
                      GrayHttpResponse (*handler)(GrayRequest));
+
+/*@man serve
+ *@module server
+ *@group Routing
+ *@sig serve(app HttpServer, router Router) -> Error
+ *@desc Serve the router until the process exits. Invalid settings return InvalidInput and binding failures return a system error. Use a nonempty host, port 1 through 65535, and positive timeouts and limits. A timed-out connection closes. Oversized requests receive 413 and excess connections receive 503.
+ *@example
+ *   import @server
+ *
+ *   fn home(req HttpRequest) -> HttpResponse {
+ *       return server.text(200, "Hello, World!")
+ *   }
+ *
+ *   fn main() {
+ *       app = HttpServer{host: "127.0.0.1", port: 8080, max_connections: 500}
+ *       mut router = server.add_router()
+ *       server.add_route(router, "GET", "/", ()home)
+ *       err = server.serve(app, router)
+ *       if err != nil { println(err) }
+ *   }
+ *@end
+ */
+GrayError *gray_server_serve(GrayArena *arena, GrayHttpServer app, GrayRouter *router);
 
 /*@man listen
  *@module server

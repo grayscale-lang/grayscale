@@ -17,7 +17,6 @@
 #include <pthread.h>
 #include <stdlib.h>
 
-#define GRAY_NET_HOST_BUFFER_SIZE         256
 #define GRAY_NET_PORT_BUFFER_SIZE         16
 #define GRAY_NET_MAX_RECEIVE_BUFFER_SIZE     1048576
 #define GRAY_NET_LISTEN_BACKLOG   128
@@ -202,7 +201,7 @@ static void net_host_cstring(GrayString host, char *buffer, size_t buffer_size) 
     gray_cstr(host, buffer, buffer_size);
 }
 
-static int wait_until(int fd, bool writing, int64_t deadline) {
+int gray_net_wait_until(int fd, bool writing, int64_t deadline) {
     for (;;) {
         int64_t left = deadline - (int64_t)(gray_runtime_uptime() * 1000);
         if (left <= 0) return ETIMEDOUT;
@@ -301,7 +300,7 @@ GraySocket gray_net_dial_until(GrayString host, int64_t port, int64_t deadline) 
     else if (connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
         error = gray_sock_io_error();
         if (error == EINPROGRESS || error == EAGAIN || error == EWOULDBLOCK) {
-            error = wait_until(fd, true, deadline);
+            error = gray_net_wait_until(fd, true, deadline);
             if (!error) error = gray_sock_connect_error(fd);
         }
     }
@@ -382,7 +381,7 @@ static int net_send_all(GraySocket sock, GrayString data, int64_t *written, int6
     int error_number = data.data ? 0 : EINVAL;
     gray_sock_suppress_sigpipe(file_descriptor);
     while (!error_number && *written < data.len) {
-        if (deadline && (error_number = wait_until(file_descriptor, true, deadline)) != 0) break;
+        if (deadline && (error_number = gray_net_wait_until(file_descriptor, true, deadline)) != 0) break;
         int64_t sent = (int64_t)send(file_descriptor, data.data + *written, (int)(data.len - *written), GRAY_SEND_FLAGS);
         if (sent >= 0) *written += sent;
         else {
@@ -426,7 +425,7 @@ static GrayString net_receive(GrayArena *arena, uint64_t id, int file_descriptor
 
     int64_t bytes_received;
     for (;;) {
-        if (deadline && (*error_number = wait_until(file_descriptor, false, deadline)) != 0)
+        if (deadline && (*error_number = gray_net_wait_until(file_descriptor, false, deadline)) != 0)
             return (GrayString){"", 0};
         bytes_received = (int64_t)recv(file_descriptor, buffer, (int)buffer_size, 0);
         if (bytes_received >= 0) break;
@@ -572,8 +571,7 @@ GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
         return sock;
     }
 
-    int option = 1;
-    setsockopt(file_descriptor, SOL_SOCKET, SO_REUSEADDR, (const char *)&option, sizeof(option));
+    gray_sock_prepare_listener(file_descriptor);
 
     if (bind(file_descriptor, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
         listen(file_descriptor, GRAY_NET_LISTEN_BACKLOG) != 0) {

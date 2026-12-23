@@ -134,7 +134,18 @@ static inline void gray_sock_suppress_sigpipe(int file_descriptor) {
 
 #endif
 
-/* Deadline-bound client sockets stay nonblocking. Wait only for the
+/* Winsock's SO_REUSEADDR permits a second listener on a live address.
+ * Keep its default binding rules so a duplicate bind reports EADDRINUSE. */
+static inline void gray_sock_prepare_listener(int fd) {
+#if GRAY_RUNTIME_WINDOWS
+    (void)fd;
+#else
+    int option = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&option, sizeof(option));
+#endif
+}
+
+/* Deadline-bound sockets stay nonblocking. Wait only for the
  * remaining budget and translate Winsock's pending-operation errors. */
 static inline bool gray_sock_nonblocking(int fd) {
 #if GRAY_RUNTIME_WINDOWS

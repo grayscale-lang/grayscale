@@ -1,0 +1,7 @@
+import @server
+
+fn main() {
+    mut router = server.add_router()
+    println(server.serve(123, router))
+    println(server.serve(HttpServer{}, 123))
+}

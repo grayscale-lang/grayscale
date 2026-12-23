@@ -4583,10 +4583,28 @@ An HTTP server module with dynamic handlers and path parameters.
 | `add_router` | `() -> Router` | Create a new router |
 | `add_route` | `(router Router, method string, path string, handler func(HttpRequest) -> HttpResponse)` | Add a route with handler function |
 | `listen` | `(router Router, port i64, host string = "0.0.0.0")` | Start HTTP server on port, bound to host (default `"0.0.0.0"`), which takes the same forms as in `net.listen`; blocks until killed. If it cannot listen (the port is in use or outside 0 to 65535, permission is denied, or the host does not resolve) it panics, naming the system's reason |
+| `serve` | `(app HttpServer, router Router) -> Error` | Start a server with the supplied settings and router. Blocks on success and returns an error if startup fails |
 | `cors` | `(router Router, origin string)` | Enable CORS with the given origin |
 | `add_middleware` | `(router Router, middleware func(^HttpRequest, ^HttpResponse))` | Register a middleware function |
 
 A request runs the first route registered for its method and path. `HEAD` on a path with no `HEAD` route runs the matching `GET` route. No response to `HEAD` carries a body, and its `Content-Length` is the length the body would have had. For any other method with no route on a path that has routes, the server answers `405 Method Not Allowed` with an `Allow` header listing the accepted methods, except that with CORS enabled `OPTIONS` is answered `204 No Content`. A route registered for `HEAD` or `OPTIONS` takes precedence over these. A path with no routes is answered `404 Not Found`. Middleware runs on these generated responses too. A `204` response is sent without a body or `Content-Length`.
+
+#### HttpServer configuration
+
+Import `@server` to use `HttpServer`. A literal such as `HttpServer{host: "127.0.0.1", max_connections: 500}` uses the defaults for every omitted field. The router supplies the routes, middleware and CORS settings independently.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `host` | `string` | `"0.0.0.0"` | Listening address |
+| `port` | `i64` | `8080` | Listening port |
+| `read_timeout_ms` | `i64` | `30000` | Milliseconds from acceptance to receipt of the complete request |
+| `write_timeout_ms` | `i64` | `30000` | Milliseconds to send the entire response, starting with the first write attempt |
+| `max_connections` | `i64` | `1024` | Simultaneous connections per server |
+| `max_request_bytes` | `i64` | `1048576` | Maximum combined size of the request line, headers, separators and body in bytes |
+
+`server.serve` returns `InvalidInput` before listening if the host is empty, contains a NUL byte or exceeds 255 bytes, the port is outside 1 through 65535, or any timeout or limit is zero or negative. If the host cannot be resolved or the socket cannot listen, it returns the corresponding error, such as `AddressInUse`.
+
+Each deadline applies to the whole operation. Progress does not restart the timer. A timeout closes only that connection. Excess connections receive `503 Service Unavailable`. Requests exceeding the configured size or the runtime ceiling of 2147483647 bytes receive `413 Payload Too Large`. The server grows the request buffer as data arrives.
 
 #### Router Members
 
@@ -4625,7 +4643,7 @@ do main() {
 
 A handler returns an `HttpResponse` (see the HttpResponse Type under `@http`). The server sends every entry in its `headers` map, and sets `Content-Length` and `Connection` itself: a `Content-Length`, `Transfer-Encoding` or `Connection` entry in the map is not sent. A header key or value containing CR or LF panics.
 
-A request has 30 seconds in total to arrive, counted from the connection being accepted. A connection that has not sent a complete request by then is closed without a response, however slowly it is still sending, and so is one whose headers are cut short by the peer closing the connection. A request whose body ends before its declared `Content-Length` because the peer closed the connection is answered `400 Bad Request`, and one whose headers, or headers and declared body, do not fit in 64 KiB is answered `413 Payload Too Large`. No handler or middleware runs for any of these.
+With `server.listen`, a request has 30 seconds in total to arrive, counted from the connection being accepted. A connection that has not sent a complete request by then is closed without a response, however slowly it is still sending, and so is one whose headers are cut short by the peer closing the connection. With either server function, a request whose body ends before its declared `Content-Length` because the peer closed the connection is answered `400 Bad Request`, and one whose headers, or headers and declared body, do not fit within the request limit (a 64 KiB buffer including the terminating byte for `server.listen`) is answered `413 Payload Too Large`. No handler or middleware runs for any of these.
 
 A client that disconnects while its response is being sent ends only that connection; the server keeps serving others.
 

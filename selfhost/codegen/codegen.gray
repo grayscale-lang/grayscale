@@ -557,6 +557,7 @@ fn c_type(type_name string) -> string {
     if type_name == "FileInfo" { return "GrayIoFileInfo" }
     if type_name == "ExecResult" { return "GrayOsExecResult" }
     if type_name == "HttpRequest" { return "GrayRequest" }
+    if type_name == "HttpServer" { return "GrayHttpServer" }
     if type_name == "HttpClient" { return "GrayHttpClient" }
     if type_name == "HttpStream" { return "GrayHttpStream" }
     if type_name == "HttpResponse" { return "GrayHttpResponse" }
@@ -1920,6 +1921,14 @@ fn gen_struct_literal(generator ^CodeGen, node ^ast.AstNode) -> string {
         data^.field_values[i]^.zero_fill_length = saved_fill
         arrays.append(field_inits, ".${data^.field_names[i]} = ${field_value}")
     }
+    if data^.name == "HttpServer" && !maps.contains_key(generator^.structs, data^.name) {
+        if !maps.contains_key(given, "host") { arrays.append(field_inits, ".host = gray_string_lit(GRAY_SERVER_DEFAULT_HOST)") }
+        if !maps.contains_key(given, "port") { arrays.append(field_inits, ".port = GRAY_SERVER_DEFAULT_PORT") }
+        if !maps.contains_key(given, "read_timeout_ms") { arrays.append(field_inits, ".read_timeout_ms = GRAY_SERVER_DEFAULT_READ_MS") }
+        if !maps.contains_key(given, "write_timeout_ms") { arrays.append(field_inits, ".write_timeout_ms = GRAY_SERVER_DEFAULT_WRITE_MS") }
+        if !maps.contains_key(given, "max_connections") { arrays.append(field_inits, ".max_connections = GRAY_SERVER_DEFAULT_CONNECTIONS") }
+        if !maps.contains_key(given, "max_request_bytes") { arrays.append(field_inits, ".max_request_bytes = GRAY_SERVER_DEFAULT_REQUEST_BYTES") }
+    }
     if data^.name == "HttpClient" && !maps.contains_key(generator^.structs, data^.name) {
         if !maps.contains_key(given, "timeout_ms") { arrays.append(field_inits, ".timeout_ms = GRAY_HTTP_DEFAULT_TIMEOUT_MS") }
         if !maps.contains_key(given, "max_response_bytes") { arrays.append(field_inits, ".max_response_bytes = GRAY_HTTP_DEFAULT_RESPONSE_BYTES") }
@@ -2219,7 +2228,7 @@ fn needs_copy_walk(generator ^CodeGen, written_type string, count_strings bool) 
             return enum_found
         }
         // the stdlib HttpResponse holds a string and a headers map
-        return is_http_response_type(type_name) || unqualified_type_name(type_name) == "HttpClient"
+        return is_http_response_type(type_name) || unqualified_type_name(type_name) == "HttpClient" || unqualified_type_name(type_name) == "HttpServer"
     }
     if arrays.contains(generator^.copy_walk, type_name) { return false }
     arrays.append(generator^.copy_walk, type_name)
@@ -2254,6 +2263,10 @@ fn value_deep_copy(generator ^CodeGen, written_type string, source string) -> st
     if is_array_type(type_name) { return array_deep_copy(generator, type_name, source) }
     if is_map_type(type_name) { return map_deep_copy(generator, type_name, source) }
     if !maps.contains_key(generator^.structs, type_name) && is_tagged_enum(generator, type_name) { return enum_deep_copy(generator, type_name, source) }
+    if !maps.contains_key(generator^.structs, type_name) && unqualified_type_name(type_name) == "HttpServer" {
+        id = next_id(generator)
+        return "({ GrayHttpServer _server${id} = ${source}; _server${id}.host = ${value_deep_copy(generator, "string", "_server${id}.host")}; _server${id}; })"
+    }
     if !maps.contains_key(generator^.structs, type_name) && unqualified_type_name(type_name) == "HttpClient" {
         id = next_id(generator)
         return "({ GrayHttpClient _client${id} = ${source}; _client${id}.headers = ${value_deep_copy(generator, "map[string:string]", "_client${id}.headers")}; _client${id}; })"
@@ -2421,7 +2434,7 @@ fn unqualified_type_name(type_name string) -> string {
 // the same name is found in generator^.structs first.
 fn compiler_struct_name(type_name string) -> string {
     bare_name = unqualified_type_name(type_name)
-    if arrays.contains({"SourceLocation", "ExecResult", "FileInfo", "HttpRequest", "HttpClient", "HttpResponse", "UUID"}, bare_name) { return bare_name }
+    if arrays.contains({"SourceLocation", "ExecResult", "FileInfo", "HttpRequest", "HttpServer", "HttpClient", "HttpResponse", "UUID"}, bare_name) { return bare_name }
     return ""
 }
 
@@ -2445,6 +2458,10 @@ fn compiler_struct_fields(struct_name string) -> ([string], [string]) {
         is "HttpRequest" {
             names = {"method", "path", "body", "query", "headers", "params"}
             field_types = {"string", "string", "string", "map[string:string]", "map[string:string]", "map[string:string]"}
+        }
+        is "HttpServer" {
+            names = {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"}
+            field_types = {"string", "i64", "i64", "i64", "i64", "i64"}
         }
         is "HttpClient" {
             names = {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"}
@@ -4296,7 +4313,7 @@ fn register_reference(generator ^CodeGen, name string, value ^ast.AstNode) -> bo
 // arithmetic expression that is not a string, float or bool.
 // True for a struct the program declares and for the stdlib types that are structs in C.
 fn is_struct_kind_type(generator ^CodeGen, type_name string) -> bool {
-    return maps.contains_key(generator^.structs, type_name) || is_handle_type(type_name) || type_name == "UUID" || type_name == "ExecResult" || type_name == "HttpClient" || is_http_response_type(type_name)
+    return maps.contains_key(generator^.structs, type_name) || is_handle_type(type_name) || type_name == "UUID" || type_name == "ExecResult" || type_name == "HttpClient" || type_name == "HttpServer" || is_http_response_type(type_name)
 }
 
 fn declares_auto_type(generator ^CodeGen, value ^ast.AstNode) -> bool {
@@ -7330,6 +7347,7 @@ fn gen_more_module_call(generator ^CodeGen, node ^ast.AstNode, module_name strin
     if module_name == "time" && len(arguments) == 2 && (function_name == "add_minutes" || function_name == "add_months") { return "gray_time_${function_name}(${gen_expr(generator, arguments[0])}, ${gen_expr(generator, arguments[1])})" }
     if module_name == "threads" && function_name == "get_id" { return "gray_threads_id()" }
     if module_name == "server" {
+        if function_name == "serve" && len(arguments) == 2 { return "gray_server_serve(gray_default_arena, ${gen_expr(generator, arguments[0])}, ${address_of_arg(generator, arguments[1])})" }
         if function_name == "add_router" { return "gray_server_router()" }
         if function_name == "add_route" && len(arguments) == 4 {
             return "gray_server_route(${address_of_arg(generator, arguments[0])}, ${gen_expr(generator, arguments[1])}, ${gen_expr(generator, arguments[2])}, (GrayHttpResponse (*)(GrayRequest))${gen_expr(generator, arguments[3])})"

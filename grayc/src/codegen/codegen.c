@@ -894,6 +894,7 @@ static const char *gray_type_to_c_codegen(CodeGen *codegen, const char *type_nam
         }
     }
     if (strcmp(type_name, "HttpRequest") == 0) return "GrayRequest";
+    if (strcmp(type_name, "HttpServer") == 0) return "GrayHttpServer";
     if (strcmp(type_name, "HttpClient") == 0) return "GrayHttpClient";
     if (strcmp(type_name, "HttpStream") == 0) return "GrayHttpStream";
     if (strcmp(type_name, "HttpResponse") == 0) return "GrayHttpResponse";
@@ -1150,7 +1151,11 @@ static bool type_needs_copy_walk(CodeGen *codegen, const char *gray_type_name, b
     AstNode *struct_declaration = find_struct_declaration(codegen, gray_type_name);
     if (!struct_declaration) {
         AstNode *enum_declaration = tagged_enum_declaration(codegen, gray_type_name);
-        if (!enum_declaration) return is_stdlib_http_response(codegen, gray_type_name) || strcmp(gray_type_to_c_codegen(codegen, gray_type_name), "GrayHttpClient") == 0; /* headers map */
+        if (!enum_declaration) {
+            const char *c_type = gray_type_to_c_codegen(codegen, gray_type_name);
+            return strcmp(c_type, "GrayHttpServer") == 0 || strcmp(c_type, "GrayHttpClient") == 0 ||
+                   is_stdlib_http_response(codegen, gray_type_name);
+        }
         /* A tagged enum holds whatever its variants' payloads hold. */
         if (visit_stack_contains(&copy_walk_visiting, gray_type_name)) return false;
         visit_stack_push(&copy_walk_visiting, gray_type_name);
@@ -1349,6 +1354,15 @@ static bool emit_copy_call_if_recursive(CodeGen *codegen, const char *type, cons
 
 static void emit_struct_deep_copy(CodeGen *codegen, const char *struct_type_name, const char *source_variable) {
     AstNode *struct_declaration = find_struct_declaration(codegen, struct_type_name);
+    if (!struct_declaration && strcmp(gray_type_to_c_codegen(codegen, struct_type_name), "GrayHttpServer") == 0) {
+        int id = codegen_next_id(codegen);
+        char host[MESSAGE_BUFFER_SIZE];
+        snprintf(host, sizeof(host), "_server%d.host", id);
+        emit_formatted(codegen, "({ GrayHttpServer _server%d = %s; %s = ", id, source_variable, host);
+        emit_value_deep_copy(codegen, "string", host);
+        emit_formatted(codegen, "; _server%d; })", id);
+        return;
+    }
     if (!struct_declaration && strcmp(gray_type_to_c_codegen(codegen, struct_type_name), "GrayHttpClient") == 0) {
         int id = codegen_next_id(codegen);
         char headers[MESSAGE_BUFFER_SIZE];
@@ -3247,7 +3261,9 @@ static void emit_struct_value(CodeGen *codegen, AstNode *node) {
      * friends). ((T){.a=x, .b=y}) reads as one token run everywhere. */
     emit(codegen, "(");
     bool http_client = !hoist_declaration && strcmp(struct_name_text, "HttpClient") == 0;
-    if (http_client) emit(codegen, "(GrayHttpClient){");
+    bool http_server = !hoist_declaration && strcmp(struct_name_text, "HttpServer") == 0;
+    if (http_server) emit(codegen, "(GrayHttpServer){");
+    else if (http_client) emit(codegen, "(GrayHttpClient){");
     else emit_formatted(codegen, "(GrayStruct_%s){", struct_name_text);
     /* Look up the struct decl so we can thread each field's declared
      * type into emit_expression as current_variable_type. Without it, an
@@ -3293,6 +3309,15 @@ static void emit_struct_value(CodeGen *codegen, AstNode *node) {
     /* Track whether an initialiser has been emitted so the separating comma
      * follows what was actually written, not the field's position. */
     bool emitted_field = (node->data.struct_value.count > 0);
+    if (http_server) {
+        const char *names[] = {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"};
+        const char *defaults[] = {"gray_string_lit(GRAY_SERVER_DEFAULT_HOST)", "GRAY_SERVER_DEFAULT_PORT", "GRAY_SERVER_DEFAULT_READ_MS", "GRAY_SERVER_DEFAULT_WRITE_MS", "GRAY_SERVER_DEFAULT_CONNECTIONS", "GRAY_SERVER_DEFAULT_REQUEST_BYTES"};
+        for (int i = 0; i < 6; i++) {
+            if (struct_literal_specifies_field(node, names[i])) continue;
+            emit_formatted(codegen, "%s.%s = %s", emitted_field ? ", " : "", names[i], defaults[i]);
+            emitted_field = true;
+        }
+    }
     if (http_client) {
         const char *names[] = {"timeout_ms", "max_response_bytes", "max_redirects", "headers"};
         const char *defaults[] = {"GRAY_HTTP_DEFAULT_TIMEOUT_MS", "GRAY_HTTP_DEFAULT_RESPONSE_BYTES",
@@ -6127,6 +6152,8 @@ static const CompilerStruct compiler_structs[] = {
                  {"i64", "i64", "i64", "bool", "bool", "bool"}},
     {"HttpRequest", {"method", "path", "body", "query", "headers", "params"},
                     {"string", "string", "string", "map[string:string]", "map[string:string]", "map[string:string]"}},
+    {"HttpServer", {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"},
+                   {"string", "i64", "i64", "i64", "i64", "i64"}},
     {"HttpClient", {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"},
                    {"i64", "i64", "bool", "i64", "map[string:string]"}},
     {"HttpResponse", {"status", "body", "headers"}, {"i64", "string", "map[string:string]"}},
@@ -7951,6 +7978,14 @@ static const PassthroughCall server_response_builders[] = {
 };
 
 static bool emit_server_call(CodeGen *codegen, AstNode *node, const char *function_name) {
+    if (strcmp(function_name, "serve") == 0 && node->data.call.argument_count == 2) {
+        emit(codegen, "gray_server_serve(gray_default_arena, ");
+        emit_expression(codegen, node->data.call.arguments[0]);
+        emit(codegen, ", ");
+        emit_address_of(codegen, node->data.call.arguments[1]);
+        emit(codegen, ")");
+        return true;
+    }
     if (strcmp(function_name, "add_router") == 0) {
         emit(codegen, "gray_server_router()");
         return true;
