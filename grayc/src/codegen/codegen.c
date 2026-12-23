@@ -13036,19 +13036,16 @@ static void collect_ensures(AstNode *block, AstNode ***ensures, int *count, int 
 /* A defer/ensure call's arguments, and the struct value a struct function is
  * called on, are evaluated when the statement runs and kept until the function
  * exits. Each captured one lives in a temporary named by the statement's
- * position and its slot (the receiver is slot -1). Literals carry no state, so
- * they stay in the call. */
+ * position and its slot (the receiver is slot -1). Only scalar literals can stay in
+ * the call because composite literals can read mutable state. */
 static bool ensure_value_is_captured(CodeGen *codegen, AstNode *value) {
     switch (value->kind) {
         case NODE_INTEGER_LITERAL: case NODE_FLOATING_POINT_LITERAL: case NODE_STRING_VALUE:
         case NODE_CHAR_VALUE: case NODE_BOOL_VALUE: case NODE_NIL_VALUE:
-        case NODE_ARRAY_VALUE: case NODE_MAP_VALUE: case NODE_STRUCT_VALUE:
             return false;
         default:
-            break;
+            return codegen_type_of(codegen, value) != NULL;
     }
-    GrayType *type = codegen_type_of(codegen, value);
-    return type && type->kind != TYPE_KIND_FUNCTION;
 }
 
 static AstNode *ensure_receiver(CodeGen *codegen, AstNode *call) {
