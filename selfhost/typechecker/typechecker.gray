@@ -355,7 +355,7 @@ fn checker_substitute_generics(checker ^TypeChecker, type_text string) -> string
 fn strip_stdlib_qualifiers(checker ^TypeChecker, written_name string) -> string {
     if !strings.contains(written_name, ".") { return written_name }
     mut result string = written_name
-    for_each opaque_name in {"Arena", "Builder", "Thread", "Mutex", "SpinLock", "Channel", "Socket", "Listener", "Database", "Router", "HttpRequest", "HttpResponse", "ExecResult", "FileInfo", "UUID"} {
+    for_each opaque_name in {"Arena", "Builder", "Thread", "Mutex", "SpinLock", "Channel", "Socket", "Listener", "Database", "Router", "HttpRequest", "HttpResponse", "HttpStream", "ExecResult", "FileInfo", "UUID"} {
         for_each owner in stdlib_opaque_modules(opaque_name) {
             result = strings.replace(result, "${owner}.${opaque_name}", opaque_name)
             for_each alias_entry in checker^.import_aliases {
@@ -4730,7 +4730,7 @@ fn report_write_to_handle_member(checker ^TypeChecker, report_node ^ast.AstNode,
             mut type_name = ""
             if object_type^.kind == types.TypeKind.STRUCT { type_name = object_type^.name }
             if object_type^.kind == types.TypeKind.POINTER { type_name = object_type^.element_type }
-            if arrays.contains({"UUID", "Builder", "Channel", "Thread", "Arena", "Database", "Router", "Socket", "Listener", "FileInfo", "ExecResult"}, type_name) && stdlib_opaque_type_available(checker, type_name) || type_name == "SourceLocation" {
+            if arrays.contains({"UUID", "Builder", "Channel", "Thread", "Arena", "Database", "Router", "Socket", "Listener", "HttpStream", "FileInfo", "ExecResult"}, type_name) && stdlib_opaque_type_available(checker, type_name) || type_name == "SourceLocation" {
                 add_diagnostic(checker, "E3219", error_registry.registry_message_formatted("E3219", {current^.member^.member, type_name}), report_node^.tok.file, report_node^.tok.line, report_node^.tok.col)
                 return true
             }
@@ -5258,7 +5258,7 @@ fn handle_type_in_copied_type(checker ^TypeChecker, copied_type ^types.GrayType,
         return handle_type_in_copied_type(checker, checker_type_from_name(checker, copied_type^.value_type), depth + 1)
     }
     if copied_type^.kind != types.TypeKind.STRUCT || copied_type^.name == "" { return "" }
-    handle_names [string] = {"Builder", "Channel", "Mutex", "SpinLock", "Thread", "Database", "Router", "Socket", "Listener", "Arena"}
+    handle_names [string] = {"Builder", "Channel", "Mutex", "SpinLock", "Thread", "Database", "Router", "Socket", "Listener", "HttpStream", "Arena"}
     for_each handle_name in handle_names {
         if copied_type^.name == handle_name { return handle_name }
     }
@@ -5830,6 +5830,10 @@ fn check_stdlib_module_arguments(checker ^TypeChecker, node ^ast.AstNode, signat
             check_function_argument_signature(checker, arguments[3], arg_types[3], callee, 4, "func(HttpRequest)->HttpResponse")
         } or signature^.name == "add_middleware" && argument_count == 2 && len(arg_types) >= 2 {
             check_function_argument_signature(checker, arguments[1], arg_types[1], callee, 2, "func(^HttpRequest,^HttpResponse)")
+        }
+    } or signature^.module == "http" && (signature^.name == "read" || signature^.name == "close") && len(arg_types) > 0 {
+        if arg_types[0]^.kind != types.TypeKind.STRUCT || arg_types[0]^.name != "HttpStream" {
+            report_argument_type(checker, arguments[0], 1, callee, "HttpStream", shown_type(checker, arg_types[0]))
         }
     } or signature^.module == "net" {
         if (signature^.name == "send" || signature^.name == "receive" || signature^.name == "receive_line" || signature^.name == "close" || signature^.name == "set_timeout" || signature^.name == "accept") && argument_count >= 1 && len(arg_types) >= 1 {
@@ -12784,6 +12788,7 @@ fn stdlib_opaque_modules(name string) -> [string] {
         is "Database" { return {"sqlite"} }
         is "Router" { return {"server"} }
         is "HttpRequest" { return {"server"} }
+        is "HttpStream" { return {"http"} }
         is "HttpResponse" { return {"http", "server"} }
         is "ExecResult" { return {"os"} }
         is "FileInfo" { return {"io"} }
@@ -13200,6 +13205,9 @@ fn register_stdlib_structs(checker ^TypeChecker) {
     pool = checker^.pool
     register_struct(checker, "SourceLocation", "SourceLocation", {"file", "line", "column"}, {pool^.type_string, pool^.type_i64, pool^.type_i64})
     headers = types.type_from_name(pool, "map[string:string]")
+    if program_imports_module(checker, "http") {
+        register_struct(checker, "HttpStream", "HttpStream", {"status", "headers", "is_open"}, {pool^.type_i64, headers, pool^.type_bool})
+    }
     if program_imports_module(checker, "server") || program_imports_module(checker, "http") {
         register_struct(checker, "HttpResponse", "HttpResponse", {"status", "body", "headers"}, {pool^.type_i64, pool^.type_string, headers})
     }

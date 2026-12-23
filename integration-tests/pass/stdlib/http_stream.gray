@@ -1,0 +1,107 @@
+import @http, @net, @threads, @strings
+
+const URL string = "http://127.0.0.1:47362/"
+const OK string = "HTTP/1.1 200 OK\r\n"
+const CHUNKED string = OK + "Transfer-Encoding: chunked\r\n\r\n"
+
+fn serve(listener Listener, wire string, wait_for_close bool) {
+    mut conn, _ = net.accept(listener)
+    mut _, _ = net.receive(conn, 65536)
+    mut _, _ = net.send(conn, wire)
+    if wait_for_close {
+        net.set_timeout(conn, 2000)
+        mut _, err = net.receive(conn, 1)
+        assert(err != nil && err.code == .Closed, "client waited for more data")
+    }
+    net.close(conn)
+}
+
+unsafe fn check_body(listener Listener, wire string, expected string, malformed bool) {
+    worker = threads.spawn_arg(()serve, listener, wire, false)
+    stream, err = http.get_stream(URL)
+    assert(err == nil && stream.status == 200 && stream.is_open)
+    defer http.close(stream)
+    mut body string = ""
+    loop {
+        chunk, failure = http.read(stream, 2)
+        if failure != nil {
+            assert(malformed && failure.code == .ParseFailure)
+            break
+        }
+        if len(chunk) == 0 {
+            assert(!malformed && body == expected)
+            again, eof_err = http.read(stream, 1)
+            assert(eof_err == nil && len(again) == 0)
+            break
+        }
+        assert(len(chunk) <= 2)
+        body += chunk
+    }
+    threads.join(worker)
+}
+
+unsafe fn invalid_headers(listener Listener, wire string, too_large bool) {
+    worker = threads.spawn_arg(()serve, listener, wire, false)
+    stream, err = http.get_stream(URL)
+    assert(err != nil && !stream.is_open)
+    if too_large {
+        assert(err.code == .OutOfRange)
+    } otherwise {
+        assert(err.code == .ParseFailure)
+    }
+    http.close(stream)
+    threads.join(worker)
+}
+
+unsafe fn main() {
+    listener, bind_err = net.listen(47362, "127.0.0.1")
+    assert(bind_err == nil)
+    defer net.close(listener)
+    // No body arrives until the client acts. Opening must stop at the headers.
+    waiting = threads.spawn_arg(()serve, listener, OK + "Content-Length: 4294967296\r\n\r\n", true)
+    early, early_err = http.get_stream(URL)
+    assert(early_err == nil && early.status == 200)
+    http.close(early)
+    threads.join(waiting)
+
+    wire = "HTTP/1.1 100 Continue\r\n\r\n" + OK + "Content-Length: 9999\r\nX-Test: yes\r\n\r\na"
+    worker = threads.spawn_arg(()serve, listener, wire, true)
+    stream, err = http.get_stream(URL, {"X-Test": "hello"})
+    assert(err == nil && stream.status == 200 && stream.is_open)
+    assert(stream.headers["X-Test"] == "yes")
+    headers = stream.headers
+    assert(headers["X-Test"] == "yes")
+    mut other HttpStream = stream
+    mut _, zero = http.read(stream, 0)
+    mut _, negative = http.read(stream, -1)
+    assert(zero.code == .InvalidInput && negative.code == .InvalidInput)
+    first, read_err = http.read(stream, 65536)
+    assert(read_err == nil && first == "a")
+    http.close(other)
+    http.close(stream)
+    assert(!stream.is_open && !other.is_open && headers["X-Test"] == "yes")
+    mut _, closed = http.read(stream, 1)
+    assert(closed.code == .Closed)
+    threads.join(worker)
+
+    // The original buffered API still returns the full decoded response.
+    buffered = threads.spawn_arg(()serve, listener, CHUNKED + "2\r\nok\r\n0\r\n\r\n", false)
+    resp, get_err = http.get(URL)
+    assert(get_err == nil && resp.status == 200 && resp.body == "ok")
+    threads.join(buffered)
+
+    invalid_headers(listener, OK + "Content-Length: nope\r\n\r\n", false)
+    invalid_headers(listener, OK + "X-Test: incomplete", false)
+    invalid_headers(listener, OK + "X-Pad: " + strings.repeat("a", 1048576) + "\r\n\r\n", true)
+    check_body(listener, OK + "Content-Length: 0\r\n\r\n", "", false)
+    check_body(listener, OK + "Content-Length: 3\r\n\r\na\0b", "a\0b", false)
+    check_body(listener, OK + "\r\nhello", "hello", false)
+    check_body(listener, CHUNKED + "3;tag=x\r\na\0b\r\n1\r\nc\r\n0\r\nX-T: ok\r\n\r\n", "a\0bc", false)
+    check_body(listener, OK + "Content-Length: 4\r\n\r\nab", "", true)
+    check_body(listener, CHUNKED + "zz\r\n", "", true)
+    check_body(listener, CHUNKED + "3\r\na", "", true)
+    check_body(listener, CHUNKED + "0\r\n", "", true)
+    check_body(listener, CHUNKED + "1\r\nx!\r\n0\r\n\r\n", "", true)
+    check_body(listener, CHUNKED + strings.repeat("1\r\nx\r\n", 1600) + "0\r\n\r\n", strings.repeat("x", 1600), false)
+    println("[PASS] HTTP stream framing and lifetime")
+}

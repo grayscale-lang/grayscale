@@ -2705,6 +2705,7 @@ static const HandleMemberStruct handle_member_structs[] = {
     {"Arena", "mem", {"size", "used", "is_destroyed"}, {"i64", "i64", "bool"}},
     {"Database", "sqlite", {"path", "is_open"}, {"string", "bool"}},
     {"Router", "server", {"route_count", "middleware_count", "cors_origin"}, {"i64", "i64", "string"}},
+    {"HttpStream", "http", {"status", "headers", "is_open"}, {"i64", "map[string:string]", "bool"}},
     {"Socket", "net", {"remote_host", "remote_port", "is_open"}, {"string", "i64", "bool"}},
     {"Listener", "net", {"host", "port", "is_open"}, {"string", "i64", "bool"}},
 };
@@ -3732,7 +3733,7 @@ typedef enum {
     FALLIBLE_TYPE_BOOL, FALLIBLE_TYPE_I64, FALLIBLE_TYPE_U64, FALLIBLE_TYPE_F64, FALLIBLE_TYPE_STRING,
     FALLIBLE_TYPE_ARRAY_STRING, FALLIBLE_TYPE_NESTED_ARRAY_STRING, FALLIBLE_TYPE_ARRAY_U8, FALLIBLE_TYPE_ARRAY_MAP,
     FALLIBLE_TYPE_STRUCT_DATABASE, FALLIBLE_TYPE_STRUCT_SOCKET, FALLIBLE_TYPE_STRUCT_LISTENER,
-    FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, FALLIBLE_TYPE_STRUCT_EXEC_RESULT, FALLIBLE_TYPE_STRUCT_FILE_INFO, FALLIBLE_TYPE_STRUCT_MAP,
+    FALLIBLE_TYPE_STRUCT_HTTP_STREAM, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, FALLIBLE_TYPE_STRUCT_EXEC_RESULT, FALLIBLE_TYPE_STRUCT_FILE_INFO, FALLIBLE_TYPE_STRUCT_MAP,
     FALLIBLE_TYPE_ARRAY_F64, FALLIBLE_TYPE_I64_PAIR,
 } FallibleType;
 
@@ -3964,6 +3965,9 @@ static const StdlibFunctionMetadata stdlib_function_metadata[] = {
     {"fmt", "printfln",      2, 2, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_STRING}}, "void"},
     {"fmt", "sprintf",       2, 2, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_STRING}}, "string"},
     /* http */
+    {"http", "close", 1, 1, false, FALLIBLE_TYPE_NONE, 0, {{0}}, "void"},
+    {"http", "get_stream", 1, 2, true, FALLIBLE_TYPE_STRUCT_HTTP_STREAM, 2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING_MAP}}, "HttpStream"},
+    {"http", "read", 2, 2, true, FALLIBLE_TYPE_STRING, 1, {{1, EXPECTED_ARGUMENT_I64}}, "string"},
     {"http", "delete", 1, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING_MAP}, {2, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
     {"http", "get",    1, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING_MAP}, {2, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
     {"http", "head",   1, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING_MAP}, {2, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
@@ -4452,6 +4456,7 @@ static GrayType *typechecker_get_fallible_stdlib_type(const char *module_name, c
     case FALLIBLE_TYPE_STRUCT_DATABASE:     return type_struct("Database");
     case FALLIBLE_TYPE_STRUCT_SOCKET:       return type_struct("Socket");
     case FALLIBLE_TYPE_STRUCT_LISTENER:     return type_struct("Listener");
+    case FALLIBLE_TYPE_STRUCT_HTTP_STREAM: return type_struct("HttpStream");
     case FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE:return type_struct("HttpResponse");
     case FALLIBLE_TYPE_STRUCT_EXEC_RESULT:  return type_struct("ExecResult");
     case FALLIBLE_TYPE_STRUCT_FILE_INFO:    return type_struct("FileInfo");
@@ -4870,6 +4875,7 @@ static const struct { const char *type; const char *module_name; } stdlib_opaque
         {"Database",     "sqlite"},
         {"Router",       "server"},
         {"HttpRequest",  "server"},
+        {"HttpStream", "http"},
         {"HttpResponse", "http"},
         {"HttpResponse", "server"},
         {"ExecResult",   "os"},
@@ -8636,6 +8642,13 @@ static GrayType *resolve_stdlib_call(TypeChecker *checker, AstNode *node, const 
             check_function_argument_signature(checker, node->data.call.arguments[1], "server", member_function_name, 2,
                 "func(^HttpRequest,^HttpResponse)");
         }
+    } else if (strcmp(module_name, "http") == 0 && node->data.call.argument_count > 0 &&
+               (strcmp(member_function_name, "read") == 0 || strcmp(member_function_name, "close") == 0)) {
+        AstNode *argument = node->data.call.arguments[0];
+        GrayType *type = resolve_expression(checker, argument);
+        if (type->kind != TYPE_KIND_STRUCT || strcmp(type->name, "HttpStream") != 0)
+            typechecker_error_argument_type(checker, argument, 1, typechecker_format(checker, "http.%s", member_function_name),
+                                            "HttpStream", type_name(type));
     } else if (strcmp(module_name, "net") == 0) {
         /* E5026: functions that take a socket/listener as first arg */
         if (strcmp(member_function_name, "send") == 0 || strcmp(member_function_name, "receive") == 0 ||
@@ -9969,7 +9982,7 @@ static const char *handle_type_in_copied_type(TypeChecker *checker, GrayType *ty
         return handle_type_in_copied_type(checker, typechecker_type_from_name(checker, type->value_type), depth + 1);
     if (type->kind != TYPE_KIND_STRUCT || !type->name) return NULL;
     static const char *const handle_names[] = {"Builder", "Channel", "Mutex", "SpinLock", "Thread",
-        "Database", "Router", "Socket", "Listener", "Arena"};
+        "Database", "Router", "Socket", "Listener", "HttpStream", "Arena"};
     for (size_t i = 0; i < sizeof(handle_names) / sizeof(handle_names[0]); i++)
         if (strcmp(type->name, handle_names[i]) == 0) return handle_names[i];
     StructInfo *struct_info = find_struct(checker, type->name);

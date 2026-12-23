@@ -10,6 +10,7 @@
 
 #include "http.h"
 #include "net.h"
+#include <pthread.h>
 #include <ctype.h>
 #include <errno.h>
 #include <string.h>
@@ -220,7 +221,7 @@ static bool decode_chunked_body(GrayArena *arena, ResponseReader *reader, int32_
     return true;
 }
 
-/* A missing length means the body is delimited by connection close. */
+/* -1 means absent (connection close). -2 means malformed or overflowing. */
 static int64_t response_content_length(GrayMap *headers) {
     for (int32_t i = 0; i < headers->order_len; i++) {
         int32_t slot = headers->order[i];
@@ -233,13 +234,14 @@ static int64_t response_content_length(GrayMap *headers) {
         while (position < value->len && value->data[position] == '\t') position++;
         int32_t start = position;
         while (position < value->len && value->data[position] >= '0' && value->data[position] <= '9') {
-            if (declared <= INT32_MAX)
-                declared = declared * 10 + (value->data[position] - '0');
+            int digit = value->data[position] - '0';
+            if (declared > (INT64_MAX - digit) / 10) return -2;
+            declared = declared * 10 + digit;
             position++;
         }
-        if (position == start) return -1;
+        if (position == start) return -2;
         while (position < value->len && (value->data[position] == ' ' || value->data[position] == '\t')) position++;
-        return position == value->len ? declared : -1;
+        return position == value->len ? declared : -2;
     }
     return -1;
 }
@@ -251,13 +253,15 @@ static int response_status(const char *data) {
     return space_position ? atoi(space_position + 1) : 0;
 }
 
+static bool header_is_valid(GrayString key, GrayString value);
+
 /* Parse HTTP response: extract status code, headers, body. Interim 1xx
  * responses ahead of the final one are skipped; 101 is final. `is_head` marks
  * the reply to a HEAD request, which carries no body. *failure is set to a
  * fixed message when the response is cut short or its chunked body cannot be
  * decoded. */
 static GrayHttpResponse parse_response(GrayArena *arena, ResponseReader *reader, bool is_head,
-                                       const char **failure) {
+                                       int32_t *body_start, const char **failure) {
     *failure = NULL;
     GrayHttpResponse resp;
     resp.status = 0;
@@ -272,6 +276,15 @@ static GrayHttpResponse parse_response(GrayArena *arena, ResponseReader *reader,
         if (end < 0 || end - offset < GRAY_HTTP_MINIMUM_RESPONSE_LENGTH) {
             *failure = "response ended before the final response";
             return resp;
+        }
+        if (body_start) {
+            const char *line = reader->data + status_start;
+            if (end - status_start < 13 || (strncmp(line, "HTTP/1.1 ", 9) && strncmp(line, "HTTP/1.0 ", 9)) ||
+                line[9] < '1' || line[9] > '5' || !isdigit((unsigned char)line[10]) ||
+                !isdigit((unsigned char)line[11]) || !strchr(" \r\n", line[12])) {
+                *failure = "invalid HTTP status line";
+                return resp;
+            }
         }
         resp.status = response_status(reader->data + status_start);
         offset = end;
@@ -288,6 +301,11 @@ static GrayHttpResponse parse_response(GrayArena *arena, ResponseReader *reader,
         }
     } while (resp.status >= 100 && resp.status < 200 && resp.status != 101);
 
+    if (body_start && memchr(reader->data, 0, (size_t)offset)) {
+        *failure = "invalid HTTP headers";
+        return resp;
+    }
+    bool has_length = false, has_encoding = false;
     /* Parse headers */
     const char *header_end = reader->data + header_end_offset;
     const char *line = strchr(reader->data + status_start, '\n');
@@ -297,13 +315,21 @@ static GrayHttpResponse parse_response(GrayArena *arena, ResponseReader *reader,
         if (!end_of_line || end_of_line >= header_end) break;
 
         const char *colon = memchr(line, ':', (size_t)(end_of_line - line));
+        if (body_start && !colon) {
+            *failure = "invalid HTTP header";
+            return resp;
+        }
         if (colon) {
             int32_t key_length = (int32_t)(colon - line);
             const char *value_start = colon + 1;
-            while (*value_start == ' ') value_start++;
+            while (*value_start == ' ' || (body_start && *value_start == '\t')) value_start++;
             int32_t value_length = (int32_t)(end_of_line - value_start);
             if (value_length > 0 && value_start[value_length - 1] == '\r') value_length--;
 
+            if (body_start) {
+                while (value_length > 0 && (value_start[value_length - 1] == ' ' || value_start[value_length - 1] == '\t'))
+                    value_length--;
+            }
             GrayString key = gray_string_new(arena, line, key_length);
             /* Canonical form: each hyphen-separated word is Capitalized. */
             char *key_text = (char *)key.data;
@@ -316,9 +342,26 @@ static GrayHttpResponse parse_response(GrayArena *arena, ResponseReader *reader,
                 word_start = false;
             }
             GrayString value = gray_string_new(arena, value_start, value_length);
+            if (body_start) {
+                bool length = http_ascii_equal_ignore_case(key.data, key.len, "content-length");
+                bool encoding = http_ascii_equal_ignore_case(key.data, key.len, "transfer-encoding");
+                if (!header_is_valid(key, value) || ((length || encoding) && (has_length || has_encoding)) ||
+                    (encoding && !http_ascii_equal_ignore_case(value.data, value.len, "chunked"))) {
+                    *failure = "invalid HTTP response header or framing";
+                    return resp;
+                }
+                has_length |= length;
+                has_encoding |= encoding;
+            }
             GRAY_MAP_SET(arena, &resp.headers, &key, &value);
         }
         line = end_of_line + 1;
+    }
+
+    if (body_start) {
+        if (response_content_length(&resp.headers) == -2) *failure = "invalid Content-Length";
+        *body_start = offset;
+        return resp;
     }
 
     /* A HEAD reply and these statuses end at the headers, whatever they declare. */
@@ -367,7 +410,7 @@ static bool header_is_valid(GrayString name, GrayString value) {
     if (name.len == 0) return false;
     for (int32_t i = 0; i < name.len; i++) {
         unsigned char character = (unsigned char)name.data[i];
-        if (!isalnum(character) && !strchr("!#$%&'*+-.^_`|~", character)) return false;
+        if (!character || (!isalnum(character) && !strchr("!#$%&'*+-.^_`|~", character))) return false;
     }
     for (int32_t i = 0; i < value.len; i++) {
         if (value.data[i] == '\r' || value.data[i] == '\n' || value.data[i] == '\0') return false;
@@ -385,9 +428,10 @@ static GrayHttpResponse request_failure(GrayArena *arena, GrayHttpResponse failu
 }
 
 /* Core HTTP request function */
-static GrayHttpResponse do_request(GrayArena *arena, const char *method,
+static GrayHttpResponse request_response(GrayArena *arena, const char *method,
                                   GrayString url, GrayString body, GrayMap *custom_headers,
-                                  int64_t max_response_bytes, int64_t *error_code) {
+                                  int64_t max_response_bytes, int64_t *error_code,
+                                  ResponseReader *stream, int32_t *body_start) {
     GrayHttpResponse error_response;
     error_response.status = 0;
     error_response.body = (GrayString){"", 0};
@@ -541,8 +585,14 @@ static GrayHttpResponse do_request(GrayArena *arena, const char *method,
     ResponseReader reader = {.sock = sock, .scratch = gray_arena_create(16384), .data = response_buffer,
                              .limit = limit, .capacity = initial};
     const char *response_failure;
-    GrayHttpResponse result = parse_response(arena, &reader, strcmp(method, "HEAD") == 0, &response_failure);
+    GrayHttpResponse result = parse_response(arena, &reader, strcmp(method, "HEAD") == 0, body_start, &response_failure);
+    if (stream && result.status && !response_failure && !reader.receive_error &&
+        !reader.over_limit && !reader.allocation_failed) {
+        *stream = reader;
+        return result;
+    }
     gray_arena_destroy(reader.scratch, __FILE__, __LINE__);
+    free(reader.scratch);
     free(reader.data);
     gray_net_close(sock);
 
@@ -569,6 +619,11 @@ static GrayHttpResponse do_request(GrayArena *arena, const char *method,
         return request_failure(arena, error_response, error_code, GRAY_ERR_ParseFailure, response_failure);
     }
     return result;
+}
+
+static GrayHttpResponse do_request(GrayArena *arena, const char *method, GrayString url, GrayString body,
+                                   GrayMap *headers, int64_t limit, int64_t *error_code) {
+    return request_response(arena, method, url, body, headers, limit, error_code, NULL, NULL);
 }
 
 GrayHttpResponse gray_http_get(GrayArena *arena, GrayString url, GrayMap *headers, int64_t max_response_bytes) {
@@ -643,4 +698,232 @@ GrayResult_http gray_http_patch_result(GrayArena *arena, GrayString url, GrayStr
     int64_t error_code = GRAY_ERR_Unknown;
     GrayHttpResponse resp = do_request(arena, "PATCH", url, body, headers, max_response_bytes, &error_code);
     return http_result(arena, resp, error_code);
+}
+
+/* The socket generation identifies every copy of a stream. Closing unlinks
+ * it immediately. Active readers keep the buffers alive until they return.
+ * Never hold the registry lock over a receive or a caller arena allocation. */
+typedef struct HttpStreamState {
+    struct HttpStreamState *next;
+    GrayArena *arena;
+    GrayHttpResponse response;
+    ResponseReader reader;
+    int32_t offset;
+    int64_t remaining;
+    bool chunked, need_crlf, done, reading, closed;
+    int users;
+} HttpStreamState;
+
+static pthread_mutex_t streams_lock = PTHREAD_MUTEX_INITIALIZER;
+static HttpStreamState *streams;
+
+static void destroy_stream(HttpStreamState *state) {
+    if (state->reader.scratch) {
+        gray_arena_destroy(state->reader.scratch, __FILE__, __LINE__);
+        free(state->reader.scratch);
+    }
+    free(state->reader.data);
+    gray_arena_destroy(state->arena, __FILE__, __LINE__);
+    free(state->arena);
+    free(state);
+}
+
+static HttpStreamState *stream_acquire(GrayHttpStream stream, bool read, bool *busy) {
+    pthread_mutex_lock(&streams_lock);
+    HttpStreamState *s = streams;
+    while (s && s->reader.sock.id != stream.id) s = s->next;
+    if (s && read && s->reading) {
+        *busy = true;
+        s = NULL;
+    }
+    if (s) {
+        s->users++;
+        if (read) s->reading = true;
+    }
+    pthread_mutex_unlock(&streams_lock);
+    return s;
+}
+
+static bool stream_release(HttpStreamState *s, bool read) {
+    pthread_mutex_lock(&streams_lock);
+    if (read) s->reading = false;
+    bool closed = s->closed;
+    bool destroy = --s->users == 0 && closed;
+    pthread_mutex_unlock(&streams_lock);
+    if (destroy) destroy_stream(s);
+    return closed;
+}
+
+void gray_http_close(GrayHttpStream stream) {
+    pthread_mutex_lock(&streams_lock);
+    HttpStreamState **link = &streams;
+    while (*link && (*link)->reader.sock.id != stream.id) link = &(*link)->next;
+    HttpStreamState *s = *link;
+    if (s) {
+        *link = s->next;
+        s->closed = true;
+        s->users++;
+    }
+    pthread_mutex_unlock(&streams_lock);
+    if (s) {
+        gray_net_close(s->reader.sock);
+        stream_release(s, false);
+    }
+}
+
+bool gray_member_HttpStream_is_open(GrayHttpStream stream) {
+    HttpStreamState *s = stream_acquire(stream, false, NULL);
+    if (!s) return false;
+    stream_release(s, false);
+    return true;
+}
+
+int64_t gray_member_HttpStream_status(GrayHttpStream stream) {
+    HttpStreamState *s = stream_acquire(stream, false, NULL);
+    if (!s) return 0;
+    int64_t status = s->response.status;
+    stream_release(s, false);
+    return status;
+}
+
+GrayMap gray_http_stream_headers_copy(GrayHttpStream stream) {
+    HttpStreamState *s = stream_acquire(stream, false, NULL);
+    if (!s) return gray_map_new_kind(gray_default_arena, sizeof(GrayString), sizeof(GrayString), 4,
+                                     GRAY_ELEM_STRING, GRAY_ELEM_STRING);
+    /* Map copies own their keys. Copy the string values before releasing the stream. */
+    GrayMap headers = gray_map_copy(gray_default_arena, &s->response.headers);
+    for (int32_t i = 0; i < headers.order_len; i++) {
+        int32_t slot = headers.order[i];
+        if (slot < 0) continue;
+        GrayString *value = gray_map_value_at(&headers, slot);
+        *value = gray_string_new(gray_default_arena, value->data, value->len);
+    }
+    stream_release(s, false);
+    return headers;
+}
+
+GrayResult_http_stream gray_http_get_stream_result(GrayArena *arena, GrayString url, GrayMap *headers) {
+    GrayResult_http_stream result = {0};
+    HttpStreamState *s = calloc(1, sizeof(*s));
+    if (!s) {
+        result.v1 = gray_error_new(arena, GRAY_ERR_Unavailable, gray_string_format(arena, "out of memory"));
+        return result;
+    }
+    s->arena = gray_arena_create(16384);
+    int64_t code = GRAY_ERR_Unknown;
+    s->response = request_response(s->arena, "GET", url, (GrayString){"", 0}, headers,
+                                  GRAY_HTTP_DEFAULT_RESPONSE_BYTES, &code, &s->reader, &s->offset);
+    if (!s->response.status) {
+        GrayString detail = gray_string_new(arena, s->response.body.data, s->response.body.len);
+        destroy_stream(s);
+        result.v1 = gray_error_new(arena, code, detail);
+        return result;
+    }
+    int64_t status = s->response.status;
+    s->chunked = response_is_chunked(&s->response.headers);
+    s->remaining = s->chunked ? 0 : response_content_length(&s->response.headers);
+    s->done = status < 200 || status == 204 || status == 304 || (!s->chunked && !s->remaining);
+    result.v0.id = s->reader.sock.id;
+    pthread_mutex_lock(&streams_lock);
+    s->next = streams;
+    streams = s;
+    pthread_mutex_unlock(&streams_lock);
+    return result;
+}
+
+/* Reuse the header reader for bounded framing lines. Discard consumed bytes
+ * only on refill or a framing transition, never on each small payload read. */
+static void stream_compact(HttpStreamState *s) {
+    ResponseReader *r = &s->reader;
+    r->total -= s->offset;
+    memmove(r->data, r->data + s->offset, (size_t)r->total);
+    r->data[r->total] = 0;
+    s->offset = 0;
+}
+
+static bool stream_next_chunk(HttpStreamState *s) {
+    ResponseReader *r = &s->reader;
+    if (s->offset >= GRAY_HTTP_READ_SIZE) stream_compact(s);
+    if (s->need_crlf) {
+        if (read_response_part(r, s->offset, 2) < 0 || memcmp(r->data + s->offset, "\r\n", 2)) return false;
+        s->offset += 2;
+    }
+    int32_t end = read_response_part(r, s->offset, -1);
+    if (end < s->offset + 3 || r->data[end - 2] != '\r') return false;
+    int32_t i = s->offset;
+    int64_t size = 0;
+    while (i < end - 2 && isxdigit((unsigned char)r->data[i])) {
+        int c = (unsigned char)r->data[i++];
+        int digit = isdigit(c) ? c - '0' : tolower(c) - 'a' + 10;
+        if (size > (INT64_MAX - digit) / 16) return false;
+        size = size * 16 + digit;
+    }
+    if (i == s->offset || (i != end - 2 && r->data[i] != ';')) return false;
+    for (; i < end - 2; i++) {
+        if ((unsigned char)r->data[i] < 32 || r->data[i] == 127) return false;
+    }
+    s->offset = end;
+    s->remaining = size;
+    s->need_crlf = true;
+    if (size) return true;
+    /* A final zero chunk requires a complete trailer section. */
+    for (;;) {
+        end = read_response_part(r, s->offset, -1);
+        if (end < s->offset + 2 || r->data[end - 2] != '\r') return false;
+        if (end == s->offset + 2) {
+            s->done = true;
+            return true;
+        }
+        char *line = r->data + s->offset;
+        char *colon = memchr(line, ':', (size_t)(end - s->offset - 2));
+        if (!colon || !header_is_valid((GrayString){line, (int32_t)(colon - line)},
+                                       (GrayString){colon + 1, (int32_t)(r->data + end - 3 - colon)})) return false;
+        s->offset = end;
+    }
+}
+
+static GrayResult_string stream_error(GrayArena *arena, int64_t code, const char *detail) {
+    return (GrayResult_string){{"", 0}, gray_error_new(arena, code, gray_string_format(arena, "%s", detail))};
+}
+
+GrayResult_string gray_http_read_result(GrayArena *arena, GrayHttpStream stream, int64_t max_bytes) {
+    if (max_bytes <= 0) return stream_error(arena, GRAY_ERR_InvalidInput, "max_bytes must be positive");
+    bool busy = false;
+    HttpStreamState *s = stream_acquire(stream, true, &busy);
+    if (busy) return stream_error(arena, GRAY_ERR_Unavailable, "stream already has a reader");
+    if (!s) return stream_error(arena, GRAY_ERR_Closed, "stream is closed");
+    ResponseReader *r = &s->reader;
+    GrayResult_string result = {{"", 0}, NULL};
+    bool failed = !s->done && s->chunked && !s->remaining && !stream_next_chunk(s);
+    if (!failed && !s->done && s->offset == r->total) {
+        stream_compact(s);
+        /* Wait only for the first available byte, never the whole request. */
+        if (read_response_part(r, 0, 1) < 0) {
+            if (s->remaining < 0 && !r->receive_error && !r->allocation_failed) s->done = true;
+            else failed = true;
+        }
+    }
+    if (!failed && !s->done) {
+        int32_t count = r->total - s->offset;
+        if (count > max_bytes) count = (int32_t)max_bytes;
+        if (s->remaining >= 0 && count > s->remaining) count = (int32_t)s->remaining;
+        result.v0 = gray_string_new(arena, r->data + s->offset, count);
+        s->offset += count;
+        if (s->remaining >= 0) {
+            s->remaining -= count;
+            if (!s->chunked && !s->remaining) s->done = true;
+        }
+    }
+    int error = r->receive_error;
+    bool over = r->over_limit, oom = r->allocation_failed;
+    if (failed) gray_http_close(stream);
+    bool closed = stream_release(s, true);
+    if (closed && (!failed || error < 0)) return stream_error(arena, GRAY_ERR_Closed, "stream is closed");
+    if (!failed) return result;
+    if (oom) return stream_error(arena, GRAY_ERR_Unavailable, "out of memory");
+    if (over) return stream_error(arena, GRAY_ERR_OutOfRange, "chunk framing exceeds the size limit");
+    if (error == EAGAIN || error == EWOULDBLOCK || error == ETIMEDOUT)
+        return stream_error(arena, GRAY_ERR_Timeout, "request timed out");
+    if (error) return stream_error(arena, gray_errno_code(error), "receive failed");
+    return stream_error(arena, GRAY_ERR_ParseFailure, "malformed or incomplete HTTP body");
 }

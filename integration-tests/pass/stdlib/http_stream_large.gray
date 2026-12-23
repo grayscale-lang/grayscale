@@ -1,0 +1,37 @@
+// Both sides reuse bounded buffers, independent of the transfer size.
+import @http, @net, @threads, @strings
+
+const BLOCKS i64 = 256
+const BLOCK_SIZE i64 = 65536
+
+fn download_server(listener Listener) {
+    conn, _ = net.accept(listener)
+    mut _, _ = net.receive(conn, 65536)
+    mut _, _ = net.send(conn, "HTTP/1.1 200 OK\r\nContent-Length: ${BLOCKS * BLOCK_SIZE}\r\n\r\n")
+    block = strings.repeat("a", BLOCK_SIZE)
+    for i in range(0, BLOCKS) {
+        sent, err = net.send(conn, block)
+        assert(err == nil && sent == BLOCK_SIZE)
+    }
+    net.close(conn)
+}
+
+unsafe fn main() {
+    listener, err = net.listen(47363, "127.0.0.1")
+    assert(err == nil)
+    worker = threads.spawn_arg(()download_server, listener)
+    stream, open_err = http.get_stream("http://127.0.0.1:47363/", {:})
+    assert(open_err == nil)
+    defer http.close(stream)
+    mut total i64 = 0
+    loop {
+        chunk, read_err = http.read(stream, 65536)
+        assert(read_err == nil)
+        if len(chunk) == 0 { break }
+        total += len(chunk)
+    }
+    threads.join(worker)
+    net.close(listener)
+    assert(total == BLOCKS * BLOCK_SIZE)
+    println("[PASS] streamed ${total} bytes")
+}

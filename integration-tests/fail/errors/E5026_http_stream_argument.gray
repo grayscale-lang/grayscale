@@ -1,0 +1,6 @@
+import @http
+
+fn main() {
+    mut _, _ = http.read("not a stream", 1024)
+    http.close(42)
+}

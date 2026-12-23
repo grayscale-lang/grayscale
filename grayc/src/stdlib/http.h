@@ -14,6 +14,74 @@
 
 #include "../runtime/runtime.h"
 #include "../runtime/map.h"
+#include "io.h"
+
+/*@man HttpStream
+ *@module http
+ *@group Types
+ *@kind type
+ *@field status i64
+ *@field headers map[string:string]
+ *@field is_open bool
+ *@desc A shared response handle. All members are read-only. Closing any copy closes the stream for every copy.
+ *@end
+ */
+typedef struct { uint64_t id; } GrayHttpStream;
+typedef struct { GrayHttpStream v0; GrayError *v1; } GrayResult_http_stream;
+int64_t gray_member_HttpStream_status(GrayHttpStream stream);
+/* Map operations take an address. Give the snapshot an addressable slot. */
+GrayMap gray_http_stream_headers_copy(GrayHttpStream stream);
+#define gray_member_HttpStream_headers(stream) ((GrayMap[]){gray_http_stream_headers_copy(stream)}[0])
+bool gray_member_HttpStream_is_open(GrayHttpStream stream);
+
+/*@man get_stream
+ *@module http
+ *@group Requests
+ *@sig get_stream(url string, headers map[string:string] = {:}) -> (HttpStream, Error)
+ *@desc Send a GET request and return after the final headers arrive. Response headers are limited to 1 MB. The body has no total byte limit. Always close the stream, even when stopping early.
+ *@example
+ *   import @http
+ *   fn download() {
+ *       mut stream, err = http.get_stream("http://127.0.0.1:8080/data")
+ *       if err != nil { return }
+ *       defer http.close(stream)
+ *       println(stream.status)
+ *       loop {
+ *           chunk, failure = http.read(stream, 65536)
+ *           if failure != nil {
+ *               println(failure)
+ *               return
+ *           }
+ *           if len(chunk) == 0 { break }
+ *           println(len(chunk))
+ *       }
+ *   }
+ *   fn main() { download() }
+ *@end
+ */
+GrayResult_http_stream gray_http_get_stream_result(GrayArena *arena, GrayString url, GrayMap *headers);
+
+/*@man read
+ *@module http
+ *@group Requests
+ *@sig read(stream HttpStream, max_bytes i64) -> (string, Error)
+ *@desc Return up to max_bytes available body bytes, including binary data. Chunk framing is decoded. An empty string and nil error mean EOF. InvalidInput indicates a nonpositive size, Closed a closed handle, and ParseFailure a malformed or incomplete body.
+ *@example
+ *   mut chunk, err = http.read(stream, 65536)
+ *@end
+ */
+GrayResult_string gray_http_read_result(GrayArena *arena, GrayHttpStream stream, int64_t max_bytes);
+
+/*@man close
+ *@module http
+ *@group Requests
+ *@sig close(stream HttpStream)
+ *@desc Release the connection and stream buffers. Safe to call repeatedly, even through another copy of the handle.
+ *@example
+ *   defer http.close(stream)
+ *@end
+ */
+void gray_http_close(GrayHttpStream stream);
 
 /*@man HttpResponse
  *@module http
@@ -22,7 +90,7 @@
  *@field status i64
  *@field body string
  *@field headers map[string:string]
- *@desc The response object returned by all http request functions. Header names in headers are canonicalized: the first letter of each hyphen-separated word is uppercase and the rest lowercase. It is the same type server handlers return, so a handler can return one unchanged. Also available when the server module is imported.
+ *@desc The response object returned by buffered http request functions. Header names in headers are canonicalized: the first letter of each hyphen-separated word is uppercase and the rest lowercase. It is the same type server handlers return, so a handler can return one unchanged. Also available when the server module is imported.
  *@example
  *   import @http
  *   mut headers map[string:string] = {:}

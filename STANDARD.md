@@ -4292,6 +4292,43 @@ A request with a body sends `Content-Type: application/x-www-form-urlencoded` on
 
 A failed request returns an Error with a fixed message and a specific code: `Unsupported` for an `https://` URL or an IPv6 address literal, `InvalidInput` for a malformed URL, the system's code for a failed connection (for example `ConnectionRefused`), `ParseFailure` for a response that is not HTTP, and `Timeout` when the 10 second read timeout elapses.
 
+#### Streaming HTTP responses
+
+| Function | Signature |
+|----------|-----------|
+| `get_stream` | `(url string, headers map[string:string] = {:}) -> (HttpStream, Error)` |
+| `read` | `(stream HttpStream, max_bytes i64) -> (string, Error)` |
+| `close` | `(stream HttpStream)` |
+
+`http.get_stream` sends a GET request and returns as soon as the final response headers arrive. The status lines and headers, including interim responses, may total up to 1,048,576 bytes. The buffered response limit does not apply to the streamed body.
+
+An `HttpStream` has three read-only members. `status` is the HTTP status code (`i64`), `headers` is a `map[string:string]` with the same name capitalization as `HttpResponse.headers`, and `is_open` is a `bool`. Copies share the same read position and connection.
+
+`http.read` returns up to `max_bytes` available body bytes, including embedded NUL bytes. A read can return fewer bytes than requested. Only an empty string with a nil error means the body is complete. Chunked responses are decoded as they arrive. A premature end to a declared length or an incomplete or malformed chunked body returns `ParseFailure`. For a connection-delimited body, a clean connection close ends the body. A nonpositive read size returns `InvalidInput`. Reading a closed stream returns `Closed`.
+
+Call `http.close` even after reaching the end of the body. Closing any copy releases the connection and buffers for all copies. Repeated closes are safe.
+
+```gray
+import @http
+
+fn download(url string) {
+    stream, err = http.get_stream(url)
+    if err != nil { return }
+    defer http.close(stream)
+    mut total i64 = 0
+    loop {
+        chunk, read_err = http.read(stream, 65536)
+        if read_err != nil {
+            println(read_err)
+            return
+        }
+        if len(chunk) == 0 { break }
+        total += len(chunk)
+    }
+    println(total)
+}
+```
+
 #### HttpResponse Type
 
 `HttpResponse` is one type shared by `@http` and `@server`: it is available when either is imported, and `HttpResponse`, `http.HttpResponse` and `server.HttpResponse` all name it. A server handler can return a response from `http.get` unchanged.

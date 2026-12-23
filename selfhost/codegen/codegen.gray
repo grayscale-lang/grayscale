@@ -557,6 +557,7 @@ fn c_type(type_name string) -> string {
     if type_name == "FileInfo" { return "GrayIoFileInfo" }
     if type_name == "ExecResult" { return "GrayOsExecResult" }
     if type_name == "HttpRequest" { return "GrayRequest" }
+    if type_name == "HttpStream" { return "GrayHttpStream" }
     if type_name == "HttpResponse" { return "GrayHttpResponse" }
     if type_name == "Thread" { return "GrayThread" }
     if type_name == "Mutex" { return "GrayMutex" }
@@ -2477,6 +2478,10 @@ fn handle_members(generator ^CodeGen, type_name string) -> ([string], [string]) 
             names = {"route_count", "middleware_count", "cors_origin"}
             member_types = {"i64", "i64", "string"}
         }
+        is "HttpStream" {
+            names = {"status", "headers", "is_open"}
+            member_types = {"i64", "map[string:string]", "bool"}
+        }
         is "Socket" {
             names = {"remote_host", "remote_port", "is_open"}
             member_types = {"string", "i64", "bool"}
@@ -2492,7 +2497,7 @@ fn handle_members(generator ^CodeGen, type_name string) -> ([string], [string]) 
 
 // The runtime handle types.
 fn is_handle_type(type_name string) -> bool {
-    return arrays.contains({"Builder", "Channel", "Mutex", "SpinLock", "Thread", "Database", "Router", "Socket", "Listener", "Arena"}, type_name)
+    return arrays.contains({"Builder", "Channel", "Mutex", "SpinLock", "Thread", "Database", "Router", "Socket", "Listener", "HttpStream", "Arena"}, type_name)
 }
 
 // C statements writing `value` (a C expression of Grayscale type `type_name`)
@@ -2602,7 +2607,13 @@ fn handle_print(generator ^CodeGen, value string, type_name string, stream strin
     }
     for i in range(0, len(names)) {
         if i > 0 { text = "${text}gray_out_printf(${stream}, \", \");\n" }
-        text = "${text}gray_out_printf(${stream}, \"${names[i]}: \");\n${value_print(generator, "gray_member_${type_name}_${names[i]}(${value})", member_types[i], stream, true)}"
+        mut member = "gray_member_${type_name}_${names[i]}(${value})"
+        if strings.starts_with(member_types[i], "map[") {
+            id = next_print_id(generator)
+            text = "${text}GrayMap _gray_headers${id} = ${member};\n"
+            member = "_gray_headers${id}"
+        }
+        text = "${text}gray_out_printf(${stream}, \"${names[i]}: \");\n${value_print(generator, member, member_types[i], stream, true)}"
     }
     return "${text}gray_out_printf(${stream}, \"}\");\n"
 }
@@ -7229,9 +7240,11 @@ fn gen_more_module_call(generator ^CodeGen, node ^ast.AstNode, module_name strin
     mut result_suffix = ""
     if is_result { result_suffix = "_result" }
     if module_name == "http" {
+        if function_name == "close" { return "gray_http_close(${gen_expr(generator, arguments[0])})" }
+        if function_name == "read" { return "gray_http_read_result(gray_default_arena, ${gen_expr(generator, arguments[0])}, ${gen_expr(generator, arguments[1])})" }
         mut body_methods = false
         if function_name == "post" || function_name == "put" || function_name == "patch" { body_methods = true }
-        if body_methods || function_name == "get" || function_name == "delete" || function_name == "head" {
+        if body_methods || function_name == "get_stream" || function_name == "get" || function_name == "delete" || function_name == "head" {
             // Headers and the response limit are optional.
             mut headers_index i64 = 1
             if body_methods { headers_index = 2 }
@@ -7241,6 +7254,9 @@ fn gen_more_module_call(generator ^CodeGen, node ^ast.AstNode, module_name strin
                 mut headers_text = "NULL"
                 if len(arguments) > headers_index && !(arguments[headers_index]^.kind == ast.NodeKind.MAP_VALUE && len(arguments[headers_index]^.map_value^.keys) == 0) { headers_text = address_of_arg(generator, arguments[headers_index]) }
                 arrays.append(http_pieces, headers_text)
+                if function_name == "get_stream" {
+                    return "gray_http_get_stream_result(gray_default_arena, ${strings.join(http_pieces, ", ")})"
+                }
                 mut limit_text = "GRAY_HTTP_DEFAULT_RESPONSE_BYTES"
                 if len(arguments) > headers_index + 1 { limit_text = gen_expr(generator, arguments[headers_index + 1]) }
                 arrays.append(http_pieces, limit_text)

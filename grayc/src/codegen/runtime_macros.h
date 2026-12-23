@@ -57,6 +57,7 @@
     X(GRAY_FALLBACK_ATOMIC_UPDATE) \
     X(GRAY_FMT_H) \
     X(GRAY_GENERATED_C) \
+    X(GRAY_HTTP_DEFAULT_RESPONSE_BYTES) \
     X(GRAY_HTTP_H) \
     X(GRAY_I128_ZERO) \
     X(GRAY_I256_ZERO) \
@@ -129,6 +130,7 @@
     X(GrayFmtOut) \
     X(GrayFunctionSignatureEntry) \
     X(GrayHttpResponse) \
+    X(GrayHttpStream) \
     X(GrayIoFileInfo) \
     X(GrayMap) \
     X(GrayMapGuard) \
@@ -164,6 +166,7 @@
     X(GrayResult_bool) \
     X(GrayResult_f64) \
     X(GrayResult_http) \
+    X(GrayResult_http_stream) \
     X(GrayResult_i64) \
     X(GrayResult_io_stat) \
     X(GrayResult_map) \
@@ -566,10 +569,12 @@
     X(gray_function_signatures) \
     X(gray_heap_arena) \
     X(gray_hex_digit_value) \
+    X(gray_http_close) \
     X(gray_http_delete) \
     X(gray_http_delete_result) \
     X(gray_http_get) \
     X(gray_http_get_result) \
+    X(gray_http_get_stream_result) \
     X(gray_http_head) \
     X(gray_http_head_result) \
     X(gray_http_patch) \
@@ -578,6 +583,8 @@
     X(gray_http_post_result) \
     X(gray_http_put) \
     X(gray_http_put_result) \
+    X(gray_http_read_result) \
+    X(gray_http_stream_headers_copy) \
     X(gray_i128) \
     X(gray_i128_abs_checked) \
     X(gray_i128_add) \
@@ -808,6 +815,9 @@
     X(gray_member_Channel_is_closed) \
     X(gray_member_Database_is_open) \
     X(gray_member_Database_path) \
+    X(gray_member_HttpStream_headers) \
+    X(gray_member_HttpStream_is_open) \
+    X(gray_member_HttpStream_status) \
     X(gray_member_Listener_host) \
     X(gray_member_Listener_is_open) \
     X(gray_member_Listener_port) \

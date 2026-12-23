@@ -894,6 +894,7 @@ static const char *gray_type_to_c_codegen(CodeGen *codegen, const char *type_nam
         }
     }
     if (strcmp(type_name, "HttpRequest") == 0) return "GrayRequest";
+    if (strcmp(type_name, "HttpStream") == 0) return "GrayHttpStream";
     if (strcmp(type_name, "HttpResponse") == 0) return "GrayHttpResponse";
     if (strcmp(type_name, "ExecResult") == 0) return "GrayOsExecResult";
     if (strcmp(type_name, "FileInfo") == 0) return "GrayIoFileInfo";
@@ -4169,6 +4170,7 @@ static const HandleStruct handle_structs[] = {
     {"Arena", {"size", "used", "is_destroyed"}, {"i64", "i64", "bool"}},
     {"Database", {"path", "is_open"}, {"string", "bool"}},
     {"Router", {"route_count", "middleware_count", "cors_origin"}, {"i64", "i64", "string"}},
+    {"HttpStream", {"status", "headers", "is_open"}, {"i64", "map[string:string]", "bool"}},
     {"Socket", {"remote_host", "remote_port", "is_open"}, {"string", "i64", "bool"}},
     {"Listener", {"host", "port", "is_open"}, {"string", "i64", "bool"}},
     {"Mutex", {NULL}, {NULL}},
@@ -6406,6 +6408,12 @@ static void emit_value_print(CodeGen *codegen, const char *c_expression, GrayTyp
                 char member_expression[MESSAGE_BUFFER_SIZE];
                 snprintf(member_expression, sizeof(member_expression), "gray_member_%s_%s(%s)",
                          handle_struct->name, handle_struct->member_names[i], c_expression);
+                if (strncmp(handle_struct->member_types[i], "map[", 4) == 0) {
+                    int id = gray_print_unique_id++;
+                    emit_indent(codegen);
+                    emit_formatted(codegen, "GrayMap _gray_headers%d = %s;\n", id, member_expression);
+                    snprintf(member_expression, sizeof(member_expression), "_gray_headers%d", id);
+                }
                 emit_value_print(codegen, member_expression, type_from_name(handle_struct->member_types[i]), stream, true);
             }
         }
@@ -7986,13 +7994,25 @@ static bool emit_server_call(CodeGen *codegen, AstNode *node, const char *functi
 /* --- @http module --- */
 
 static bool emit_http_call(CodeGen *codegen, AstNode *node, const char *function_name) {
-    bool is_multi_variable = current_variable_is_result_temporary(codegen);
+    if (strcmp(function_name, "close") == 0 || strcmp(function_name, "read") == 0) {
+        bool read = strcmp(function_name, "read") == 0;
+        emit(codegen, read ? "gray_http_read_result(gray_default_arena, " : "gray_http_close(");
+        emit_expression(codegen, node->data.call.arguments[0]);
+        if (read) {
+            emit(codegen, ", ");
+            emit_expression(codegen, node->data.call.arguments[1]);
+        }
+        emit(codegen, ")");
+        return true;
+    }
+    bool stream = strcmp(function_name, "get_stream") == 0;
+    bool is_multi_variable = stream || current_variable_is_result_temporary(codegen);
     const char *suffix = is_multi_variable ? "_result" : "";
     bool has_body = strcmp(function_name, "post") == 0 || strcmp(function_name, "put") == 0 ||
         strcmp(function_name, "patch") == 0;
     bool no_body = strcmp(function_name, "get") == 0 || strcmp(function_name, "delete") == 0 ||
         strcmp(function_name, "head") == 0;
-    if (!has_body && !no_body) return false;
+    if (!has_body && !no_body && !stream) return false;
 
     /* Headers and the response limit are optional. */
     int headers_index = has_body ? 2 : 1;
@@ -8008,6 +8028,10 @@ static bool emit_http_call(CodeGen *codegen, AstNode *node, const char *function
     emit(codegen, ", ");
     if (argument_count > headers_index) emit_address_of(codegen, node->data.call.arguments[headers_index]);
     else emit(codegen, "NULL");
+    if (stream) {
+        emit(codegen, ")");
+        return true;
+    }
     emit(codegen, ", ");
     if (argument_count > headers_index + 1) emit_expression(codegen, node->data.call.arguments[headers_index + 1]);
     else emit(codegen, "GRAY_HTTP_DEFAULT_RESPONSE_BYTES");
