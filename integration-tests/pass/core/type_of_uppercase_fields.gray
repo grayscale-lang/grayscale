@@ -1,0 +1,56 @@
+const Item struct {
+    a i8
+    b i16
+    c i32
+    d i64
+    e u8
+    f u16
+    g u32
+    h u64
+    name string
+}
+
+const Color enum { Red }
+const Status enum { Ready = "ready" }
+
+mut passed i64 = 0
+mut failed i64 = 0
+
+fn check(actual string, expected string) {
+    if actual == expected {
+        passed += 1
+    } otherwise {
+        println("Expected ${expected}, got ${actual}")
+        failed += 1
+    }
+}
+
+fn main() {
+    const Loc = here()
+    check(type_of(Loc.line), "i64")
+    check(type_of(Loc.file), "string")
+
+    const ITEM = Item{}
+    check(type_of(ITEM.a), "i8")
+    check(type_of(ITEM.b), "i16")
+    check(type_of(ITEM.c), "i32")
+    check(type_of(ITEM.d), "i64")
+    check(type_of(ITEM.e), "u8")
+    check(type_of(ITEM.f), "u16")
+    check(type_of(ITEM.g), "u32")
+    check(type_of(ITEM.h), "u64")
+    check(type_of(ITEM.name), "string")
+
+    mut MyItem = Item{}
+    mut Ptr = addr(MyItem)
+    mut lower = MyItem
+    check(type_of(MyItem.d), "i64")
+    check(type_of(Ptr.name), "string")
+    check(type_of(Ptr^.name), "string")
+    check(type_of(lower.d), "i64")
+    check(type_of(Color.Red), "Color")
+    check(type_of(Status.Ready), "Status")
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

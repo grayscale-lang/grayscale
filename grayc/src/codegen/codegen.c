@@ -6700,18 +6700,6 @@ static bool emit_builtin_call(CodeGen *codegen, AstNode *node, const char *funct
             if (wrapped) emit(codegen, "; })");
             return true;
         }
-        /* Enum member access: type_of(Color.RED) → "Color" */
-        if (ast_member_qualifier(argument) &&
-            type && (type->kind == TYPE_KIND_SIGNED_INTEGER || type->kind == TYPE_KIND_UNSIGNED_INTEGER || type->kind == TYPE_KIND_STRING)) {
-            const char *object_name = ast_member_qualifier(argument);
-            if (object_name[0] >= 'A' && object_name[0] <= 'Z' &&
-                strcmp(object_name, "std") != 0 && strcmp(object_name, "math") != 0 &&
-                strcmp(object_name, "os") != 0) {
-                emit_formatted(codegen, "gray_string_lit(\"%s\")", object_name);
-                if (wrapped) emit(codegen, "; })");
-                return true;
-            }
-        }
         if (type && type->kind == TYPE_KIND_ARRAY && type->element_type) {
             emit_formatted(codegen, "gray_string_lit(\"[%s]\")",
                 codegen_written_type_name(codegen, type->element_type));
