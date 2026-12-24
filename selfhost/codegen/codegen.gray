@@ -5346,7 +5346,16 @@ fn ensure_capture(generator ^CodeGen, statement ^ast.AstNode) {
     if receiver != nil && ensure_value_is_captured(generator, receiver) {
         emit_line(generator, "__auto_type ${ensure_temporary_name(statement, 0)} = ${ensure_value(generator, call, receiver, -1)};")
     }
-    for slot in range(0, len(call^.call^.args)) {
+    // Keep implicit receivers and defaults in place. Capture explicit arguments
+    // as written, naming each temporary by its normalized parameter slot.
+    written = call^.call^.written_arguments
+    mut next_written i64 = 0
+    for position in range(0, len(call^.call^.args)) {
+        mut slot = position
+        if arrays.contains(written, call^.call^.args[position]) {
+            slot = arrays.index_of(call^.call^.args, written[next_written])
+            next_written += 1
+        }
         argument = call^.call^.args[slot]
         if !ensure_value_is_captured(generator, argument) { continue }
         emit_line(generator, "__auto_type ${ensure_temporary_name(statement, slot + 1)} = ${ensure_value(generator, call, argument, slot)};")

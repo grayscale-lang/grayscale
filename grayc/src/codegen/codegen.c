@@ -13134,7 +13134,23 @@ static void emit_ensure_capture(CodeGen *codegen, AstNode *statement) {
         emit_ensure_value(codegen, call, receiver, -1);
         emit(codegen, ";\n");
     }
-    for (int i = 0; i < call->data.call.argument_count; i++) {
+    /* Keep implicit receivers and defaults in place. Visit explicit arguments
+     * as written, naming each temporary by its normalized parameter slot. */
+    int next_written = 0;
+    int count = call->data.call.argument_count;
+    for (int position = 0; position < count; position++) {
+        int i = position;
+        for (int k = 0; k < call->data.call.written_argument_count; k++) {
+            if (call->data.call.written_arguments[k] != call->data.call.arguments[position]) continue;
+            AstNode *written = call->data.call.written_arguments[next_written++];
+            for (int slot = 0; slot < count; slot++) {
+                if (call->data.call.arguments[slot] == written) {
+                    i = slot;
+                    break;
+                }
+            }
+            break;
+        }
         AstNode *argument = call->data.call.arguments[i];
         if (!ensure_value_is_captured(codegen, argument)) continue;
         emit_indent(codegen);
