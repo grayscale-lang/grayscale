@@ -25,6 +25,7 @@
 #include "../src/stdlib/regex.h"
 #include "../src/stdlib/builtins.h"
 #include "../src/stdlib/net.h"
+#include "../src/runtime/net_rt.h"
 #include "../src/stdlib/csv.h"
 #include "../src/stdlib/crypto.h"
 #include "../src/stdlib/uuid.h"
@@ -4717,6 +4718,49 @@ static void test_net_listen_result_dial_result_and_accept_result(void) {
     gray_net_close(listener.v0);
 }
 
+static void test_net_socket_config(void) {
+    GrayString host = gray_string_lit("127.0.0.1");
+    GrayResult_socket listener = gray_net_listen_result(arena, 0, host);
+    ASSERT(listener.v1 == NULL);
+    int64_t port = gray_member_Listener_port(listener.v0);
+
+    /* An already elapsed deadline exercises expiry without a slow external host. */
+    GraySocket expired = gray_net_dial_until(host, port, 0);
+    ASSERT(expired.id == 0 && errno == ETIMEDOUT);
+    ASSERT_EQ(gray_errno_code(errno), GRAY_ERR_Timeout);
+
+    GraySocketConfig config = {.connect_timeout_ms = 3000, .read_timeout_ms = 1000,
+                               .write_timeout_ms = 2000, .keep_alive = true, .no_delay = true};
+    GrayResult_socket client = gray_net_dial_config_result(arena, host, port, config);
+    ASSERT(client.v1 == NULL);
+    GrayResult_socket peer = gray_net_accept_config_result(arena, listener.v0, config);
+    ASSERT(peer.v1 == NULL);
+    gray_net_close(listener.v0);
+    gray_net_set_timeout(peer.v0, 3000);
+    int descriptors[] = {gray_net_detach(client.v0), gray_net_detach(peer.v0)};
+    for (int i = 0; i < 2; i++) {
+        int fd = descriptors[i];
+        ASSERT(fd >= 0);
+        int keep_alive = 0, no_delay = 0;
+        gray_socklen_t size = sizeof(int);
+        ASSERT(getsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, (char *)&keep_alive, &size) == 0 && keep_alive);
+        ASSERT(getsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (char *)&no_delay, &size) == 0 && no_delay);
+        GRAY_SOCK_TIMEOUT_TYPE read_timeout, write_timeout;
+        size = sizeof(read_timeout);
+        ASSERT(getsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (char *)&read_timeout, &size) == 0);
+        ASSERT(getsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, (char *)&write_timeout, &size) == 0);
+#if GRAY_RUNTIME_WINDOWS
+        ASSERT_EQ(read_timeout, i ? 3000 : 1000);
+        ASSERT_EQ(write_timeout, i ? 3000 : 2000);
+#else
+        ASSERT_EQ(read_timeout.tv_sec, i ? 3 : 1);
+        ASSERT_EQ(write_timeout.tv_sec, i ? 3 : 2);
+        ASSERT((fcntl(fd, F_GETFL, 0) & O_NONBLOCK) == 0);
+#endif
+        gray_sock_close(fd);
+    }
+}
+
 static void test_net_dial_result_refused_connection_is_an_error(void) {
     GrayResult_socket result = gray_net_dial_result(arena, gray_string_lit("127.0.0.1"), 1);
     ASSERT(result.v1 != NULL);
@@ -6069,6 +6113,7 @@ int main(void) {
 
     printf("--- net (results, receive_line, resolve) ---\n");
     RUN_TEST(test_net_listen_result_dial_result_and_accept_result);
+    RUN_TEST(test_net_socket_config);
     RUN_TEST(test_net_dial_result_refused_connection_is_an_error);
     RUN_TEST(test_net_dial_result_unresolvable_host_is_an_error);
     RUN_TEST(test_net_listen_result_port_in_use_is_an_error);

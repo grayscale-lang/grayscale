@@ -304,6 +304,7 @@ GraySocket gray_net_dial_until(GrayString host, int64_t port, int64_t deadline) 
             if (!error) error = gray_sock_connect_error(fd);
         }
     }
+    if (!error && (int64_t)(gray_runtime_uptime() * 1000) >= deadline) error = ETIMEDOUT;
     if (!error) return net_register(fd);
     gray_sock_close(fd);
     errno = error;
@@ -345,7 +346,7 @@ GraySocket gray_net_dial(GrayArena *arena, GrayString host, int64_t port) {
     }
 
     if (connect(file_descriptor, address_results->ai_addr, address_results->ai_addrlen) != 0) {
-        int saved_errno = errno;
+        int saved_errno = gray_sock_io_error();
         gray_sock_close(file_descriptor);
         freeaddrinfo(address_results);
         errno = saved_errno;
@@ -385,7 +386,7 @@ static int net_send_all(GraySocket sock, GrayString data, int64_t *written, int6
         int64_t sent = (int64_t)send(file_descriptor, data.data + *written, (int)(data.len - *written), GRAY_SEND_FLAGS);
         if (sent >= 0) *written += sent;
         else {
-            int failure = deadline ? gray_sock_io_error() : errno;
+            int failure = gray_sock_io_error();
             if (failure != EINTR && !(deadline && (failure == EAGAIN || failure == EWOULDBLOCK))) error_number = failure;
         }
     }
@@ -429,7 +430,7 @@ static GrayString net_receive(GrayArena *arena, uint64_t id, int file_descriptor
             return (GrayString){"", 0};
         bytes_received = (int64_t)recv(file_descriptor, buffer, (int)buffer_size, 0);
         if (bytes_received >= 0) break;
-        if (deadline) errno = gray_sock_io_error();
+        errno = gray_sock_io_error();
         if (errno != EINTR && !(deadline && (errno == EAGAIN || errno == EWOULDBLOCK))) break;
     }
     if (bytes_received <= 0) {
@@ -491,13 +492,19 @@ GraySocket gray_net_accept(GrayArena *arena, GraySocket listener) {
     return net_accept(listener, &error_number);
 }
 
+static int socket_timeout(int fd, int option, int64_t milliseconds) {
+    GRAY_SOCK_TIMEOUT_TYPE value;
+    gray_sock_timeout_value(milliseconds, &value);
+    if (setsockopt(fd, SOL_SOCKET, option, gray_sock_timeout_arg(value), sizeof(value)) != 0)
+        return gray_sock_io_error();
+    return 0;
+}
+
 void gray_net_set_timeout(GraySocket sock, int64_t milliseconds) {
     int file_descriptor;
     if (!net_acquire(sock, &file_descriptor)) return;
-    GRAY_SOCK_TIMEOUT_TYPE timeout_value;
-    gray_sock_timeout_value(milliseconds, &timeout_value);
-    setsockopt(file_descriptor, SOL_SOCKET, SO_RCVTIMEO, gray_sock_timeout_arg(timeout_value), sizeof(timeout_value));
-    setsockopt(file_descriptor, SOL_SOCKET, SO_SNDTIMEO, gray_sock_timeout_arg(timeout_value), sizeof(timeout_value));
+    socket_timeout(file_descriptor, SO_RCVTIMEO, milliseconds);
+    socket_timeout(file_descriptor, SO_SNDTIMEO, milliseconds);
     net_release(sock);
 }
 
@@ -525,16 +532,53 @@ GrayString gray_net_resolve(GrayArena *arena, GrayString hostname) {
 
 /* _result variants */
 
+static GrayResult_socket invalid_socket_config(GrayArena *arena) {
+    return (GrayResult_socket){{0}, gray_error_new(arena, GRAY_ERR_InvalidInput,
+        gray_string_lit("socket timeouts must be nonnegative"))};
+}
+
+/* The handle is private until all options succeed. HTTP keeps its timed
+ * sockets nonblocking, but a public Socket uses blocking send and receive. */
+static GrayResult_socket configure_socket(GrayArena *arena, GraySocket sock, GraySocketConfig config, bool timed) {
+    int fd;
+    if (!net_acquire(sock, &fd))
+        return (GrayResult_socket){{0}, gray_error_new(arena, GRAY_ERR_Closed, gray_string_lit("socket closed"))};
+    int error = 0;
+    int enabled = 1;
+    if (timed && !gray_sock_set_nonblocking(fd, false)) error = gray_sock_io_error();
+    if (!error && config.read_timeout_ms) error = socket_timeout(fd, SO_RCVTIMEO, config.read_timeout_ms);
+    if (!error && config.write_timeout_ms) error = socket_timeout(fd, SO_SNDTIMEO, config.write_timeout_ms);
+    if (!error && config.keep_alive && setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, (const char *)&enabled, sizeof(enabled)) != 0)
+        error = gray_sock_io_error();
+    if (!error && config.no_delay && setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&enabled, sizeof(enabled)) != 0)
+        error = gray_sock_io_error();
+    net_release(sock);
+    if (!error) return (GrayResult_socket){sock, NULL};
+    gray_net_close(sock);
+    return (GrayResult_socket){{0}, gray_error_new(arena, gray_errno_code(error), gray_string_lit("cannot configure socket"))};
+}
+
 GrayResult_socket gray_net_dial_result(GrayArena *arena, GrayString host, int64_t port) {
+    return gray_net_dial_config_result(arena, host, port, (GraySocketConfig){0});
+}
+
+GrayResult_socket gray_net_dial_config_result(GrayArena *arena, GrayString host, int64_t port, GraySocketConfig config) {
+    if (config.connect_timeout_ms < 0 || config.read_timeout_ms < 0 || config.write_timeout_ms < 0)
+        return invalid_socket_config(arena);
     GrayResult_socket result;
-    result.v0 = gray_net_dial(arena, host, port);
+    if (config.connect_timeout_ms && port >= 1 && port <= GRAY_NET_MAX_PORT) {
+        int64_t now = (int64_t)(gray_runtime_uptime() * 1000);
+        int64_t deadline = config.connect_timeout_ms > INT64_MAX - now ? INT64_MAX : now + config.connect_timeout_ms;
+        result.v0 = gray_net_dial_until(host, port, deadline);
+    } else {
+        result.v0 = gray_net_dial(arena, host, port);
+    }
     if (result.v0.id == 0) {
         result.v1 = gray_error_new(arena, gray_errno_code(errno), gray_string_format(arena, "cannot connect to '%.*s:%lld'",
             host.len, host.data, (long long)port));
-    } else {
-        result.v1 = NULL;
+        return result;
     }
-    return result;
+    return configure_socket(arena, result.v0, config, config.connect_timeout_ms != 0);
 }
 
 GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
@@ -615,9 +659,17 @@ GrayResult_socket gray_net_accept_result(GrayArena *arena, GraySocket listener) 
     return result;
 }
 
+GrayResult_socket gray_net_accept_config_result(GrayArena *arena, GraySocket listener, GraySocketConfig config) {
+    if (config.read_timeout_ms < 0 || config.write_timeout_ms < 0) return invalid_socket_config(arena);
+    GrayResult_socket result = gray_net_accept_result(arena, listener);
+    if (result.v1) return result;
+    return configure_socket(arena, result.v0, config, false);
+}
+
 GrayResult_i64 gray_net_send_result(GrayArena *arena, GraySocket sock, GrayString data) {
     GrayResult_i64 result;
     int error_number = net_send_all(sock, data, &result.v0, 0);
+    if (error_number == EAGAIN || error_number == EWOULDBLOCK) error_number = ETIMEDOUT;
     result.v1 = NULL;
     if (error_number == GRAY_NET_HANDLE_CLOSED) {
         result.v1 = net_closed_error(arena);
@@ -678,6 +730,7 @@ static GrayResult_string net_receive_line(GrayArena *arena, uint64_t id, int fil
         int64_t received;
         do {
             received = (int64_t)recv(file_descriptor, buffer + length, GRAY_NET_LINE_READ_SIZE, 0);
+            if (received < 0) errno = gray_sock_io_error();
         } while (received < 0 && errno == EINTR);
         if (received > 0) {
             length += (int32_t)received;

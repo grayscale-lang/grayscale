@@ -51,11 +51,32 @@ typedef struct {
     uint64_t id;
 } GraySocket;
 
+/*@man SocketConfig
+ *@module net
+ *@group Types
+ *@kind type
+ *@field connect_timeout_ms i64
+ *@field read_timeout_ms i64
+ *@field write_timeout_ms i64
+ *@field keep_alive bool
+ *@field no_delay bool
+ *@desc Reusable TCP settings. Zero keeps the system connection timeout and leaves reads and writes unlimited. Negative applicable timeouts return InvalidInput. Both flags default to false. Set keep_alive for TCP probes and no_delay to disable Nagle's algorithm.
+ *@example
+ *   import @net
+ *   mut config = SocketConfig{read_timeout_ms: 5000, no_delay: true}
+ *   println(config.read_timeout_ms)
+ *@end
+ */
+typedef struct {
+    int64_t connect_timeout_ms, read_timeout_ms, write_timeout_ms;
+    bool keep_alive, no_delay;
+} GraySocketConfig;
+
 /*@man connect
  *@module net
  *@group Client
- *@sig connect(host string, port i64) -> (Socket, Error)
- *@desc Opens a TCP connection to host on port, which must be 1 to 65535; any other port returns an InvalidInput Error. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
+ *@sig connect(host string, port i64, config SocketConfig = SocketConfig{}) -> (Socket, Error)
+ *@desc A positive connect_timeout_ms covers DNS and connection establishment together. Expiry returns Timeout. Opens a TCP connection to host on port, which must be 1 to 65535; any other port returns an InvalidInput Error. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
  *@example
  *   import @net
  *   mut sock, err = net.connect("example.com", 80)
@@ -80,8 +101,8 @@ typedef struct {
 /*@man accept
  *@module net
  *@group Server
- *@sig accept(listener Listener) -> (Socket, Error)
- *@desc Blocks until an incoming connection arrives on listener, then returns a socket for it. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
+ *@sig accept(listener Listener, config SocketConfig = SocketConfig{}) -> (Socket, Error)
+ *@desc Blocks until an incoming connection arrives on listener, then applies the settings to the accepted socket. Ignores connect_timeout_ms. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
  *@example
  *   import @net
  *   mut listener, _ = net.listen(8080)
@@ -145,7 +166,7 @@ typedef struct {
  *@module net
  *@group Configuration
  *@sig set_timeout(sock Socket, ms i64)
- *@desc Sets the send and receive timeout on sock in milliseconds. No return value.
+ *@desc Overrides both the send and receive timeouts on sock in milliseconds. No return value.
  *@example
  *   import @net
  *   mut sock, _ = net.connect("example.com", 80)
@@ -207,6 +228,8 @@ GrayString gray_net_resolve(GrayArena *arena, GrayString hostname);
 /* _result variants */
 typedef struct { GraySocket v0; GrayError *v1; } GrayResult_socket;
 
+GrayResult_socket gray_net_dial_config_result(GrayArena *arena, GrayString host, int64_t port, GraySocketConfig config);
+GrayResult_socket gray_net_accept_config_result(GrayArena *arena, GraySocket listener, GraySocketConfig config);
 GrayResult_socket gray_net_dial_result(GrayArena *arena, GrayString host, int64_t port);
 GrayResult_socket gray_net_listen_result(GrayArena *arena, int64_t port, GrayString host);
 GrayResult_socket gray_net_accept_result(GrayArena *arena, GraySocket listener);

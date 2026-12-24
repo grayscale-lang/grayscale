@@ -33,7 +33,7 @@ typedef int gray_socklen_t;
  * not the struct timeval that POSIX expects. Passing a timeval here silently
  * configures a nonsense timeout. */
 #define GRAY_SOCK_TIMEOUT_TYPE DWORD
-#define gray_sock_timeout_value(milliseconds, out) (*(out) = (DWORD)(milliseconds))
+#define gray_sock_timeout_value(milliseconds, out) (*(out) = (DWORD)((milliseconds) > UINT32_MAX ? UINT32_MAX : (milliseconds)))
 #define gray_sock_timeout_arg(timeout) ((const char *)&(timeout))
 
 #define GRAY_SEND_FLAGS 0
@@ -77,6 +77,7 @@ static inline void gray_net_startup(void) {
 #include <poll.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -147,14 +148,18 @@ static inline void gray_sock_prepare_listener(int fd) {
 
 /* Deadline-bound sockets stay nonblocking. Wait only for the
  * remaining budget and translate Winsock's pending-operation errors. */
-static inline bool gray_sock_nonblocking(int fd) {
+static inline bool gray_sock_set_nonblocking(int fd, bool enable) {
 #if GRAY_RUNTIME_WINDOWS
-    u_long enabled = 1;
+    u_long enabled = enable ? 1 : 0;
     return ioctlsocket(fd, FIONBIO, &enabled) == 0;
 #else
     int flags = fcntl(fd, F_GETFL, 0);
-    return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+    return flags >= 0 && fcntl(fd, F_SETFL, enable ? flags | O_NONBLOCK : flags & ~O_NONBLOCK) == 0;
 #endif
+}
+
+static inline bool gray_sock_nonblocking(int fd) {
+    return gray_sock_set_nonblocking(fd, true);
 }
 
 static inline int gray_sock_io_error(void) {

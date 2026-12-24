@@ -4747,17 +4747,27 @@ TCP sockets and DNS resolution.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `connect` | `(host string, port i64) -> (Socket, Error)` | Connect to a remote host on a port from 1 to 65535; any other port is `InvalidInput` — always use destructuring |
+| `connect` | `(host string, port i64, config SocketConfig = SocketConfig{}) -> (Socket, Error)` | Connect to a remote host on a port from 1 to 65535. Any other port is `InvalidInput`. |
 | `listen` | `(port i64, host string = "0.0.0.0") -> (Listener, Error)` | Listen for incoming connections on a port, bound to host (default: all interfaces). The host is an IPv4 address or a hostname, which binds its first IPv4 address; one that does not resolve, including an empty one, is `NotFound`. The port is 0 to 65535, where 0 picks a free one; any other port is `InvalidInput` — always use destructuring |
-| `accept` | `(listener Listener) -> (Socket, Error)` | Accept an incoming connection — always use destructuring |
+| `accept` | `(listener Listener, config SocketConfig = SocketConfig{}) -> (Socket, Error)` | Apply the settings to the accepted socket. The listener and the wait for a connection are unchanged. |
 | `send` | `(sock Socket, data string) -> (i64, Error)` | Send all of `data` over a socket, looping over short writes; returns `len(data)` on success, or the bytes written so far with an Error — always use destructuring |
 | `receive` | `(sock Socket, max_bytes i64) -> (string, Error)` | Receive up to `max_bytes` bytes from a socket — always use destructuring |
 | `receive_line` | `(sock Socket, max_bytes i64) -> (string, Error)` | Receive one line, without its trailing `\n` or `\r\n`; bytes read past the newline stay on the socket for the next receive. A line over `max_bytes` is `OutOfRange`; a close before any byte is `Closed`, a close after a partial line returns that partial line — always use destructuring |
 | `close` | `(sock Socket)` | Close a socket or listener |
-| `set_timeout` | `(sock Socket, ms i64)` | Set read/write timeout in milliseconds |
+| `set_timeout` | `(sock Socket, ms i64)` | Override both read and write timeouts on an established socket in milliseconds. |
 | `resolve` | `(hostname string) -> (string, Error)` | Resolve a hostname to an IP address — always use destructuring |
 
 `connect`, `listen`, `accept`, `send`, `receive`, `receive_line`, and `resolve` are fallible: destructure the result (`mut v, err = ...` or `mut v, _ = ...`).
+
+Omitting the configuration is equivalent to passing `SocketConfig{}`. You can reuse the same configuration for independent connections. A negative timeout returns `InvalidInput` unless the operation ignores that field.
+
+| SocketConfig field | Default | Behavior |
+|---|---|---|
+| `connect_timeout_ms i64` | `0` | Zero keeps the system default. A positive value gives DNS resolution and connection establishment a single budget in milliseconds. Expiry returns `Timeout`. This budget ends when the connection opens. `accept` ignores this field. |
+| `read_timeout_ms i64` | `0` | Maximum wait for incoming data in milliseconds. Zero sets no explicit limit. |
+| `write_timeout_ms i64` | `0` | Maximum wait when sending data in milliseconds. Zero sets no explicit limit. |
+| `keep_alive bool` | `false` | Enable TCP keep-alive probes. |
+| `no_delay bool` | `false` | Disable Nagle's algorithm. |
 
 `close` closes the socket or listener behind every copy of the handle, and wakes a thread blocked on it. After that, `send`, `receive`, `receive_line` and `accept` return an Error with code `Closed`, and `close` and `set_timeout` do nothing. A zero-value `Socket` or `Listener` behaves like a closed one.
 

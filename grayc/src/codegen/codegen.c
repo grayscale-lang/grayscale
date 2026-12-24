@@ -895,6 +895,7 @@ static const char *gray_type_to_c_codegen(CodeGen *codegen, const char *type_nam
     }
     if (strcmp(type_name, "HttpRequest") == 0) return "GrayRequest";
     if (strcmp(type_name, "HttpServer") == 0) return "GrayHttpServer";
+    if (strcmp(type_name, "SocketConfig") == 0) return "GraySocketConfig";
     if (strcmp(type_name, "HttpClient") == 0) return "GrayHttpClient";
     if (strcmp(type_name, "HttpStream") == 0) return "GrayHttpStream";
     if (strcmp(type_name, "HttpResponse") == 0) return "GrayHttpResponse";
@@ -3263,6 +3264,7 @@ static void emit_struct_value(CodeGen *codegen, AstNode *node) {
     bool http_client = !hoist_declaration && strcmp(struct_name_text, "HttpClient") == 0;
     bool http_server = !hoist_declaration && strcmp(struct_name_text, "HttpServer") == 0;
     if (http_server) emit(codegen, "(GrayHttpServer){");
+    else if (!hoist_declaration && strcmp(struct_name_text, "SocketConfig") == 0) emit(codegen, "(GraySocketConfig){");
     else if (http_client) emit(codegen, "(GrayHttpClient){");
     else emit_formatted(codegen, "(GrayStruct_%s){", struct_name_text);
     /* Look up the struct decl so we can thread each field's declared
@@ -6155,6 +6157,8 @@ static const CompilerStruct compiler_structs[] = {
                     {"string", "string", "string", "map[string:string]", "map[string:string]", "map[string:string]"}},
     {"HttpServer", {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"},
                    {"string", "i64", "i64", "i64", "i64", "i64"}},
+    {"SocketConfig", {"connect_timeout_ms", "read_timeout_ms", "write_timeout_ms", "keep_alive", "no_delay"},
+                     {"i64", "i64", "i64", "bool", "bool"}},
     {"HttpClient", {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"},
                    {"i64", "i64", "bool", "i64", "map[string:string]"}},
     {"HttpResponse", {"status", "body", "headers"}, {"i64", "string", "map[string:string]"}},
@@ -8114,6 +8118,15 @@ static const PassthroughCall net_passthrough[] = {
 
 static bool emit_net_call(CodeGen *codegen, AstNode *node, const char *function_name) {
     bool is_multi_variable = current_variable_is_result_temporary(codegen);
+    if (strcmp(function_name, "connect") == 0 && node->data.call.argument_count == 3) {
+        emit_formatted(codegen, "gray_net_dial_config_result(gray_default_arena");
+        for (int i = 0; i < 3; i++) {
+            emit(codegen, ", ");
+            emit_expression(codegen, node->data.call.arguments[i]);
+        }
+        emit(codegen, is_multi_variable ? ")" : ").v0");
+        return true;
+    }
     if (strcmp(function_name, "connect") == 0 && node->data.call.argument_count == 2) {
         emit_formatted(codegen, "gray_net_dial%s(gray_default_arena, ", is_multi_variable ? "_result" : "");
         emit_expression(codegen, node->data.call.arguments[0]);
@@ -8161,6 +8174,15 @@ static bool emit_net_call(CodeGen *codegen, AstNode *node, const char *function_
             emit(codegen, "gray_string_lit(\"0.0.0.0\")");
         }
         emit(codegen, ")");
+        return true;
+    }
+    if (strcmp(function_name, "accept") == 0 && node->data.call.argument_count == 2) {
+        emit_formatted(codegen, "gray_net_accept_config_result(gray_default_arena");
+        for (int i = 0; i < 2; i++) {
+            emit(codegen, ", ");
+            emit_expression(codegen, node->data.call.arguments[i]);
+        }
+        emit(codegen, is_multi_variable ? ")" : ").v0");
         return true;
     }
     if (strcmp(function_name, "accept") == 0 && node->data.call.argument_count == 1) {

@@ -192,6 +192,7 @@
     X(GrayRouter) \
     X(GrayScopeMark) \
     X(GraySocket) \
+    X(GraySocketConfig) \
     X(GraySpinLock) \
     X(GraySqlite) \
     X(GrayString) \
@@ -847,10 +848,12 @@
     X(gray_mul_overflows_u64) \
     X(gray_neg_check) \
     X(gray_net_accept) \
+    X(gray_net_accept_config_result) \
     X(gray_net_accept_result) \
     X(gray_net_close) \
     X(gray_net_detach) \
     X(gray_net_dial) \
+    X(gray_net_dial_config_result) \
     X(gray_net_dial_result) \
     X(gray_net_dial_until) \
     X(gray_net_listen) \
@@ -999,7 +1002,9 @@
     X(gray_sock_interrupt) \
     X(gray_sock_io_error) \
     X(gray_sock_nonblocking) \
+    X(gray_sock_prepare_listener) \
     X(gray_sock_set_errno) \
+    X(gray_sock_set_nonblocking) \
     X(gray_sock_suppress_sigpipe) \
     X(gray_sock_timeout_arg) \
     X(gray_sock_timeout_value) \

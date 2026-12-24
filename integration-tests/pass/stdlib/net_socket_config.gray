@@ -1,0 +1,65 @@
+// Reusable TCP settings for outgoing and accepted sockets.
+
+import @net
+
+do check(name string, condition bool, &passed i64, &failed i64) {
+    if condition {
+        println("  [PASS] ${name}")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] ${name}")
+        failed += 1
+    }
+}
+
+do is_invalid(failure Error) -> bool {
+    return failure != nil && failure.code == .InvalidInput
+}
+
+do main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut listener, listen_err = net.listen(0, "127.0.0.1")
+    if listen_err != nil { panic("listen failed") }
+    port = listener.port
+    defaults = SocketConfig{}
+    check("defaults", defaults.connect_timeout_ms == 0 && defaults.read_timeout_ms == 0 &&
+        defaults.write_timeout_ms == 0 && !defaults.keep_alive && !defaults.no_delay, passed, failed)
+    mut _, bad_connect = net.connect("127.0.0.1", port, SocketConfig{connect_timeout_ms: -1})
+    mut _, bad_read = net.connect("127.0.0.1", port, SocketConfig{read_timeout_ms: -1})
+    mut _, bad_write = net.connect("127.0.0.1", port, SocketConfig{write_timeout_ms: -1})
+    check("invalid outgoing timeouts", is_invalid(bad_connect) && is_invalid(bad_read) && is_invalid(bad_write), passed, failed)
+    mut _, bad_in_read = net.accept(listener, SocketConfig{read_timeout_ms: -1})
+    mut _, bad_in_write = net.accept(listener, SocketConfig{write_timeout_ms: -1})
+    check("invalid accepted timeouts", is_invalid(bad_in_read) && is_invalid(bad_in_write), passed, failed)
+
+    mut config = SocketConfig{connect_timeout_ms: 3000, read_timeout_ms: 100, write_timeout_ms: 500, keep_alive: true, no_delay: true}
+    mut client, outgoing = net.connect("127.0.0.1", port, config)
+    if outgoing != nil { panic("connect failed") }
+    mut peer, incoming = net.accept(listener, config)
+    if incoming != nil { panic("accept failed") }
+    mut _, read_err = net.receive(client, 16)
+    mut _, peer_err = net.receive(peer, 16)
+    check("both reads time out", read_err != nil && read_err.code == .Timeout && peer_err != nil && peer_err.code == .Timeout, passed, failed)
+    net.close(client)
+    net.close(peer)
+
+    mut next, next_err = net.connect("127.0.0.1", port, config)
+    if next_err != nil { panic("reuse failed") }
+    mut accepted, accept_err = net.accept(listener, SocketConfig{connect_timeout_ms: -1})
+    if accept_err != nil { panic("accept rejected ignored timeout") }
+    net.set_timeout(accepted, 100)
+    mut _, override_err = net.receive(accepted, 16)
+    check("set_timeout overrides unlimited read", override_err != nil && override_err.code == .Timeout, passed, failed)
+    net.close(next)
+    net.close(accepted)
+    mut plain, plain_err = net.connect("127.0.0.1", port)
+    if plain_err != nil { panic("plain connect failed") }
+    mut other, other_err = net.accept(listener, defaults)
+    check("default calls", other_err == nil && other.is_open && listener.is_open, passed, failed)
+    net.close(plain)
+    net.close(other)
+    net.close(listener)
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

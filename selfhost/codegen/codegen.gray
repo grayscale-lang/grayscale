@@ -559,6 +559,7 @@ fn c_type(type_name string) -> string {
     if type_name == "ExecResult" { return "GrayOsExecResult" }
     if type_name == "HttpRequest" { return "GrayRequest" }
     if type_name == "HttpServer" { return "GrayHttpServer" }
+    if type_name == "SocketConfig" { return "GraySocketConfig" }
     if type_name == "HttpClient" { return "GrayHttpClient" }
     if type_name == "HttpStream" { return "GrayHttpStream" }
     if type_name == "HttpResponse" { return "GrayHttpResponse" }
@@ -2445,7 +2446,7 @@ fn unqualified_type_name(type_name string) -> string {
 // the same name is found in generator^.structs first.
 fn compiler_struct_name(type_name string) -> string {
     bare_name = unqualified_type_name(type_name)
-    if arrays.contains({"SourceLocation", "ExecResult", "FileInfo", "HttpRequest", "HttpServer", "HttpClient", "HttpResponse", "UUID"}, bare_name) { return bare_name }
+    if arrays.contains({"SourceLocation", "ExecResult", "FileInfo", "HttpRequest", "HttpServer", "HttpClient", "SocketConfig", "HttpResponse", "UUID"}, bare_name) { return bare_name }
     return ""
 }
 
@@ -2473,6 +2474,10 @@ fn compiler_struct_fields(struct_name string) -> ([string], [string]) {
         is "HttpServer" {
             names = {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"}
             field_types = {"string", "i64", "i64", "i64", "i64", "i64"}
+        }
+        is "SocketConfig" {
+            names = {"connect_timeout_ms", "read_timeout_ms", "write_timeout_ms", "keep_alive", "no_delay"}
+            field_types = {"i64", "i64", "i64", "bool", "bool"}
         }
         is "HttpClient" {
             names = {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"}
@@ -4328,7 +4333,7 @@ fn register_reference(generator ^CodeGen, name string, value ^ast.AstNode) -> bo
 // arithmetic expression that is not a string, float or bool.
 // True for a struct the program declares and for the stdlib types that are structs in C.
 fn is_struct_kind_type(generator ^CodeGen, type_name string) -> bool {
-    return maps.contains_key(generator^.structs, type_name) || is_handle_type(type_name) || type_name == "UUID" || type_name == "ExecResult" || type_name == "HttpClient" || type_name == "HttpServer" || is_http_response_type(type_name)
+    return maps.contains_key(generator^.structs, type_name) || is_handle_type(type_name) || type_name == "UUID" || type_name == "ExecResult" || type_name == "SocketConfig" || type_name == "HttpClient" || type_name == "HttpServer" || is_http_response_type(type_name)
 }
 
 fn declares_auto_type(generator ^CodeGen, value ^ast.AstNode) -> bool {
@@ -7411,6 +7416,11 @@ fn gen_more_module_call(generator ^CodeGen, node ^ast.AstNode, module_name strin
         }
     }
     if module_name == "net" {
+        if function_name == "connect" && len(arguments) == 3 {
+            call = "gray_net_dial_config_result(gray_default_arena, ${gen_expr(generator, arguments[0])}, ${gen_expr(generator, arguments[1])}, ${gen_expr(generator, arguments[2])})"
+            if result_suffix == "" { return call + ".v0" }
+            return call
+        }
         if function_name == "connect" && len(arguments) == 2 { return "gray_net_dial${result_suffix}(gray_default_arena, ${gen_expr(generator, arguments[0])}, ${gen_expr(generator, arguments[1])})" }
         if function_name == "send" && len(arguments) == 2 {
             if is_result { return "gray_net_send_result(gray_default_arena, ${gen_expr(generator, arguments[0])}, ${gen_expr(generator, arguments[1])})" }
@@ -7422,6 +7432,11 @@ fn gen_more_module_call(generator ^CodeGen, node ^ast.AstNode, module_name strin
             mut host = "gray_string_lit(\"0.0.0.0\")"
             if len(arguments) == 2 { host = gen_expr(generator, arguments[1]) }
             return "gray_net_listen${result_suffix}(gray_default_arena, ${gen_expr(generator, arguments[0])}, ${host})"
+        }
+        if function_name == "accept" && len(arguments) == 2 {
+            call = "gray_net_accept_config_result(gray_default_arena, ${gen_expr(generator, arguments[0])}, ${gen_expr(generator, arguments[1])})"
+            if result_suffix == "" { return call + ".v0" }
+            return call
         }
         if function_name == "accept" && len(arguments) == 1 { return "gray_net_accept${result_suffix}(gray_default_arena, ${gen_expr(generator, arguments[0])})" }
         if function_name == "resolve" && len(arguments) == 1 { return "gray_net_resolve${result_suffix}(gray_default_arena, ${gen_expr(generator, arguments[0])})" }

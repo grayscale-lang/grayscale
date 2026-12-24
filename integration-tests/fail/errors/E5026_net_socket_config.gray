@@ -1,0 +1,5 @@
+// expect-error: E5026
+import @net
+do main() {
+    mut _, _ = net.connect("127.0.0.1", 80, 5)
+}
