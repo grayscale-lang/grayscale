@@ -85,6 +85,28 @@ typedef struct {
  *@end
  */
 
+/*@man ListenerConfig
+ *@module net
+ *@group Types
+ *@kind type
+ *@field host string
+ *@field port i64
+ *@field backlog i64
+ *@field reuse_address bool
+ *@desc Listener settings default to host "0.0.0.0", port 0 (automatic), backlog 128 and reuse_address true. The system may cap the pending connection queue. Address reuse follows platform binding rules.
+ *@example
+ *   import @net
+ *   mut config = ListenerConfig{host: "127.0.0.1", backlog: 512}
+ *   println(config.backlog)
+ *@end
+ */
+#define GRAY_NET_LISTEN_BACKLOG 128
+typedef struct {
+    GrayString host;
+    int64_t port, backlog;
+    bool reuse_address;
+} GrayListenerConfig;
+
 /*@man listen
  *@module net
  *@group Server
@@ -95,6 +117,18 @@ typedef struct {
  *   mut listener, err = net.listen(8080)
  *   if err != nil { println("listen failed") }
  *   net.close(listener)
+ *@end
+ */
+
+/*@man listen_config
+ *@module net
+ *@group Server
+ *@sig listen_config(config ListenerConfig) -> (Listener, Error)
+ *@desc Opens a TCP listener with the same defaults as listen. Ports outside 0 through 65535 and nonpositive backlogs return InvalidInput. Later changes to config leave the listener unchanged. Pass SocketConfig to accept for per-connection settings.
+ *@example
+ *   import @net
+ *   mut listener, err = net.listen_config(ListenerConfig{host: "127.0.0.1"})
+ *   if err == nil { net.close(listener) }
  *@end
  */
 
@@ -231,6 +265,7 @@ typedef struct { GraySocket v0; GrayError *v1; } GrayResult_socket;
 GrayResult_socket gray_net_dial_config_result(GrayArena *arena, GrayString host, int64_t port, GraySocketConfig config);
 GrayResult_socket gray_net_accept_config_result(GrayArena *arena, GraySocket listener, GraySocketConfig config);
 GrayResult_socket gray_net_dial_result(GrayArena *arena, GrayString host, int64_t port);
+GrayResult_socket gray_net_listen_config_result(GrayArena *arena, GrayListenerConfig config);
 GrayResult_socket gray_net_listen_result(GrayArena *arena, int64_t port, GrayString host);
 GrayResult_socket gray_net_accept_result(GrayArena *arena, GraySocket listener);
 GrayResult_i64 gray_net_send_result(GrayArena *arena, GraySocket sock, GrayString data);

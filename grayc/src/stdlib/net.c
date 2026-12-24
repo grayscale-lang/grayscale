@@ -19,7 +19,6 @@
 
 #define GRAY_NET_PORT_BUFFER_SIZE         16
 #define GRAY_NET_MAX_RECEIVE_BUFFER_SIZE     1048576
-#define GRAY_NET_LISTEN_BACKLOG   128
 #define GRAY_NET_LINE_READ_SIZE   4096
 #define GRAY_NET_MAX_PORT         65535
 /* In place of a system error number: the handle is closed. */
@@ -581,12 +580,17 @@ GrayResult_socket gray_net_dial_config_result(GrayArena *arena, GrayString host,
     return configure_socket(arena, result.v0, config, config.connect_timeout_ms != 0);
 }
 
-GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
-    (void)arena;
+static GrayListenerConfig listener_defaults(int64_t port, GrayString host) {
+    return (GrayListenerConfig){host, port, GRAY_NET_LISTEN_BACKLOG, true};
+}
+
+static GraySocket net_listen(GrayListenerConfig config) {
+    GrayString host = config.host;
+    int64_t port = config.port;
     gray_net_startup();
     GraySocket sock = {0};
     /* Port 0 asks the system for a free one. */
-    if (port < 0 || port > GRAY_NET_MAX_PORT) {
+    if (port < 0 || port > GRAY_NET_MAX_PORT || config.backlog <= 0) {
         errno = EINVAL;
         return sock;
     }
@@ -615,10 +619,11 @@ GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
         return sock;
     }
 
-    gray_sock_prepare_listener(file_descriptor);
-
-    if (bind(file_descriptor, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
-        listen(file_descriptor, GRAY_NET_LISTEN_BACKLOG) != 0) {
+    /* Avoid narrowing a large positive request to a negative queue size. */
+    int backlog = config.backlog > INT32_MAX ? INT32_MAX : (int)config.backlog;
+    if (gray_sock_prepare_listener(file_descriptor, config.reuse_address) != 0 ||
+        bind(file_descriptor, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+        listen(file_descriptor, backlog) != 0) {
         gray_sock_set_errno();
         int saved_errno = errno;
         gray_sock_close(file_descriptor);
@@ -629,12 +634,21 @@ GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
     return net_register(file_descriptor);
 }
 
+GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
+    (void)arena;
+    return net_listen(listener_defaults(port, host));
+}
+
 GrayResult_socket gray_net_listen_result(GrayArena *arena, int64_t port, GrayString host) {
+    return gray_net_listen_config_result(arena, listener_defaults(port, host));
+}
+
+GrayResult_socket gray_net_listen_config_result(GrayArena *arena, GrayListenerConfig config) {
     GrayResult_socket result;
-    result.v0 = gray_net_listen(arena, port, host);
+    result.v0 = net_listen(config);
     if (result.v0.id == 0) {
         result.v1 = gray_error_new(arena, gray_errno_code(errno), gray_string_format(arena, "cannot listen on %.*s:%lld",
-            host.len, host.data, (long long)port));
+            config.host.len, config.host.data, (long long)config.port));
     } else {
         result.v1 = NULL;
     }

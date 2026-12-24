@@ -559,6 +559,7 @@ fn c_type(type_name string) -> string {
     if type_name == "ExecResult" { return "GrayOsExecResult" }
     if type_name == "HttpRequest" { return "GrayRequest" }
     if type_name == "HttpServer" { return "GrayHttpServer" }
+    if type_name == "ListenerConfig" { return "GrayListenerConfig" }
     if type_name == "SocketConfig" { return "GraySocketConfig" }
     if type_name == "HttpClient" { return "GrayHttpClient" }
     if type_name == "HttpStream" { return "GrayHttpStream" }
@@ -1933,6 +1934,11 @@ fn gen_struct_literal(generator ^CodeGen, node ^ast.AstNode) -> string {
         data^.field_values[i]^.zero_fill_length = saved_fill
         arrays.append(field_inits, ".${data^.field_names[i]} = ${field_value}")
     }
+    if data^.name == "ListenerConfig" && !maps.contains_key(generator^.structs, data^.name) {
+        if !maps.contains_key(given, "host") { arrays.append(field_inits, ".host = gray_string_lit(\"0.0.0.0\")") }
+        if !maps.contains_key(given, "backlog") { arrays.append(field_inits, ".backlog = GRAY_NET_LISTEN_BACKLOG") }
+        if !maps.contains_key(given, "reuse_address") { arrays.append(field_inits, ".reuse_address = true") }
+    }
     if data^.name == "HttpServer" && !maps.contains_key(generator^.structs, data^.name) {
         if !maps.contains_key(given, "host") { arrays.append(field_inits, ".host = gray_string_lit(GRAY_SERVER_DEFAULT_HOST)") }
         if !maps.contains_key(given, "port") { arrays.append(field_inits, ".port = GRAY_SERVER_DEFAULT_PORT") }
@@ -2446,7 +2452,7 @@ fn unqualified_type_name(type_name string) -> string {
 // the same name is found in generator^.structs first.
 fn compiler_struct_name(type_name string) -> string {
     bare_name = unqualified_type_name(type_name)
-    if arrays.contains({"SourceLocation", "ExecResult", "FileInfo", "HttpRequest", "HttpServer", "HttpClient", "SocketConfig", "HttpResponse", "UUID"}, bare_name) { return bare_name }
+    if arrays.contains({"SourceLocation", "ExecResult", "FileInfo", "HttpRequest", "HttpServer", "HttpClient", "SocketConfig", "ListenerConfig", "HttpResponse", "UUID"}, bare_name) { return bare_name }
     return ""
 }
 
@@ -2474,6 +2480,10 @@ fn compiler_struct_fields(struct_name string) -> ([string], [string]) {
         is "HttpServer" {
             names = {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"}
             field_types = {"string", "i64", "i64", "i64", "i64", "i64"}
+        }
+        is "ListenerConfig" {
+            names = {"host", "port", "backlog", "reuse_address"}
+            field_types = {"string", "i64", "i64", "bool"}
         }
         is "SocketConfig" {
             names = {"connect_timeout_ms", "read_timeout_ms", "write_timeout_ms", "keep_alive", "no_delay"}
@@ -4333,7 +4343,7 @@ fn register_reference(generator ^CodeGen, name string, value ^ast.AstNode) -> bo
 // arithmetic expression that is not a string, float or bool.
 // True for a struct the program declares and for the stdlib types that are structs in C.
 fn is_struct_kind_type(generator ^CodeGen, type_name string) -> bool {
-    return maps.contains_key(generator^.structs, type_name) || is_handle_type(type_name) || type_name == "UUID" || type_name == "ExecResult" || type_name == "SocketConfig" || type_name == "HttpClient" || type_name == "HttpServer" || is_http_response_type(type_name)
+    return maps.contains_key(generator^.structs, type_name) || is_handle_type(type_name) || type_name == "UUID" || type_name == "ExecResult" || type_name == "ListenerConfig" || type_name == "SocketConfig" || type_name == "HttpClient" || type_name == "HttpServer" || is_http_response_type(type_name)
 }
 
 fn declares_auto_type(generator ^CodeGen, value ^ast.AstNode) -> bool {
@@ -7428,6 +7438,11 @@ fn gen_more_module_call(generator ^CodeGen, node ^ast.AstNode, module_name strin
         }
         if function_name == "receive" && len(arguments) == 2 { return "gray_net_recv${result_suffix}(gray_default_arena, ${gen_expr(generator, arguments[0])}, ${gen_expr(generator, arguments[1])})" }
         if function_name == "receive_line" && len(arguments) == 2 { return "gray_net_receive_line_result(gray_default_arena, ${gen_expr(generator, arguments[0])}, ${gen_expr(generator, arguments[1])})" }
+        if function_name == "listen_config" && len(arguments) == 1 {
+            call = "gray_net_listen_config_result(gray_default_arena, ${gen_expr(generator, arguments[0])})"
+            if result_suffix == "" { return call + ".v0" }
+            return call
+        }
         if function_name == "listen" && len(arguments) >= 1 {
             mut host = "gray_string_lit(\"0.0.0.0\")"
             if len(arguments) == 2 { host = gen_expr(generator, arguments[1]) }

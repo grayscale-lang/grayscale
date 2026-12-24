@@ -135,14 +135,16 @@ static inline void gray_sock_suppress_sigpipe(int file_descriptor) {
 
 #endif
 
-/* Winsock's SO_REUSEADDR permits a second listener on a live address.
- * Keep its default binding rules so a duplicate bind reports EADDRINUSE. */
-static inline void gray_sock_prepare_listener(int fd) {
+/* Winsock SO_REUSEADDR permits overlapping live listeners. Keep normal
+ * binding for reuse and request exclusive ownership when reuse is off. */
+static inline int gray_sock_prepare_listener(int fd, bool reuse) {
 #if GRAY_RUNTIME_WINDOWS
-    (void)fd;
-#else
+    if (reuse) return 0;
     int option = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&option, sizeof(option));
+    return setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&option, sizeof(option));
+#else
+    int option = reuse ? 1 : 0;
+    return setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&option, sizeof(option));
 #endif
 }
 

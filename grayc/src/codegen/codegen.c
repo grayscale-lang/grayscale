@@ -895,6 +895,7 @@ static const char *gray_type_to_c_codegen(CodeGen *codegen, const char *type_nam
     }
     if (strcmp(type_name, "HttpRequest") == 0) return "GrayRequest";
     if (strcmp(type_name, "HttpServer") == 0) return "GrayHttpServer";
+    if (strcmp(type_name, "ListenerConfig") == 0) return "GrayListenerConfig";
     if (strcmp(type_name, "SocketConfig") == 0) return "GraySocketConfig";
     if (strcmp(type_name, "HttpClient") == 0) return "GrayHttpClient";
     if (strcmp(type_name, "HttpStream") == 0) return "GrayHttpStream";
@@ -3263,7 +3264,9 @@ static void emit_struct_value(CodeGen *codegen, AstNode *node) {
     emit(codegen, "(");
     bool http_client = !hoist_declaration && strcmp(struct_name_text, "HttpClient") == 0;
     bool http_server = !hoist_declaration && strcmp(struct_name_text, "HttpServer") == 0;
-    if (http_server) emit(codegen, "(GrayHttpServer){");
+    bool listener_config = !hoist_declaration && strcmp(struct_name_text, "ListenerConfig") == 0;
+    if (listener_config) emit(codegen, "(GrayListenerConfig){");
+    else if (http_server) emit(codegen, "(GrayHttpServer){");
     else if (!hoist_declaration && strcmp(struct_name_text, "SocketConfig") == 0) emit(codegen, "(GraySocketConfig){");
     else if (http_client) emit(codegen, "(GrayHttpClient){");
     else emit_formatted(codegen, "(GrayStruct_%s){", struct_name_text);
@@ -3311,6 +3314,15 @@ static void emit_struct_value(CodeGen *codegen, AstNode *node) {
     /* Track whether an initialiser has been emitted so the separating comma
      * follows what was actually written, not the field's position. */
     bool emitted_field = (node->data.struct_value.count > 0);
+    if (listener_config) {
+        const char *names[] = {"host", "backlog", "reuse_address"};
+        const char *defaults[] = {"gray_string_lit(\"0.0.0.0\")", "GRAY_NET_LISTEN_BACKLOG", "true"};
+        for (int i = 0; i < 3; i++) {
+            if (struct_literal_specifies_field(node, names[i])) continue;
+            emit_formatted(codegen, "%s.%s = %s", emitted_field ? ", " : "", names[i], defaults[i]);
+            emitted_field = true;
+        }
+    }
     if (http_server) {
         const char *names[] = {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"};
         const char *defaults[] = {"gray_string_lit(GRAY_SERVER_DEFAULT_HOST)", "GRAY_SERVER_DEFAULT_PORT", "GRAY_SERVER_DEFAULT_READ_MS", "GRAY_SERVER_DEFAULT_WRITE_MS", "GRAY_SERVER_DEFAULT_CONNECTIONS", "GRAY_SERVER_DEFAULT_REQUEST_BYTES"};
@@ -6157,6 +6169,7 @@ static const CompilerStruct compiler_structs[] = {
                     {"string", "string", "string", "map[string:string]", "map[string:string]", "map[string:string]"}},
     {"HttpServer", {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"},
                    {"string", "i64", "i64", "i64", "i64", "i64"}},
+    {"ListenerConfig", {"host", "port", "backlog", "reuse_address"}, {"string", "i64", "i64", "bool"}},
     {"SocketConfig", {"connect_timeout_ms", "read_timeout_ms", "write_timeout_ms", "keep_alive", "no_delay"},
                      {"i64", "i64", "i64", "bool", "bool"}},
     {"HttpClient", {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"},
@@ -8162,6 +8175,12 @@ static bool emit_net_call(CodeGen *codegen, AstNode *node, const char *function_
         emit(codegen, ", ");
         emit_expression(codegen, node->data.call.arguments[1]);
         emit(codegen, ")");
+        return true;
+    }
+    if (strcmp(function_name, "listen_config") == 0 && node->data.call.argument_count == 1) {
+        emit(codegen, "gray_net_listen_config_result(gray_default_arena, ");
+        emit_expression(codegen, node->data.call.arguments[0]);
+        emit(codegen, is_multi_variable ? ")" : ").v0");
         return true;
     }
     if (strcmp(function_name, "listen") == 0) {

@@ -4749,6 +4749,7 @@ TCP sockets and DNS resolution.
 |----------|-----------|-------------|
 | `connect` | `(host string, port i64, config SocketConfig = SocketConfig{}) -> (Socket, Error)` | Connect to a remote host on a port from 1 to 65535. Any other port is `InvalidInput`. |
 | `listen` | `(port i64, host string = "0.0.0.0") -> (Listener, Error)` | Listen for incoming connections on a port, bound to host (default: all interfaces). The host is an IPv4 address or a hostname, which binds its first IPv4 address; one that does not resolve, including an empty one, is `NotFound`. The port is 0 to 65535, where 0 picks a free one; any other port is `InvalidInput` — always use destructuring |
+| `listen_config` | `(config ListenerConfig) -> (Listener, Error)` | Open a TCP listener with configurable queue capacity and address reuse. |
 | `accept` | `(listener Listener, config SocketConfig = SocketConfig{}) -> (Socket, Error)` | Apply the settings to the accepted socket. The listener and the wait for a connection are unchanged. |
 | `send` | `(sock Socket, data string) -> (i64, Error)` | Send all of `data` over a socket, looping over short writes; returns `len(data)` on success, or the bytes written so far with an Error — always use destructuring |
 | `receive` | `(sock Socket, max_bytes i64) -> (string, Error)` | Receive up to `max_bytes` bytes from a socket — always use destructuring |
@@ -4757,7 +4758,16 @@ TCP sockets and DNS resolution.
 | `set_timeout` | `(sock Socket, ms i64)` | Override both read and write timeouts on an established socket in milliseconds. |
 | `resolve` | `(hostname string) -> (string, Error)` | Resolve a hostname to an IP address — always use destructuring |
 
-`connect`, `listen`, `accept`, `send`, `receive`, `receive_line`, and `resolve` are fallible: destructure the result (`mut v, err = ...` or `mut v, _ = ...`).
+`connect`, `listen`, `listen_config`, `accept`, `send`, `receive`, `receive_line`, and `resolve` are fallible: destructure the result (`mut v, err = ...` or `mut v, _ = ...`).
+
+`net.listen_config(ListenerConfig{port: p, host: h})` behaves like `net.listen(p, h)`. Omitted fields keep their defaults. Changing the configuration later leaves the open listener unchanged. Use `SocketConfig` with `accept` to configure each incoming connection separately.
+
+| ListenerConfig field | Default | Behavior |
+|---|---|---|
+| `host string` | `"0.0.0.0"` | Bind to this address or hostname using the same resolution rules as `listen`. |
+| `port i64` | `0` | Zero requests an available port. Values outside 0 through 65535 return `InvalidInput`. |
+| `backlog i64` | `128` | Requested number of pending connections. The operating system may cap it. Zero and negative values return `InvalidInput`. |
+| `reuse_address bool` | `true` | Allow address reuse under the platform's binding rules. A second listener cannot take over the same live endpoint. |
 
 Omitting the configuration is equivalent to passing `SocketConfig{}`. You can reuse the same configuration for independent connections. A negative timeout returns `InvalidInput` unless the operation ignores that field.
 

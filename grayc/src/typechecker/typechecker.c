@@ -4093,6 +4093,7 @@ static const StdlibFunctionMetadata stdlib_function_metadata[] = {
     {"net", "accept",      1, 2, true,  FALLIBLE_TYPE_STRUCT_SOCKET,   0, {{0}},"Socket"},
     {"net", "close",       1, 1, false, FALLIBLE_TYPE_NONE,            0, {{0}},"void"},
     {"net", "connect",     2, 3, true,  FALLIBLE_TYPE_STRUCT_SOCKET,   2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_I64}}, "Socket"},
+    {"net", "listen_config", 1, 1, true, FALLIBLE_TYPE_STRUCT_LISTENER, 0, {{0}}, "Listener"},
     {"net", "listen",      1, 2, true,  FALLIBLE_TYPE_STRUCT_LISTENER, 2, {{0, EXPECTED_ARGUMENT_I64}, {1, EXPECTED_ARGUMENT_STRING}}, "Listener"},
     {"net", "receive",     2, 2, true,  FALLIBLE_TYPE_STRING,          1, {{1, EXPECTED_ARGUMENT_I64}}, "string"},
     {"net", "receive_line", 2, 2, true,  FALLIBLE_TYPE_STRING,         1, {{1, EXPECTED_ARGUMENT_I64}}, "string"},
@@ -4876,6 +4877,7 @@ static const struct { const char *type; const char *module_name; } stdlib_opaque
         {"Channel",      "channels"},
         {"Socket",       "net"},
         {"SocketConfig", "net"},
+        {"ListenerConfig", "net"},
         {"Listener",     "net"},
         {"Database",     "sqlite"},
         {"Router",       "server"},
@@ -8660,13 +8662,15 @@ static GrayType *resolve_stdlib_call(TypeChecker *checker, AstNode *node, const 
                                             expected, type_name(type));
     } else if (strcmp(module_name, "net") == 0) {
         int count = node->data.call.argument_count;
-        if ((strcmp(member_function_name, "connect") == 0 && count == 3) ||
+        bool listener_config = strcmp(member_function_name, "listen_config") == 0 && count == 1;
+        if (listener_config || (strcmp(member_function_name, "connect") == 0 && count == 3) ||
             (strcmp(member_function_name, "accept") == 0 && count == 2)) {
             AstNode *argument = node->data.call.arguments[count - 1];
             GrayType *type = resolve_expression(checker, argument);
-            if (type->kind != TYPE_KIND_STRUCT || strcmp(type->name, "SocketConfig") != 0)
+            const char *expected = listener_config ? "ListenerConfig" : "SocketConfig";
+            if (type->kind != TYPE_KIND_STRUCT || strcmp(type->name, expected) != 0)
                 typechecker_error_argument_type(checker, argument, count, typechecker_format(checker, "net.%s", member_function_name),
-                                                "SocketConfig", type_name(type));
+                                                expected, type_name(type));
         }
         /* E5026: functions that take a socket/listener as first arg */
         if (strcmp(member_function_name, "send") == 0 || strcmp(member_function_name, "receive") == 0 ||
@@ -13214,7 +13218,7 @@ static GrayType *resolve_struct_value(TypeChecker *checker, AstNode *node) {
      * the name, since `Database` etc. are free for a user struct otherwise. */
     {
         const char *opaque_bare = unqualified_display_name(struct_name);
-        if (strcmp(opaque_bare, "SocketConfig") != 0 && strcmp(opaque_bare, "HttpClient") != 0 && strcmp(opaque_bare, "HttpServer") != 0 && is_stdlib_opaque_type_available(checker, opaque_bare)) {
+        if (strcmp(opaque_bare, "ListenerConfig") != 0 && strcmp(opaque_bare, "SocketConfig") != 0 && strcmp(opaque_bare, "HttpClient") != 0 && strcmp(opaque_bare, "HttpServer") != 0 && is_stdlib_opaque_type_available(checker, opaque_bare)) {
             /* The name resolves to the stdlib opaque type unless a user
              * struct/enum shadows it (only possible when the module is not
              * imported — but be defensive). Only a user declaration has a
@@ -22062,6 +22066,9 @@ void typechecker_check(TypeChecker *checker, AstNode *program) {
         static const char *names[] = {"connect_timeout_ms", "read_timeout_ms", "write_timeout_ms", "keep_alive", "no_delay"};
         static GrayType *types[] = {&TYPE_I64, &TYPE_I64, &TYPE_I64, &TYPE_BOOL, &TYPE_BOOL};
         register_struct(checker, "SocketConfig", "SocketConfig", names, types, 5);
+        static const char *listener_names[] = {"host", "port", "backlog", "reuse_address"};
+        static GrayType *listener_types[] = {&TYPE_STRING, &TYPE_I64, &TYPE_I64, &TYPE_BOOL};
+        register_struct(checker, "ListenerConfig", "ListenerConfig", listener_names, listener_types, 4);
     }
     if (program_imports_module(checker, "http")) {
         static const char *names[] = {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"};

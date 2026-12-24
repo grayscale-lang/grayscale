@@ -78,6 +78,7 @@
     X(GRAY_MIN_ARENA_SIZE) \
     X(GRAY_NET_H) \
     X(GRAY_NET_HOST_BUFFER_SIZE) \
+    X(GRAY_NET_LISTEN_BACKLOG) \
     X(GRAY_NET_RT_H) \
     X(GRAY_OS_H) \
     X(GRAY_PATH_H) \
@@ -143,6 +144,7 @@
     X(GrayHttpServer) \
     X(GrayHttpStream) \
     X(GrayIoFileInfo) \
+    X(GrayListenerConfig) \
     X(GrayMap) \
     X(GrayMapGuard) \
     X(GrayMap_tag) \
@@ -857,6 +859,7 @@
     X(gray_net_dial_result) \
     X(gray_net_dial_until) \
     X(gray_net_listen) \
+    X(gray_net_listen_config_result) \
     X(gray_net_listen_result) \
     X(gray_net_receive_line_result) \
     X(gray_net_recv) \

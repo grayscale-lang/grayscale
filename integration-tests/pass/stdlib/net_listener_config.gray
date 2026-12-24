@@ -1,0 +1,60 @@
+// Listener settings are independent of the accepted socket.
+import @net
+
+do invalid(config ListenerConfig) -> bool {
+    mut listener, err = net.listen_config(config)
+    net.close(listener)
+    return err != nil && err.code == .InvalidInput
+}
+
+do main() {
+    defaults = ListenerConfig{}
+    if defaults.host != "0.0.0.0" || defaults.port != 0 || defaults.backlog != 128 || !defaults.reuse_address {
+        panic("wrong listener defaults")
+    }
+    partial = ListenerConfig{port: 8080, backlog: 512}
+    if partial.host != defaults.host || partial.port != 8080 || partial.backlog != 512 || !partial.reuse_address {
+        panic("partial configuration lost defaults")
+    }
+    // Invalid numeric settings take precedence over hostname resolution.
+    bad_settings = !invalid(ListenerConfig{host: "", port: -1}) || !invalid(ListenerConfig{host: "", port: 65536}) ||
+        !invalid(ListenerConfig{host: "", backlog: 0}) || !invalid(ListenerConfig{host: "", backlog: -1})
+    if bad_settings {
+        panic("invalid port or backlog")
+    }
+    mut _, missing = net.listen_config(ListenerConfig{host: ""})
+    if missing == nil || missing.code != .NotFound { panic("empty host") }
+
+    host = "127.0.0.1"
+    mut plain, plain_err = net.listen(0, host)
+    if plain_err != nil { panic("simple listener") }
+    mut configured, config_err = net.listen_config(ListenerConfig{host: host})
+    if config_err != nil || plain.host != configured.host || plain.port <= 0 || configured.port <= 0 {
+        panic("automatic port assignment")
+    }
+    mut _, duplicate = net.listen_config(ListenerConfig{host: host, port: plain.port})
+    mut _, reverse = net.listen(configured.port, host)
+    if duplicate == nil || reverse == nil || duplicate.code != .AddressInUse || reverse.code != duplicate.code {
+        panic("inconsistent duplicate bind errors")
+    }
+    net.close(plain)
+    net.close(configured)
+
+    mut config = ListenerConfig{host: host, backlog: 512, reuse_address: false}
+    if config.reuse_address { panic("explicit false ignored") }
+    mut listener, err = net.listen_config(config)
+    if err != nil { panic("custom listener") }
+    port = listener.port
+    config.port = -1
+    config.host = ""
+    if listener.port != port || listener.host != host || !listener.is_open { panic("listener changed") }
+    mut client, dial_err = net.connect(host, port)
+    if dial_err != nil { panic("connect") }
+    mut peer, accept_err = net.accept(listener, SocketConfig{no_delay: true})
+    if accept_err != nil || !peer.is_open { panic("accept") }
+    net.close(peer)
+    net.close(client)
+    net.close(listener)
+    if listener.is_open { panic("close") }
+    println("ALL TESTS PASSED")
+}
