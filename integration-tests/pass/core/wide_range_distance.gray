@@ -1,0 +1,44 @@
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut high128 i128 = 170141183460469231731687303715884105727
+    low128 = -high128 - 1
+    if len(range(high128, low128, low128)) == 2 { passed += 1 } otherwise { failed += 1 }
+    mut step128 i128 = 85070591730234615865843651857942052865
+    up128 = range(-step128, step128, step128)
+    mut count_up128 i64 = 0
+    for _ in up128 { count_up128 += 1 }
+    if count_up128 == 2 && len(up128) == count_up128 && len(range(-step128, step128, step128)) == 2 {
+        passed += 1
+    } otherwise { failed += 1 }
+    down128 = range(step128, -step128, -step128)
+    mut count_down128 i64 = 0
+    for _ in down128 { count_down128 += 1 }
+    if count_down128 == 2 && len(down128) == count_down128 && len(range(step128, -step128, -step128)) == 2 {
+        passed += 1
+    } otherwise { failed += 1 }
+    if len(range(step128, -step128, step128)) == 0 { passed += 1 } otherwise { failed += 1 }
+    if len(range(-step128, step128, step128 - 1)) == 3 { passed += 1 } otherwise { failed += 1 }
+
+    mut high256 i256 = 57896044618658097711785492504343953926634992332820282019728792003956564819967
+    low256 = -high256 - 1
+    if len(range(high256, low256, low256)) == 2 { passed += 1 } otherwise { failed += 1 }
+    mut step256 i256 = 28948022309329048855892746252171976963317496166410141009864396001978282409985
+    up256 = range(-step256, step256, step256)
+    mut count_up256 i64 = 0
+    for _ in up256 { count_up256 += 1 }
+    if count_up256 == 2 && len(up256) == count_up256 && len(range(-step256, step256, step256)) == 2 {
+        passed += 1
+    } otherwise { failed += 1 }
+    down256 = range(step256, -step256, -step256)
+    mut count_down256 i64 = 0
+    for _ in down256 { count_down256 += 1 }
+    if count_down256 == 2 && len(down256) == count_down256 && len(range(step256, -step256, -step256)) == 2 {
+        passed += 1
+    } otherwise { failed += 1 }
+    if len(range(step256, -step256, step256)) == 0 { passed += 1 } otherwise { failed += 1 }
+    if len(range(-step256, step256, step256 - 1)) == 3 { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}
