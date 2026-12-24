@@ -1071,6 +1071,15 @@ fn new_field_inits(generator ^CodeGen, struct_name string, field_path string, &i
     }
 }
 
+// Scalar and array casts must check signedness before converting the value.
+fn checked_signedness_cast(generator ^CodeGen, target string, source string, value string, line i64) -> string {
+    if target == "u64" && is_signed_int_name(source) {
+        return "(uint64_t)gray_ucast_check((int64_t)(${value}), 18446744073709551615ULL, \"u64\", \"${generator^.file_literal}\", ${line})"
+    }
+    if target == "i64" && source == "u64" { return "(int64_t)gray_u64_to_i64_check((uint64_t)(${value}), \"${generator^.file_literal}\", ${line})" }
+    return ""
+}
+
 // cast(array, [type]): a new array with every element converted.
 fn gen_array_cast(generator ^CodeGen, node ^ast.AstNode) -> string {
     source_node = node^.cast_data^.value
@@ -1131,6 +1140,9 @@ fn gen_array_cast(generator ^CodeGen, node ^ast.AstNode) -> string {
         helper = "gray_f64_to_i64"
         if target_element == "u64" { helper = "gray_f64_to_u64" }
         conversion = "(${target_c})${helper}((double)_cv${id}, \"${generator^.file_literal}\", ${node^.tok.line})"
+    } otherwise {
+        signedness = checked_signedness_cast(generator, target_element, source_element, "_cv${id}", node^.tok.line)
+        if signedness != "" { conversion = signedness }
     }
     return "({ GrayArray _ca${id} = ${gen_expr(generator, source_node)}; GrayArray _cr${id} = GRAY_ARRAY_NEW_OF(gray_default_arena, ${target_c}, _ca${id}.len); for (int32_t _ci${id} = 0; _ci${id} < _ca${id}.len; _ci${id}++) { ${source_c} _cv${id} = ((${source_c}*)_ca${id}.data)[_ci${id}]; ((${target_c}*)_cr${id}.data)[_ci${id}] = ${conversion}; } _cr${id}.len = _ca${id}.len; _cr${id}; })"
 }
@@ -1227,10 +1239,8 @@ fn gen_checked_numeric_cast(generator ^CodeGen, node ^ast.AstNode, target string
     }
     if target == "u64" && is_c_value { return c_value_as(generator, value, true, line) }
     if target == "i64" && is_c_value { return c_value_as(generator, value, false, line) }
-    if target == "u64" && is_signed_int_name(source) {
-        return "(uint64_t)gray_ucast_check((int64_t)(${value}), 18446744073709551615ULL, \"u64\", \"${generator^.file_literal}\", ${line})"
-    }
-    if target == "i64" && source == "u64" { return "(int64_t)gray_u64_to_i64_check((uint64_t)(${value}), \"${generator^.file_literal}\", ${line})" }
+    signedness = checked_signedness_cast(generator, target, source, value, line)
+    if signedness != "" { return signedness }
     if maps.contains_key(generator^.enums, target) && !is_string_enum(generator, target) && !is_tagged_enum(generator, target) {
         mut flags_text = "false"
         if generator^.enums[target]^.enum_decl^.is_flags { flags_text = "true" }

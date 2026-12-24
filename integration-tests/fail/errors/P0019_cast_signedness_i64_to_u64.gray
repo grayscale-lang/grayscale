@@ -1,0 +1,4 @@
+fn main() {
+    mut values [i64] = {-1, 0, 1}
+    println(cast(values, [u64]))
+}

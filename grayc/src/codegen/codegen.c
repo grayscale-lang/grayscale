@@ -4886,6 +4886,12 @@ static void emit_cast_expression(CodeGen *codegen, AstNode *node) {
                 emit_formatted(codegen, "((%s*)_cr%d.data)[_ci%d] = (%s)gray_f64_to_i64((double)_cv%d, \"%s\", %d); ",
                     destination_c_type, unique_id, unique_id, destination_c_type, unique_id, codegen_file_literal(codegen), node->token.line);
             }
+        } else if (is_destination_unsigned_integer && type_from_name(source_element_type)->kind == TYPE_KIND_SIGNED_INTEGER) {
+            emit_formatted(codegen, "((uint64_t*)_cr%d.data)[_ci%d] = gray_ucast_check((int64_t)_cv%d, UINT64_MAX, \"u64\", \"%s\", %d); ",
+                unique_id, unique_id, unique_id, codegen_file_literal(codegen), node->token.line);
+        } else if (strcmp(destination_element_type, "i64") == 0 && strcmp(source_element_type, "u64") == 0) {
+            emit_formatted(codegen, "((int64_t*)_cr%d.data)[_ci%d] = gray_u64_to_i64_check(_cv%d, \"%s\", %d); ",
+                unique_id, unique_id, unique_id, codegen_file_literal(codegen), node->token.line);
         } else {
             emit_formatted(codegen, "((%s*)_cr%d.data)[_ci%d] = (%s)_cv%d; ", destination_c_type, unique_id, unique_id, destination_c_type, unique_id);
         }

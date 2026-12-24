@@ -1,0 +1,4 @@
+fn main() {
+    mut values [u64] = {0, 9223372036854775808, 1}
+    println(cast(values, [i64]))
+}
