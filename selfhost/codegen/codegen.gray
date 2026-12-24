@@ -5314,28 +5314,90 @@ fn ensure_temporary_label(statement ^ast.AstNode, original ^ast.AstNode, slot i6
     return label
 }
 
-// Snapshot shared collection storage unless the parameter takes it by reference.
-fn ensure_value(generator ^CodeGen, call ^ast.AstNode, value ^ast.AstNode, slot i64) -> string {
-    value_type = expr_type(generator, value)
-    if !stored_value_aliases(generator, value_type, value) { return gen_expr(generator, value) }
+fn ensure_parameter_is_mutable(generator ^CodeGen, call ^ast.AstNode, slot i64) -> bool {
     mut index = slot
     if ensure_receiver(generator, call) != nil { index += 1 }
     callee = call^.call^.function
     name = referenced_function_name(generator, callee)
     if name != "" {
         decl = generator^.funcs[name]^.func_decl
-        if index < len(decl^.params) && decl^.params[index].is_mutable { return gen_expr(generator, value) }
+        if index < len(decl^.params) && decl^.params[index].is_mutable { return true }
     } otherwise {
         signature = expr_type(generator, callee)
         if strings.starts_with(signature, "func(") {
             close = matching_paren(signature, FUNC_OPEN_PAREN_INDEX)
             if close > FUNC_PARAMS_START {
                 params = split_top_level(strings.slice(signature, FUNC_PARAMS_START, close))
-                if index < len(params) && strings.starts_with(strings.trim(params[index]), "&") { return gen_expr(generator, value) }
+                if index < len(params) && strings.starts_with(strings.trim(params[index]), "&") { return true }
             }
         }
     }
-    return deep_copy_operand(generator, value_type, value)
+    return false
+}
+
+// Freeze selectors at the statement, then use the usual & argument and
+// write-back paths at exit. Element addresses may move before then.
+fn ensure_place(generator ^CodeGen, value ^ast.AstNode, name string, capture bool) -> ^ast.AstNode {
+    if strings.starts_with(expr_type(generator, value), "^") {
+        if capture {
+            emit_line(generator, "__auto_type ${name} = ${gen_expr(generator, value)};")
+            return value
+        }
+        label = ast.ast_alloc(ast.NodeKind.LABEL, value^.tok)
+        label^.label = new(ast.LabelData)
+        label^.label^.value = name
+        label^.resolved_type = value^.resolved_type
+        return label
+    }
+    if value^.kind != ast.NodeKind.INDEX_EXPR && value^.kind != ast.NodeKind.MEMBER_EXPR && !is_deref(value) { return value }
+    place = ast.ast_alloc(value^.kind, value^.tok)
+    place^.resolved_type = value^.resolved_type
+    if value^.kind == ast.NodeKind.INDEX_EXPR {
+        left = ensure_place(generator, value^.index_data^.left, "${name}_base", capture)
+        key = value^.index_data^.index_expr
+        if capture {
+            emit_line(generator, "__auto_type ${name} = ${gen_expr(generator, key)};")
+            return value
+        }
+        label = ast.ast_alloc(ast.NodeKind.LABEL, key^.tok)
+        label^.label = new(ast.LabelData)
+        label^.label^.value = name
+        label^.resolved_type = key^.resolved_type
+        place^.index_data = new(ast.IndexData)
+        place^.index_data^.left = left
+        place^.index_data^.index_expr = label
+    } or value^.kind == ast.NodeKind.MEMBER_EXPR {
+        place^.member = new(ast.MemberData)
+        place^.member^ = value^.member^
+        place^.member^.object = ensure_place(generator, value^.member^.object, name, capture)
+    } otherwise {
+        place^.postfix = new(ast.PostfixData)
+        place^.postfix^.op = token.TokenKind.CARET
+        place^.postfix^.left = ensure_place(generator, value^.postfix^.left, name, capture)
+    }
+    return place
+}
+
+fn ensure_capture_slot(generator ^CodeGen, statement ^ast.AstNode, value ^ast.AstNode, slot i64) {
+    if !ensure_value_is_captured(generator, value) { return }
+    name = ensure_temporary_name(statement, slot + 1)
+    if ensure_parameter_is_mutable(generator, statement^.ensure_stmt^.expr, slot) {
+        _ = ensure_place(generator, value, name, true)
+        return
+    }
+    value_type = expr_type(generator, value)
+    if stored_value_aliases(generator, value_type, value) {
+        emit_line(generator, "__auto_type ${name} = ${deep_copy_operand(generator, value_type, value)};")
+    } otherwise {
+        emit_line(generator, "__auto_type ${name} = ${gen_expr(generator, value)};")
+    }
+}
+
+fn ensure_argument(generator ^CodeGen, statement ^ast.AstNode, value ^ast.AstNode, slot i64) -> ^ast.AstNode {
+    if ensure_parameter_is_mutable(generator, statement^.ensure_stmt^.expr, slot) {
+        return ensure_place(generator, value, ensure_temporary_name(statement, slot + 1), false)
+    }
+    return ensure_temporary_label(statement, value, slot + 1)
 }
 
 // The declarations that evaluate the statement's receiver and arguments now.
@@ -5343,9 +5405,7 @@ fn ensure_capture(generator ^CodeGen, statement ^ast.AstNode) {
     call = statement^.ensure_stmt^.expr
     if call^.kind != ast.NodeKind.CALL_EXPR { return }
     receiver = ensure_receiver(generator, call)
-    if receiver != nil && ensure_value_is_captured(generator, receiver) {
-        emit_line(generator, "__auto_type ${ensure_temporary_name(statement, 0)} = ${ensure_value(generator, call, receiver, -1)};")
-    }
+    if receiver != nil { ensure_capture_slot(generator, statement, receiver, -1) }
     // Keep implicit receivers and defaults in place. Capture explicit arguments
     // as written, naming each temporary by its normalized parameter slot.
     written = call^.call^.written_arguments
@@ -5356,9 +5416,7 @@ fn ensure_capture(generator ^CodeGen, statement ^ast.AstNode) {
             slot = arrays.index_of(call^.call^.args, written[next_written])
             next_written += 1
         }
-        argument = call^.call^.args[slot]
-        if !ensure_value_is_captured(generator, argument) { continue }
-        emit_line(generator, "__auto_type ${ensure_temporary_name(statement, slot + 1)} = ${ensure_value(generator, call, argument, slot)};")
+        ensure_capture_slot(generator, statement, call^.call^.args[slot], slot)
     }
 }
 
@@ -5378,7 +5436,7 @@ fn ensure_call(generator ^CodeGen, statement ^ast.AstNode) -> string {
             arrays.append(rewritten_arguments, argument)
             continue
         }
-        label = ensure_temporary_label(statement, argument, slot + 1)
+        label = ensure_argument(generator, statement, argument, slot)
         arrays.append(rewritten_arguments, label)
         for position in range(0, len(rewritten_written)) {
             if rewritten_written[position] == argument { rewritten_written[position] = label }
@@ -5389,7 +5447,7 @@ fn ensure_call(generator ^CodeGen, statement ^ast.AstNode) -> string {
     mut original_object ^ast.AstNode = nil
     if receiver != nil && ensure_value_is_captured(generator, receiver) {
         original_object = receiver
-        call^.call^.function^.member^.object = ensure_temporary_label(statement, receiver, 0)
+        call^.call^.function^.member^.object = ensure_argument(generator, statement, receiver, -1)
     }
     text = gen_expr(generator, call)
     if original_object != nil { call^.call^.function^.member^.object = original_object }

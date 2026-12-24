@@ -13102,25 +13102,84 @@ static char *ensure_temporary_name(AstNode *statement, int slot) {
     return name;
 }
 
-/* A deferred value must own its collection storage until the call runs.
- * An & parameter deliberately keeps the original storage. */
-static void emit_ensure_value(CodeGen *codegen, AstNode *call, AstNode *value, int slot) {
-    const char *type = inferred_composite_type(codegen, value);
-    if (type) {
-        int index = slot + (ensure_receiver(codegen, call) ? 1 : 0);
-        AstNode *callee = resolve_called_function(codegen, call);
-        GrayType *function = codegen_type_of(codegen, call->data.call.function);
-        GrayFunctionSignature *signature = function ? function->function_signature : NULL;
-        bool mutable = callee
-            ? index < callee->data.function_declaration.parameter_count &&
-              callee->data.function_declaration.parameters[index].is_mutable
-            : signature && index < signature->parameter_count && signature->is_parameter_mutable[index];
-        if (!mutable) {
-            emit_deep_copy_operand(codegen, type, value);
-            return;
-        }
+static bool ensure_parameter_is_mutable(CodeGen *codegen, AstNode *call, int slot) {
+    int index = slot + (ensure_receiver(codegen, call) ? 1 : 0);
+    AstNode *function = call->data.call.function;
+    AstNode *callee = NULL;
+    if (function->kind == NODE_MEMBER_EXPRESSION && function->data.member.object->kind == NODE_LABEL) {
+        const char *owner = function->data.member.object->data.label.value;
+        callee = find_function(codegen, arena_format(codegen->modules->arena, "%s_%s", owner, function->data.member.member));
     }
-    emit_expression(codegen, value);
+    if (!callee) callee = resolve_called_function(codegen, call);
+    if (callee) return index < callee->data.function_declaration.parameter_count &&
+                       callee->data.function_declaration.parameters[index].is_mutable;
+    GrayType *type = codegen_type_of(codegen, function);
+    GrayFunctionSignature *signature = type ? type->function_signature : NULL;
+    return signature && index < signature->parameter_count && signature->is_parameter_mutable[index];
+}
+
+/* Keep the place for normal & argument lowering at exit. Freeze selectors
+ * now, not element addresses: an array or map can move before cleanup. */
+static AstNode *ensure_place(CodeGen *codegen, AstNode *value, const char *name, bool capture) {
+    GrayType *type = codegen_type_of(codegen, value);
+    if (type && type->kind == TYPE_KIND_POINTER) {
+        if (capture) {
+            emit_indent(codegen);
+            emit_formatted(codegen, "__auto_type %s = ", name);
+            emit_expression(codegen, value);
+            emit(codegen, ";\n");
+            return value;
+        }
+        return make_temporary_label(codegen, value, name);
+    }
+    if (value->kind != NODE_MEMBER_EXPRESSION && value->kind != NODE_INDEX_EXPRESSION &&
+        !(value->kind == NODE_POSTFIX_EXPRESSION && value->data.postfix.operator == TOKEN_CARET)) return value;
+    AstNode *place = value;
+    if (!capture) {
+        place = xmalloc(sizeof(*place));
+        *place = *value;
+        type_table_put(codegen->type_table, place, type);
+    }
+    if (value->kind == NODE_INDEX_EXPRESSION) {
+        AstNode *left = ensure_place(codegen, value->data.index_expression.left,
+                                     arena_format(codegen->modules->arena, "%s_base", name), capture);
+        AstNode *key = value->data.index_expression.index;
+        if (capture) {
+            emit_indent(codegen);
+            emit_formatted(codegen, "__auto_type %s = ", name);
+            emit_expression(codegen, key);
+            emit(codegen, ";\n");
+        } else {
+            place->data.index_expression.left = left;
+            place->data.index_expression.index = make_temporary_label(codegen, key, name);
+        }
+    } else {
+        AstNode **base = value->kind == NODE_MEMBER_EXPRESSION ? &place->data.member.object : &place->data.postfix.left;
+        *base = ensure_place(codegen, *base, name, capture);
+    }
+    return place;
+}
+
+static void emit_ensure_capture_slot(CodeGen *codegen, AstNode *statement, AstNode *value, int slot) {
+    if (!ensure_value_is_captured(codegen, value)) return;
+    const char *name = ensure_temporary_name(statement, slot);
+    if (ensure_parameter_is_mutable(codegen, statement->data.ensure_statement.expression, slot)) {
+        ensure_place(codegen, value, name, true);
+        return;
+    }
+    emit_indent(codegen);
+    emit_formatted(codegen, "__auto_type %s = ", name);
+    const char *type = inferred_composite_type(codegen, value);
+    if (type) emit_deep_copy_operand(codegen, type, value);
+    else emit_expression(codegen, value);
+    emit(codegen, ";\n");
+}
+
+static AstNode *ensure_argument(CodeGen *codegen, AstNode *statement, AstNode *value, int slot) {
+    const char *name = ensure_temporary_name(statement, slot);
+    if (ensure_parameter_is_mutable(codegen, statement->data.ensure_statement.expression, slot))
+        return ensure_place(codegen, value, name, false);
+    return make_temporary_label(codegen, value, name);
 }
 
 /* Evaluate the statement's receiver and arguments now, into their temporaries. */
@@ -13128,12 +13187,7 @@ static void emit_ensure_capture(CodeGen *codegen, AstNode *statement) {
     AstNode *call = statement->data.ensure_statement.expression;
     if (!call || call->kind != NODE_CALL_EXPRESSION) return;
     AstNode *receiver = ensure_receiver(codegen, call);
-    if (receiver && ensure_value_is_captured(codegen, receiver)) {
-        emit_indent(codegen);
-        emit_formatted(codegen, "__auto_type %s = ", ensure_temporary_name(statement, -1));
-        emit_ensure_value(codegen, call, receiver, -1);
-        emit(codegen, ";\n");
-    }
+    if (receiver) emit_ensure_capture_slot(codegen, statement, receiver, -1);
     /* Keep implicit receivers and defaults in place. Visit explicit arguments
      * as written, naming each temporary by its normalized parameter slot. */
     int next_written = 0;
@@ -13151,12 +13205,7 @@ static void emit_ensure_capture(CodeGen *codegen, AstNode *statement) {
             }
             break;
         }
-        AstNode *argument = call->data.call.arguments[i];
-        if (!ensure_value_is_captured(codegen, argument)) continue;
-        emit_indent(codegen);
-        emit_formatted(codegen, "__auto_type %s = ", ensure_temporary_name(statement, i));
-        emit_ensure_value(codegen, call, argument, i);
-        emit(codegen, ";\n");
+        emit_ensure_capture_slot(codegen, statement, call->data.call.arguments[i], i);
     }
 }
 
@@ -13172,7 +13221,7 @@ static void emit_ensure_call(CodeGen *codegen, AstNode *statement) {
     if (receiver && ensure_value_is_captured(codegen, receiver)) {
         saved_object = receiver;
         call->data.call.function->data.member.object =
-            make_temporary_label(codegen, receiver, ensure_temporary_name(statement, -1));
+            ensure_argument(codegen, statement, receiver, -1);
     }
     int argument_count = call->data.call.argument_count;
     AstNode **saved_arguments = xmalloc(sizeof(AstNode *) * (size_t)(argument_count + 1));
@@ -13186,7 +13235,7 @@ static void emit_ensure_call(CodeGen *codegen, AstNode *statement) {
         AstNode *argument = call->data.call.arguments[i];
         saved_arguments[i] = argument;
         if (!ensure_value_is_captured(codegen, argument)) continue;
-        AstNode *label = make_temporary_label(codegen, argument, ensure_temporary_name(statement, i));
+        AstNode *label = ensure_argument(codegen, statement, argument, i);
         call->data.call.arguments[i] = label;
         for (int k = 0; k < written_count; k++)
             if (saved_written[k] == argument) call->data.call.written_arguments[k] = label;
