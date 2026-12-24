@@ -5189,7 +5189,8 @@ fn resolve_builtin_call(checker ^TypeChecker, node ^ast.AstNode, name string) ->
             add_diagnostic(checker, "E5037", error_registry.registry_message("E5037"), node^.tok.file, node^.tok.line, node^.tok.col)
             return checker^.pool^.type_unknown
         }
-        handle_name = handle_type_in_copied_type(checker, copied_type, 0)
+        mut visited [string] = {}
+        handle_name = handle_type_in_copied_type(checker, copied_type, visited)
         if handle_name != "" {
             add_diagnostic(checker, "E5070", error_registry.registry_message_formatted("E5070", {handle_name}), node^.tok.file, node^.tok.line, node^.tok.col)
             return checker^.pool^.type_unknown
@@ -5251,18 +5252,30 @@ fn resolve_builtin_call(checker ^TypeChecker, node ^ast.AstNode, name string) ->
     return checker^.pool^.type_unknown
 }
 
-// The handle type a copied value reaches through struct fields, array elements or map
-// values, or "". A handle shares its state with every copy; a pointer is not followed,
-// as copy() leaves it aliased.
-fn handle_type_in_copied_type(checker ^TypeChecker, copied_type ^types.GrayType, depth i64) -> string {
-    if copied_type == nil || depth > MAX_TYPE_DISPLAY_DEPTH { return "" }
+// Visit each declaration once, including inactive variant payloads.
+// Pointers stay aliased by copy(), so their pointees are not traversed.
+fn handle_type_in_copied_type(checker ^TypeChecker, copied_type ^types.GrayType, &visited [string]) -> string {
+    if copied_type == nil { return "" }
     if copied_type^.kind == types.TypeKind.ARRAY && copied_type^.element_type != "" {
-        return handle_type_in_copied_type(checker, checker_type_from_name(checker, copied_type^.element_type), depth + 1)
+        return handle_type_in_copied_type(checker, checker_type_from_name(checker, copied_type^.element_type), visited)
     }
     if copied_type^.kind == types.TypeKind.MAP && copied_type^.value_type != "" {
-        return handle_type_in_copied_type(checker, checker_type_from_name(checker, copied_type^.value_type), depth + 1)
+        return handle_type_in_copied_type(checker, checker_type_from_name(checker, copied_type^.value_type), visited)
     }
-    if copied_type^.kind != types.TypeKind.STRUCT || copied_type^.name == "" { return "" }
+    if copied_type^.kind != types.TypeKind.STRUCT && copied_type^.kind != types.TypeKind.ENUM { return "" }
+    if copied_type^.name == "" || arrays.contains(visited, copied_type^.name) { return "" }
+    arrays.append(visited, copied_type^.name)
+    if copied_type^.kind == types.TypeKind.ENUM {
+        enum_info = find_enum(checker, copied_type^.name)
+        if enum_info == nil || !enum_info^.is_tagged { return "" }
+        for_each payloads in enum_info^.variant_payload_types {
+            for_each payload_type in payloads {
+                found = handle_type_in_copied_type(checker, checker_type_from_name(checker, payload_type), visited)
+                if found != "" { return found }
+            }
+        }
+        return ""
+    }
     handle_names [string] = {"Builder", "Channel", "Mutex", "SpinLock", "Thread", "Database", "Router", "Socket", "Listener", "HttpStream", "Arena"}
     for_each handle_name in handle_names {
         if copied_type^.name == handle_name { return handle_name }
@@ -5270,7 +5283,7 @@ fn handle_type_in_copied_type(checker ^TypeChecker, copied_type ^types.GrayType,
     struct_info = find_struct(checker, copied_type^.name)
     if struct_info == nil { return "" }
     for_each field_type in struct_info^.field_types {
-        found = handle_type_in_copied_type(checker, field_type, depth + 1)
+        found = handle_type_in_copied_type(checker, field_type, visited)
         if found != "" { return found }
     }
     return ""

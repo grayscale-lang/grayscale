@@ -1,0 +1,17 @@
+import @strings
+
+const Node struct {
+    children [Node]
+    documents map[string:[Document]]
+}
+
+const Document enum {
+    Published(string)
+    Draft(Builder)
+}
+
+fn main() {
+    mut root = Node{}
+    root.documents["drafts"] = {Document.Draft(strings.builder())}
+    _ = copy(root)
+}

@@ -9979,16 +9979,38 @@ static bool function_in_printed_type(TypeChecker *checker, GrayType *type, int d
 
 static GrayType *resolve_pointee_field(TypeChecker *checker, AstNode *node, const char *pointee, const char *member);
 
-/* The handle type a copied value reaches through struct fields, array
- * elements or map values, or NULL. A handle shares its state with every copy;
- * a pointer is not followed, as copy() leaves it aliased. */
-static const char *handle_type_in_copied_type(TypeChecker *checker, GrayType *type, int depth) {
-    if (!type || depth > 8) return NULL;
+/* The declarations a by-value containment search has already entered. */
+typedef struct {
+    const char **names;
+    int count;
+    int capacity;
+} VisitedDeclarations;
+
+/* Visit each declaration once, including inactive variant payloads.
+ * Pointers stay aliased by copy(), so their pointees are not traversed. */
+static const char *handle_type_in_copied_type(TypeChecker *checker, GrayType *type, VisitedDeclarations *visited) {
+    if (!type) return NULL;
     if (type->kind == TYPE_KIND_ARRAY && type->element_type)
-        return handle_type_in_copied_type(checker, typechecker_type_from_name(checker, type->element_type), depth + 1);
+        return handle_type_in_copied_type(checker, typechecker_type_from_name(checker, type->element_type), visited);
     if (type->kind == TYPE_KIND_MAP && type->value_type)
-        return handle_type_in_copied_type(checker, typechecker_type_from_name(checker, type->value_type), depth + 1);
-    if (type->kind != TYPE_KIND_STRUCT || !type->name) return NULL;
+        return handle_type_in_copied_type(checker, typechecker_type_from_name(checker, type->value_type), visited);
+    if (!type->name || (type->kind != TYPE_KIND_STRUCT && type->kind != TYPE_KIND_ENUM)) return NULL;
+    for (int i = 0; i < visited->count; i++)
+        if (strcmp(visited->names[i], type->name) == 0) return NULL;
+    GROW_ARRAY(visited->names, visited->count, visited->capacity);
+    visited->names[visited->count++] = type->name;
+    if (type->kind == TYPE_KIND_ENUM) {
+        int index = find_enum_index(checker, type->name);
+        if (index < 0 || !checker->is_enum_tagged[index]) return NULL;
+        for (int i = 0; i < checker->enum_value_counts[index]; i++) {
+            for (int j = 0; j < checker->enum_payload_counts[index][i]; j++) {
+                GrayType *payload = typechecker_type_from_name(checker, checker->enum_payload_types[index][i][j]);
+                const char *found = handle_type_in_copied_type(checker, payload, visited);
+                if (found) return found;
+            }
+        }
+        return NULL;
+    }
     static const char *const handle_names[] = {"Builder", "Channel", "Mutex", "SpinLock", "Thread",
         "Database", "Router", "Socket", "Listener", "HttpStream", "Arena"};
     for (size_t i = 0; i < sizeof(handle_names) / sizeof(handle_names[0]); i++)
@@ -9996,7 +10018,7 @@ static const char *handle_type_in_copied_type(TypeChecker *checker, GrayType *ty
     StructInfo *struct_info = find_struct(checker, type->name);
     if (!struct_info) return NULL;
     for (int i = 0; i < struct_info->field_count; i++) {
-        const char *found = handle_type_in_copied_type(checker, struct_info->field_types[i], depth + 1);
+        const char *found = handle_type_in_copied_type(checker, struct_info->field_types[i], visited);
         if (found) return found;
     }
     return NULL;
@@ -10656,7 +10678,9 @@ static GrayType *resolve_builtin_call(TypeChecker *checker, AstNode *node, const
             NODE_ERROR(checker, node, "E5037");
             result = &TYPE_UNKNOWN;
         } else {
-            const char *handle_name = handle_type_in_copied_type(checker, result, 0);
+            VisitedDeclarations visited = {0};
+            const char *handle_name = handle_type_in_copied_type(checker, result, &visited);
+            free(visited.names);
             if (handle_name) {
                 NODE_ERROR_FORMATTED(checker, node, "E5070", handle_name);
                 result = &TYPE_UNKNOWN;
@@ -20186,13 +20210,6 @@ static const char *fixed_array_innermost_element(TypeChecker *checker, const cha
     }
     return spelling;
 }
-
-/* The declarations a by-value containment search has already entered. */
-typedef struct {
-    const char **names;
-    int count;
-    int capacity;
-} VisitedDeclarations;
 
 static bool type_contains_by_value(TypeChecker *checker, const char *type_name, const char *target,
                                    VisitedDeclarations *visited);

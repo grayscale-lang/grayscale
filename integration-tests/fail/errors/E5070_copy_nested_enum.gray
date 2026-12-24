@@ -1,0 +1,12 @@
+import @strings
+
+const Document enum {
+    Published(string)
+    Draft(i64, Builder)
+}
+
+fn main() {
+    mut doc = Document.Published("ready")
+    _ = Document.Draft(1, strings.builder())
+    _ = copy(doc)
+}

@@ -1,0 +1,17 @@
+import @strings
+
+const Box0 struct { value Builder }
+const Box1 struct { value Box0 }
+const Box2 struct { value Box1 }
+const Box3 struct { value Box2 }
+const Box4 struct { value Box3 }
+const Box5 struct { value Box4 }
+const Box6 struct { value Box5 }
+const Box7 struct { value Box6 }
+const Box8 struct { value Box7 }
+
+fn main() {
+    mut box = Box8{}
+    box.value.value.value.value.value.value.value.value.value = strings.builder()
+    _ = copy(box)
+}
