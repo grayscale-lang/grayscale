@@ -6684,14 +6684,16 @@ static bool emit_builtin_call(CodeGen *codegen, AstNode *node, const char *funct
     if (strcmp(function_name, "type_of") == 0 && node->data.call.argument_count == 1) {
         AstNode *argument = node->data.call.arguments[0];
         bool wrapped = emit_type_builtin_argument_prefix(codegen, argument);
-        /* Bigint type_of: return the exact type name */
+        GrayType *type = codegen_effective_type(codegen, codegen_type_of(codegen, argument));
+        /* Wide integer resolution describes the representation. A distinct
+         * alias keeps its declared name for type_of(). */
         const char *wide_integer_type = resolve_wide_integer_type(codegen, argument);
         if (wide_integer_type) {
+            if (type && type->distinct) wide_integer_type = codegen_written_type_name(codegen, type->distinct);
             emit_formatted(codegen, "gray_string_lit(\"%s\")", wide_integer_type);
             if (wrapped) emit(codegen, "; })");
             return true;
         }
-        GrayType *type = codegen_effective_type(codegen, codegen_type_of(codegen, argument));
         /* A range, literal or stored: type_of(range(0, 5)) → "Range<i64>" */
         if (type && type->kind == TYPE_KIND_RANGE) {
             emit_formatted(codegen, "gray_string_lit(\"%s\")", type->name);

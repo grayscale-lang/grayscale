@@ -1,0 +1,48 @@
+distinct alias Amount = i128
+distinct alias Balance = i256
+distinct alias Count = u128
+distinct alias Total = u256
+alias Plain = i128
+
+const Bill struct {
+    value Amount
+}
+
+fn amount() -> Amount { return cast(i128(3), Amount) }
+
+mut passed i64 = 0
+mut failed i64 = 0
+
+fn check(actual string, expected string) {
+    if actual == expected {
+        passed += 1
+    } otherwise {
+        println("Expected ${expected}, got ${actual}")
+        failed += 1
+    }
+}
+
+fn main() {
+    mut x = amount()
+    mut bill = Bill{value: x}
+    mut a [Amount] = {x}
+    mut m map[string:Amount] = {"x": x}
+    mut p ^Amount = addr(x)
+    check(type_of(x), "Amount")
+    check(type_of(amount()), "Amount")
+    check(type_of(bill.value), "Amount")
+    check(type_of(a[0]), "Amount")
+    check(type_of(m["x"]), "Amount")
+    check(type_of(copy(x)), "Amount")
+    check(type_of(p^), "Amount")
+    check(type_of(a), "[Amount]")
+    check(type_of(m), "map[string:Amount]")
+    check(type_of(p), "^Amount")
+    check(type_of(cast(i256(3), Balance)), "Balance")
+    check(type_of(cast(u128(3), Count)), "Count")
+    check(type_of(cast(u256(3), Total)), "Total")
+    check(type_of(cast(i128(3), Plain)), "i128")
+    check(type_of(u256(3)), "u256")
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}
