@@ -8220,6 +8220,12 @@ static bool emit_net_call(CodeGen *codegen, AstNode *node, const char *function_
         emit(codegen, ")");
         return true;
     }
+    if (strcmp(function_name, "resolve_all") == 0 && node->data.call.argument_count == 1) {
+        emit(codegen, "gray_net_resolve_all_result(gray_default_arena, ");
+        emit_expression(codegen, node->data.call.arguments[0]);
+        emit(codegen, is_multi_variable ? ")" : ").v0");
+        return true;
+    }
     if (strcmp(function_name, "resolve") == 0 && node->data.call.argument_count == 1) {
         emit_formatted(codegen, "gray_net_resolve%s(gray_default_arena, ", is_multi_variable ? "_result" : "");
         emit_expression(codegen, node->data.call.arguments[0]);

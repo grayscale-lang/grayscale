@@ -17,7 +17,6 @@
 #include <pthread.h>
 #include <stdlib.h>
 
-#define GRAY_NET_PORT_BUFFER_SIZE         16
 #define GRAY_NET_MAX_RECEIVE_BUFFER_SIZE     1048576
 #define GRAY_NET_LINE_READ_SIZE   4096
 #define GRAY_NET_MAX_PORT         65535
@@ -210,6 +209,33 @@ int gray_net_wait_until(int fd, bool writing, int64_t deadline) {
     }
 }
 
+/* Keep one owned list in resolver order for both lookups and dialing. */
+typedef struct {
+    struct sockaddr_in *items;
+    size_t count;
+} NetAddresses;
+
+static int lookup_addresses(const char *name, NetAddresses *out) {
+    struct addrinfo hints = {0}, *results = NULL;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(name, NULL, &hints, &results) != 0 || !results) return ENOENT;
+
+    size_t count = 0;
+    for (struct addrinfo *it = results; it; it = it->ai_next) count++;
+    out->items = calloc(count, sizeof(*out->items));
+    if (!out->items) { freeaddrinfo(results); return ENOMEM; }
+    for (struct addrinfo *it = results; it; it = it->ai_next) {
+        if (it->ai_family != AF_INET || !it->ai_addr || it->ai_addrlen < sizeof(struct sockaddr_in)) continue;
+        const struct sockaddr_in *entry = (const struct sockaddr_in *)it->ai_addr;
+        size_t i = 0;
+        while (i < out->count && out->items[i].sin_addr.s_addr != entry->sin_addr.s_addr) i++;
+        if (i == out->count) out->items[out->count++] = *entry;
+    }
+    freeaddrinfo(results);
+    return out->count ? 0 : ENOENT;
+}
+
 /* getaddrinfo has no portable timeout. A late lookup owns its input and
  * frees its own result. It never opens a socket or touches caller memory. */
 typedef struct {
@@ -217,11 +243,12 @@ typedef struct {
     pthread_cond_t ready;
     bool done, abandoned;
     char host[GRAY_NET_HOST_BUFFER_SIZE];
-    struct sockaddr_in address;
+    NetAddresses addresses;
     int error;
 } TimedLookup;
 
 static void lookup_free(TimedLookup *job) {
+    free(job->addresses.items);
     pthread_cond_destroy(&job->ready);
     pthread_mutex_destroy(&job->lock);
     free(job);
@@ -229,13 +256,7 @@ static void lookup_free(TimedLookup *job) {
 
 static void *lookup_host(void *context) {
     TimedLookup *job = context;
-    struct addrinfo hints = {0}, *addresses = NULL;
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    if (getaddrinfo(job->host, NULL, &hints, &addresses) == 0) {
-        memcpy(&job->address, addresses->ai_addr, sizeof(job->address));
-        freeaddrinfo(addresses);
-    } else job->error = ENOENT;
+    job->error = lookup_addresses(job->host, &job->addresses);
     pthread_mutex_lock(&job->lock);
     bool abandoned = job->abandoned;
     job->done = true;
@@ -245,11 +266,20 @@ static void *lookup_host(void *context) {
     return NULL;
 }
 
-static int resolve_until(GrayString host, int64_t deadline, struct sockaddr_in *address) {
+static int resolve_until(GrayString host, int64_t deadline, NetAddresses *addresses) {
     char name[GRAY_NET_HOST_BUFFER_SIZE];
     net_host_cstring(host, name, sizeof(name));
-    address->sin_family = AF_INET;
-    if (inet_pton(AF_INET, name, &address->sin_addr) == 1) return 0;
+    if (!name[0]) return ENOENT;
+    struct sockaddr_in literal = {0};
+    literal.sin_family = AF_INET;
+    if (inet_pton(AF_INET, name, &literal.sin_addr) == 1) {
+        addresses->items = malloc(sizeof(literal));
+        if (!addresses->items) return ENOMEM;
+        addresses->items[0] = literal;
+        addresses->count = 1;
+        return 0;
+    }
+    if (!deadline) return lookup_addresses(name, addresses);
     TimedLookup *job = calloc(1, sizeof(*job));
     if (!job) return ENOMEM;
     strcpy(job->host, name);
@@ -278,7 +308,8 @@ static int resolve_until(GrayString host, int64_t deadline, struct sockaddr_in *
     }
     bool done = job->done;
     if (done) {
-        *address = job->address;
+        *addresses = job->addresses;
+        job->addresses.items = NULL;
         error = job->error;
     } else job->abandoned = true;
     pthread_mutex_unlock(&job->lock);
@@ -286,74 +317,63 @@ static int resolve_until(GrayString host, int64_t deadline, struct sockaddr_in *
     return error;
 }
 
-GraySocket gray_net_dial_until(GrayString host, int64_t port, int64_t deadline) {
-    gray_net_startup();
-    struct sockaddr_in address = {0};
-    int error = resolve_until(host, deadline, &address);
-    if (!error && (int64_t)(gray_runtime_uptime() * 1000) >= deadline) error = ETIMEDOUT;
-    if (error) { errno = error; return (GraySocket){0}; }
-    address.sin_port = htons((uint16_t)port);
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) { errno = gray_sock_io_error(); return (GraySocket){0}; }
-    if (!gray_sock_nonblocking(fd)) error = gray_sock_io_error();
+static int connect_address(struct sockaddr_in address, int64_t deadline, GraySocket *sock) {
+    int fd = socket(address.sin_family, SOCK_STREAM, 0);
+    if (fd < 0) return gray_sock_io_error();
+    int error = 0;
+    if (deadline && !gray_sock_nonblocking(fd)) error = gray_sock_io_error();
     else if (connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
         error = gray_sock_io_error();
-        if (error == EINPROGRESS || error == EAGAIN || error == EWOULDBLOCK) {
+        if (deadline && (error == EINPROGRESS || error == EAGAIN || error == EWOULDBLOCK)) {
             error = gray_net_wait_until(fd, true, deadline);
             if (!error) error = gray_sock_connect_error(fd);
         }
     }
-    if (!error && (int64_t)(gray_runtime_uptime() * 1000) >= deadline) error = ETIMEDOUT;
-    if (!error) return net_register(fd);
-    gray_sock_close(fd);
-    errno = error;
-    return (GraySocket){0};
+    if (!error && deadline && (int64_t)(gray_runtime_uptime() * 1000) >= deadline) error = ETIMEDOUT;
+    if (error) gray_sock_close(fd);
+    else *sock = net_register(fd);
+    return error;
+}
+
+static GraySocket dial_addresses(GrayString host, int64_t port, int64_t deadline) {
+    gray_net_startup();
+    GraySocket sock = {0};
+    if (port < 1 || port > GRAY_NET_MAX_PORT) { errno = EINVAL; return sock; }
+    NetAddresses addresses = {0};
+    int error = resolve_until(host, deadline, &addresses);
+    if (!error) {
+        for (size_t i = 0; i < addresses.count; i++) {
+            int64_t until = 0;
+            if (deadline) {
+                int64_t now = (int64_t)(gray_runtime_uptime() * 1000);
+                if (now >= deadline) { error = ETIMEDOUT; break; }
+                /* Redistribute unused time after each early failure. Round up
+                 * so even a sub-millisecond share gets a bounded attempt. */
+                int64_t remaining = deadline - now;
+                int64_t attempts = (int64_t)(addresses.count - i);
+                until = now + 1 + (remaining - 1) / attempts;
+            }
+            addresses.items[i].sin_port = htons((uint16_t)port);
+            error = connect_address(addresses.items[i], until, &sock);
+            if (!error) break;
+        }
+    }
+    free(addresses.items);
+    if (error) {
+        if (deadline && (int64_t)(gray_runtime_uptime() * 1000) >= deadline) error = ETIMEDOUT;
+        errno = error;
+    }
+    return sock;
+}
+
+GraySocket gray_net_dial_until(GrayString host, int64_t port, int64_t deadline) {
+    if (deadline <= 0) { errno = ETIMEDOUT; return (GraySocket){0}; }
+    return dial_addresses(host, port, deadline);
 }
 
 GraySocket gray_net_dial(GrayArena *arena, GrayString host, int64_t port) {
     (void)arena;
-    gray_net_startup();
-    GraySocket sock = {0};
-    if (port < 1 || port > GRAY_NET_MAX_PORT) {
-        errno = EINVAL;
-        return sock;
-    }
-
-    char host_buffer[GRAY_NET_HOST_BUFFER_SIZE];
-    net_host_cstring(host, host_buffer, sizeof(host_buffer));
-
-    /* Resolve hostname */
-    struct addrinfo hints, *address_results;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-
-    char port_text[GRAY_NET_PORT_BUFFER_SIZE];
-    snprintf(port_text, sizeof(port_text), "%d", (int)port);
-
-    if (getaddrinfo(host_buffer, port_text, &hints, &address_results) != 0) {
-        errno = ENOENT; /* the host did not resolve; getaddrinfo leaves errno alone */
-        return sock;
-    }
-
-    int file_descriptor = socket(address_results->ai_family, address_results->ai_socktype, address_results->ai_protocol);
-    if (file_descriptor < 0) {
-        int saved_errno = errno;
-        freeaddrinfo(address_results);
-        errno = saved_errno;
-        return sock;
-    }
-
-    if (connect(file_descriptor, address_results->ai_addr, address_results->ai_addrlen) != 0) {
-        int saved_errno = gray_sock_io_error();
-        gray_sock_close(file_descriptor);
-        freeaddrinfo(address_results);
-        errno = saved_errno;
-        return sock;
-    }
-
-    freeaddrinfo(address_results);
-    return net_register(file_descriptor);
+    return dial_addresses(host, port, 0);
 }
 
 void gray_net_close(GraySocket sock) {
@@ -507,26 +527,26 @@ void gray_net_set_timeout(GraySocket sock, int64_t milliseconds) {
     net_release(sock);
 }
 
-GrayString gray_net_resolve(GrayArena *arena, GrayString hostname) {
+GrayResult_array gray_net_resolve_all_result(GrayArena *arena, GrayString hostname) {
     gray_net_startup();
-    char host_buffer[GRAY_NET_HOST_BUFFER_SIZE];
-    net_host_cstring(hostname, host_buffer, sizeof(host_buffer));
-
-    struct addrinfo hints, *address_results;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-
-    if (getaddrinfo(host_buffer, NULL, &hints, &address_results) != 0) {
-        return (GrayString){"", 0};
+    NetAddresses addresses = {0};
+    int error = resolve_until(hostname, 0, &addresses);
+    GrayResult_array result = {gray_array_new(arena, sizeof(GrayString), 1, GRAY_ELEM_STRING), NULL};
+    for (size_t i = 0; i < addresses.count; i++) {
+        char text[INET_ADDRSTRLEN];
+        if (!inet_ntop(AF_INET, &addresses.items[i].sin_addr, text, sizeof(text))) continue;
+        GrayString ip = gray_string_new(arena, text, (int32_t)strlen(text));
+        gray_array_push(arena, &result.v0, &ip, __FILE__, __LINE__);
     }
-
-    struct sockaddr_in *addr = (struct sockaddr_in *)address_results->ai_addr;
-    char ip_buffer[INET_ADDRSTRLEN];
-    inet_ntop(AF_INET, &addr->sin_addr, ip_buffer, sizeof(ip_buffer));
-
-    GrayString result = gray_string_new(arena, ip_buffer, (int32_t)strlen(ip_buffer));
-    freeaddrinfo(address_results);
+    free(addresses.items);
+    if (!result.v0.len)
+        result.v1 = gray_error_new(arena, error ? gray_errno_code(error) : GRAY_ERR_NotFound,
+            gray_string_format(arena, "cannot resolve '%.*s'", hostname.len, hostname.data));
     return result;
+}
+
+GrayString gray_net_resolve(GrayArena *arena, GrayString hostname) {
+    return gray_net_resolve_result(arena, hostname).v0;
 }
 
 /* _result variants */
@@ -782,15 +802,9 @@ GrayResult_string gray_net_receive_line_result(GrayArena *arena, GraySocket sock
 }
 
 GrayResult_string gray_net_resolve_result(GrayArena *arena, GrayString hostname) {
-    GrayResult_string result;
-    result.v0 = gray_net_resolve(arena, hostname);
-    if (result.v0.len == 0) {
-        result.v1 = gray_error_new(arena, GRAY_ERR_NotFound, gray_string_format(arena, "cannot resolve '%.*s'",
-            hostname.len, hostname.data));
-    } else {
-        result.v1 = NULL;
-    }
-    return result;
+    GrayResult_array addresses = gray_net_resolve_all_result(arena, hostname);
+    GrayString first = addresses.v0.len ? *(GrayString *)addresses.v0.data : gray_string_lit("");
+    return (GrayResult_string){first, addresses.v1};
 }
 
 /* The address of one end of an open socket; false for a closed handle. */

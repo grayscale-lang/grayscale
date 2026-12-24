@@ -188,7 +188,7 @@ src/vendor/sqlite3.o: src/vendor/sqlite3.c
 -include $(OBJ:.o=.d) $(RT_OBJ:.o=.d)
 
 clean:
-	rm -f $(OBJ) $(RT_OBJ) $(ATOMIC_OBJ) $(BIN) $(RT_LIB) $(OBJ:.o=.d) $(RT_OBJ:.o=.d) tests/test_lexer$(EXE) tests/test_parser$(EXE) tests/test_typechecker$(EXE) tests/test_module_table$(EXE) tests/test_util$(EXE) tests/test_codegen$(EXE) tests/test_runtime$(EXE) tests/test_panics$(EXE) tests/test_stdlib$(EXE) tests/*_san* tests/*.d
+	rm -f $(OBJ) $(RT_OBJ) $(ATOMIC_OBJ) $(BIN) $(RT_LIB) $(OBJ:.o=.d) $(RT_OBJ:.o=.d) tests/test_lexer$(EXE) tests/test_parser$(EXE) tests/test_typechecker$(EXE) tests/test_module_table$(EXE) tests/test_util$(EXE) tests/test_codegen$(EXE) tests/test_runtime$(EXE) tests/test_panics$(EXE) tests/test_stdlib$(EXE) tests/test_net_fallback$(EXE) tests/*_san* tests/*.d
 	rm -rf tests/*.dSYM
 
 install: build
@@ -268,6 +268,9 @@ STDLIB_TEST_DEPS = src/runtime/runtime.o src/runtime/array.o src/runtime/map.o \
 tests/test_stdlib$(EXE): tests/test_stdlib.c $(STDLIB_TEST_DEPS)
 	$(CC) $(RT_CFLAGS) $(INCLUDES) -o $@ $^ $(LDFLAGS) -lpthread
 
+tests/test_net_fallback$(EXE): tests/test_net_fallback.c src/stdlib/net.c $(RT_LIB)
+	$(CC) $(RT_CFLAGS) $(INCLUDES) -o $@ $< $(RT_LIB) $(LDFLAGS) -lpthread
+
 # test_panics forks a child per case to capture the panic, and there is no
 # fork on Windows. Every other suite runs everywhere.
 ifdef WINDOWS
@@ -275,6 +278,7 @@ UNIT_SUITES = lexer parser typechecker module_table util runtime stdlib
 else
 UNIT_SUITES = lexer parser typechecker module_table util runtime panics stdlib
 endif
+UNIT_SUITES += net_fallback
 UNIT_BINS = $(addprefix tests/test_,$(addsuffix $(EXE),$(UNIT_SUITES)))
 
 test-unit: $(TEST_DEPS) $(UNIT_BINS)

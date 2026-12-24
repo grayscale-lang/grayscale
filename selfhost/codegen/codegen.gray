@@ -7459,6 +7459,11 @@ fn gen_more_module_call(generator ^CodeGen, node ^ast.AstNode, module_name strin
             return call
         }
         if function_name == "accept" && len(arguments) == 1 { return "gray_net_accept${result_suffix}(gray_default_arena, ${gen_expr(generator, arguments[0])})" }
+        if function_name == "resolve_all" && len(arguments) == 1 {
+            call = "gray_net_resolve_all_result(gray_default_arena, ${gen_expr(generator, arguments[0])})"
+            if result_suffix == "" { return call + ".v0" }
+            return call
+        }
         if function_name == "resolve" && len(arguments) == 1 { return "gray_net_resolve${result_suffix}(gray_default_arena, ${gen_expr(generator, arguments[0])})" }
     }
     if module_name == "os" {

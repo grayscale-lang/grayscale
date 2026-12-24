@@ -874,6 +874,7 @@
     X(gray_net_recv_status) \
     X(gray_net_recv_until) \
     X(gray_net_resolve) \
+    X(gray_net_resolve_all_result) \
     X(gray_net_resolve_result) \
     X(gray_net_send) \
     X(gray_net_send_result) \

@@ -883,6 +883,7 @@ fn runtime_macro_names() -> [string] {
         "gray_net_recv_status",
         "gray_net_recv_until",
         "gray_net_resolve",
+        "gray_net_resolve_all_result",
         "gray_net_resolve_result",
         "gray_net_send",
         "gray_net_send_result",

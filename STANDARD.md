@@ -4271,6 +4271,8 @@ when os.current_os() {
 
 HTTP client for making requests. Currently supports HTTP only.
 
+The client uses the same address fallback as `net.connect`. The URL and `Host` header retain the original hostname. Fallback ends when the connection opens. A dropped reply or HTTP error status does not cause the client to replay the request on another address.
+
 #### Request Functions
 
 | Function | Signature | Description |
@@ -4780,9 +4782,12 @@ TCP sockets and DNS resolution.
 | `receive_line` | `(sock Socket, max_bytes i64) -> (string, Error)` | Receive one line, without its trailing `\n` or `\r\n`; bytes read past the newline stay on the socket for the next receive. A line over `max_bytes` is `OutOfRange`; a close before any byte is `Closed`, a close after a partial line returns that partial line — always use destructuring |
 | `close` | `(sock Socket)` | Close a socket or listener |
 | `set_timeout` | `(sock Socket, ms i64)` | Override both read and write timeouts on an established socket in milliseconds. |
-| `resolve` | `(hostname string) -> (string, Error)` | Resolve a hostname to an IP address — always use destructuring |
+| `resolve` | `(hostname string) -> (string, Error)` | Return the first supported IPv4 address in system resolver order. |
+| `resolve_all` | `(hostname string) -> ([string], Error)` | Return all distinct IPv4 addresses in system resolver order. A direct IPv4 address produces one entry. |
 
-`connect`, `listen`, `listen_config`, `accept`, `send`, `receive`, `receive_line`, and `resolve` are fallible: destructure the result (`mut v, err = ...` or `mut v, _ = ...`).
+`connect`, `listen`, `listen_config`, `accept`, `send`, `receive`, `receive_line`, `resolve`, and `resolve_all` are fallible. Destructure the result (`mut v, err = ...` or `mut v, _ = ...`).
+
+`connect` tries each distinct address in the order returned by `resolve_all` and stops at the first successful connection. If no supported address resolves, all three functions return `NotFound`. If every connection attempt fails, `connect` returns the last connection error unless the overall deadline has expired.
 
 `net.listen_config(ListenerConfig{port: p, host: h})` behaves like `net.listen(p, h)`. Omitted fields keep their defaults. Changing the configuration later leaves the open listener unchanged. Use `SocketConfig` with `accept` to configure each incoming connection separately.
 
@@ -4797,7 +4802,7 @@ Omitting the configuration is equivalent to passing `SocketConfig{}`. You can re
 
 | SocketConfig field | Default | Behavior |
 |---|---|---|
-| `connect_timeout_ms i64` | `0` | Zero keeps the system default. A positive value gives DNS resolution and connection establishment a single budget in milliseconds. Expiry returns `Timeout`. This budget ends when the connection opens. `accept` ignores this field. |
+| `connect_timeout_ms i64` | `0` | Zero keeps the system default. A positive value covers DNS resolution and all connection attempts in milliseconds. Each attempt gets an equal share of the remaining time among untried addresses. Expiry returns `Timeout`. The budget ends when the connection opens. `accept` ignores this field. |
 | `read_timeout_ms i64` | `0` | Maximum wait for incoming data in milliseconds. Zero sets no explicit limit. |
 | `write_timeout_ms i64` | `0` | Maximum wait when sending data in milliseconds. Zero sets no explicit limit. |
 | `keep_alive bool` | `false` | Enable TCP keep-alive probes. |

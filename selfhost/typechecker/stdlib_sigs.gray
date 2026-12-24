@@ -347,6 +347,7 @@ fn stdlib_sig_table() -> [StdlibSig] {
         StdlibSig{module: "net", name: "listen", min_args: 1, max_args: 2, fallible: true, success_type: "Listener", return_type: "Listener", argument_indexes: {0, 1}, argument_kinds: {"I64", "STRING"}},
         StdlibSig{module: "net", name: "receive", min_args: 2, max_args: 2, fallible: true, success_type: "string", return_type: "string", argument_indexes: {1}, argument_kinds: {"I64"}},
         StdlibSig{module: "net", name: "receive_line", min_args: 2, max_args: 2, fallible: true, success_type: "string", return_type: "string", argument_indexes: {1}, argument_kinds: {"I64"}},
+        StdlibSig{module: "net", name: "resolve_all", min_args: 1, max_args: 1, fallible: true, success_type: "[string]", return_type: "[string]", argument_indexes: {0}, argument_kinds: {"STRING"}},
         StdlibSig{module: "net", name: "resolve", min_args: 1, max_args: 1, fallible: true, success_type: "string", return_type: "string", argument_indexes: {0}, argument_kinds: {"STRING"}},
         StdlibSig{module: "net", name: "send", min_args: 2, max_args: 2, fallible: true, success_type: "i64", return_type: "i64", argument_indexes: {1}, argument_kinds: {"STRING"}},
         StdlibSig{module: "net", name: "set_timeout", min_args: 2, max_args: 2, fallible: false, success_type: "", return_type: "void", argument_indexes: {1}, argument_kinds: {"I64"}},

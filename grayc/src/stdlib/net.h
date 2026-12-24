@@ -76,7 +76,7 @@ typedef struct {
  *@module net
  *@group Client
  *@sig connect(host string, port i64, config SocketConfig = SocketConfig{}) -> (Socket, Error)
- *@desc A positive connect_timeout_ms covers DNS and connection establishment together. Expiry returns Timeout. Opens a TCP connection to host on port, which must be 1 to 65535; any other port returns an InvalidInput Error. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
+ *@desc Try distinct IPv4 addresses in resolver order until connected. A positive connect_timeout_ms covers DNS and all attempts, sharing remaining time among remaining addresses. Expiry returns Timeout. Opens a TCP connection to host on port, which must be 1 to 65535; any other port returns an InvalidInput Error. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
  *@example
  *   import @net
  *   mut sock, err = net.connect("example.com", 80)
@@ -212,12 +212,24 @@ typedef struct {
  *@module net
  *@group DNS
  *@sig resolve(hostname string) -> (string, Error)
- *@desc Resolves hostname to an IP address string. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
+ *@desc Return the first IPv4 address in resolver order. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
  *@example
  *   import @net
  *   mut ip, err = net.resolve("localhost")
  *   if err != nil { println("resolve failed") }
  *   println(ip)
+ *@end
+ */
+
+/*@man resolve_all
+ *@module net
+ *@group DNS
+ *@sig resolve_all(hostname string) -> ([string], Error)
+ *@desc Return unique IPv4 addresses in resolver order. A direct IPv4 address returns one entry. No supported address returns NotFound.
+ *@example
+ *   import @net
+ *   addresses, err = net.resolve_all("localhost")
+ *   if err == nil { println(addresses) }
  *@end
  */
 
@@ -271,6 +283,7 @@ GrayResult_socket gray_net_accept_result(GrayArena *arena, GraySocket listener);
 GrayResult_i64 gray_net_send_result(GrayArena *arena, GraySocket sock, GrayString data);
 GrayResult_string gray_net_recv_result(GrayArena *arena, GraySocket sock, int64_t maximum_bytes);
 GrayResult_string gray_net_receive_line_result(GrayArena *arena, GraySocket sock, int64_t maximum_bytes);
+GrayResult_array gray_net_resolve_all_result(GrayArena *arena, GrayString hostname);
 GrayResult_string gray_net_resolve_result(GrayArena *arena, GrayString hostname);
 
 #endif

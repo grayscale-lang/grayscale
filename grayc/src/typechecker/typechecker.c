@@ -4103,6 +4103,7 @@ static const StdlibFunctionMetadata stdlib_function_metadata[] = {
     {"net", "listen",      1, 2, true,  FALLIBLE_TYPE_STRUCT_LISTENER, 2, {{0, EXPECTED_ARGUMENT_I64}, {1, EXPECTED_ARGUMENT_STRING}}, "Listener"},
     {"net", "receive",     2, 2, true,  FALLIBLE_TYPE_STRING,          1, {{1, EXPECTED_ARGUMENT_I64}}, "string"},
     {"net", "receive_line", 2, 2, true,  FALLIBLE_TYPE_STRING,         1, {{1, EXPECTED_ARGUMENT_I64}}, "string"},
+    {"net", "resolve_all", 1, 1, true,  FALLIBLE_TYPE_ARRAY_STRING, 1, {{0, EXPECTED_ARGUMENT_STRING}}, "[string]"},
     {"net", "resolve",     1, 1, true,  FALLIBLE_TYPE_STRING,          1, {{0, EXPECTED_ARGUMENT_STRING}}, "string"},
     {"net", "send",        2, 2, true,  FALLIBLE_TYPE_I64,             1, {{1, EXPECTED_ARGUMENT_STRING}}, "i64"},
     {"net", "set_timeout", 2, 2, false, FALLIBLE_TYPE_NONE,            1, {{1, EXPECTED_ARGUMENT_I64}}, "void"},
