@@ -30,7 +30,7 @@ do serve() {
 unsafe do fetch(response string, is_head bool) -> (HttpResponse, Error) {
     canned = response
     mut server_thread = threads.spawn(()serve)
-    mut no_headers map[string:string] = {:}
+    mut no_headers map[string:[string]] = {:}
     mut resp HttpResponse
     mut err Error = nil
     if is_head {

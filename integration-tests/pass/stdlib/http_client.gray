@@ -51,7 +51,7 @@ fn slow_redirect(listener Listener) {
 
 fn configured() -> HttpClient {
     mut c = http.HttpClient{headers: {:}}
-    c.headers["Authorization"] = "first"
+    c.headers["Authorization"] = {"first"}
     return c
 }
 
@@ -65,7 +65,7 @@ unsafe fn main() {
     assert(a.timeout_ms == 10000 && a.max_response_bytes == 1048576)
     assert(!a.follow_redirects && a.max_redirects == 10 && len(a.headers) == 0)
     a = configured()
-    mut b = HttpClient{follow_redirects: true, headers: {"Authorization": "second", "X-Token": "secret"}}
+    mut b = HttpClient{follow_redirects: true, headers: {"Authorization": {"second"}, "X-Token": {"secret"}}}
     invalid(a, "")
     invalid(a, "GET\r\n")
     invalid(b, "BAD METHOD")

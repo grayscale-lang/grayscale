@@ -1,0 +1,24 @@
+import @http
+
+fn main() {
+    mut headers map[string:[string]] = {"x-Test": {"first"}, "X-TEST": {"second"}}
+    assert(http.header_get(headers, "X-test") == "first")
+    assert(http.header_get(headers, "missing") == "")
+    assert(len(http.header_values(headers, "missing")) == 0)
+    http.header_add(headers, "X-tEsT", "third")
+    assert(len(headers) == 1 && len(headers["X-Test"]) == 3)
+    mut values = http.header_values(headers, "x-test")
+    assert(values[0] == "first" && values[1] == "second" && values[2] == "third")
+    values[0] = "changed"
+    assert(headers["X-Test"][0] == "first")
+    http.header_set(headers, "X-TEST", "only")
+    assert(len(headers["X-Test"]) == 1 && headers["X-Test"][0] == "only")
+    mut client = HttpClient{}
+    http.header_add(client.headers, "accept", "text/plain")
+    assert(client.headers["Accept"][0] == "text/plain")
+    mut _, duplicate = http.get("http://127.0.0.1:1/", {"Content-Type": {"a"}, "content-type": {"b"}})
+    assert(duplicate != nil && duplicate.code == .InvalidInput)
+    mut _, invalid = http.get("http://127.0.0.1:1/", {"X-Test": {"a", "b\r\nc"}})
+    assert(invalid != nil && invalid.code == .InvalidInput)
+    println("ALL TESTS PASSED")
+}

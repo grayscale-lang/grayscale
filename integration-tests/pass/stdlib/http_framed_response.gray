@@ -55,6 +55,11 @@ unsafe fn main() {
     _, short_err = fetch(listener, chunked + "0\r\n", "")
     if short_err != nil && short_err.code == .ParseFailure { passed += 1 } otherwise { failed += 1 }
 
+    _, duplicate = fetch(listener, status + "Content-Length: 0\r\ncontent-length: 0\r\n\r\n", "")
+    assert(duplicate != nil && duplicate.code == .ParseFailure)
+    _, conflicting = fetch(listener, status + "Content-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n", "")
+    assert(conflicting != nil && conflicting.code == .ParseFailure)
+
     // Seven digits in the length field for both sizes.
     size = 1048576 - len(status + "Content-Length: 0000000\r\n\r\n")
     body = strings.repeat("x", size)

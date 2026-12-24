@@ -7,6 +7,10 @@
 import @http
 import @json
 
+do request_headers() -> map[string:[string]] {
+    return {"Accept": {"*/*"}}
+}
+
 do headers() -> map[string:string] {
     return {"Accept": "*/*"}
 }
@@ -33,7 +37,7 @@ do main() {
         failed += 1
     }
 
-    mut _literal_response, literal_error = http.get("http://127.0.0.1:1", {"Accept": "*/*"})
+    mut _literal_response, literal_error = http.get("http://127.0.0.1:1", {"Accept": {"*/*"}})
     if literal_error != nil {
         println("  [PASS] http.get with a map literal")
         passed += 1
@@ -42,7 +46,7 @@ do main() {
         failed += 1
     }
 
-    mut _call_response, call_error = http.get("http://127.0.0.1:1", headers())
+    mut _call_response, call_error = http.get("http://127.0.0.1:1", request_headers())
     if call_error != nil {
         println("  [PASS] http.get with a call result")
         passed += 1

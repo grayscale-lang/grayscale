@@ -4275,12 +4275,12 @@ HTTP client for making requests. Currently supports HTTP only.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `get` | `(url string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | GET request — always use destructuring |
-| `post` | `(url string, body string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | POST request — always use destructuring |
-| `put` | `(url string, body string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | PUT request — always use destructuring |
-| `patch` | `(url string, body string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | PATCH request — always use destructuring |
-| `delete` | `(url string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | DELETE request — always use destructuring |
-| `head` | `(url string, headers map[string:string] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | HEAD request — always use destructuring |
+| `get` | `(url string, headers map[string:[string]] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | GET request — always use destructuring |
+| `post` | `(url string, body string, headers map[string:[string]] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | POST request — always use destructuring |
+| `put` | `(url string, body string, headers map[string:[string]] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | PUT request — always use destructuring |
+| `patch` | `(url string, body string, headers map[string:[string]] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | PATCH request — always use destructuring |
+| `delete` | `(url string, headers map[string:[string]] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | DELETE request — always use destructuring |
+| `head` | `(url string, headers map[string:[string]] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | HEAD request — always use destructuring |
 
 `get`, `post`, `put`, `patch`, `delete`, and `head` are fallible: destructure the result (`mut resp, err = ...` or `mut resp, _ = ...`).
 
@@ -4291,6 +4291,30 @@ A `Transfer-Encoding: chunked` body is decoded: `resp.body` is the concatenated 
 A request with a body sends `Content-Type: application/x-www-form-urlencoded` only when the caller's headers name no `Content-Type` (names are compared case-insensitively). `Host`, `Content-Length`, and `Connection` are always set by the client; a caller entry for any of them is not sent.
 
 A failed request returns an Error with a fixed message and a specific code: `Unsupported` for an `https://` URL or an IPv6 address literal, `InvalidInput` for a malformed URL, the system's code for a failed connection (for example `ConnectionRefused`), `ParseFailure` for a response that is not HTTP, and `Timeout` when the 10 second read timeout elapses.
+
+#### Header values
+
+HTTP headers use `map[string:[string]]`. Parsed names use canonical capitalization. Each value occupies one array element in arrival order, even for a single field. Direct map access uses the exact stored spelling. The helpers match names case-insensitively and write canonical keys.
+
+| Function | Signature | Behavior |
+|---|---|---|
+| `header_get` | `(headers map[string:[string]], name string) -> string` | Return the first value or `""` if absent. |
+| `header_values` | `(headers map[string:[string]], name string) -> [string]` | Return a copy of the values or an empty array if absent. |
+| `header_add` | `(&headers map[string:[string]], name string, value string)` | Append one value. |
+| `header_set` | `(&headers map[string:[string]], name string, value string)` | Replace all values with one. |
+
+```gray
+import @http
+
+fn main() {
+    mut headers map[string:[string]] = {:}
+    http.header_add(headers, "Set-Cookie", "theme=dark")
+    http.header_add(headers, "set-cookie", "lang=en")
+    println(http.header_values(headers, "SET-COOKIE"))
+}
+```
+
+The client rejects duplicate single-value fields such as `Content-Type` in custom headers with `InvalidInput`. Repeated `Content-Length` fields or conflicting length and transfer encoding in a response produce `ParseFailure`.
 
 #### Reusable HTTP clients
 
@@ -4304,7 +4328,7 @@ A failed request returns an Error with a fixed message and a specific code: `Uns
 | `max_response_bytes` | `i64` | `1048576` | The same byte limit as `http.get`, including headers and framing. Zero removes the explicit limit. Negative values are invalid. |
 | `follow_redirects` | `bool` | `false` | Return the redirect response unless enabled. |
 | `max_redirects` | `i64` | `10` | Maximum number of redirects to follow. Negative values are invalid. Exceeding the limit returns `OutOfRange`. |
-| `headers` | `map[string:string]` | `{:}` | Headers for requests made with this client. |
+| `headers` | `map[string:[string]]` | `{:}` | Headers for requests made with this client. |
 
 When enabled, redirects follow relative or absolute `Location` values. Statuses 301, 302 and 303 drop the body and use GET unless the method is HEAD. Statuses 307 and 308 preserve the method and body. A change of host or effective port drops all client headers for the rest of the redirect chain, including custom authentication headers. HTTPS remains unsupported.
 
@@ -4312,7 +4336,7 @@ When enabled, redirects follow relative or absolute `Location` values. Statuses 
 import @http
 
 fn main() {
-    client = HttpClient{timeout_ms: 5000, headers: {"Accept": "application/json"}}
+    client = HttpClient{timeout_ms: 5000, headers: {"Accept": {"application/json"}}}
     resp, err = http.request(client, "GET", "http://127.0.0.1:8080/users")
     if err == nil { println(resp.body) }
 }
@@ -4322,13 +4346,13 @@ fn main() {
 
 | Function | Signature |
 |----------|-----------|
-| `get_stream` | `(url string, headers map[string:string] = {:}) -> (HttpStream, Error)` |
+| `get_stream` | `(url string, headers map[string:[string]] = {:}) -> (HttpStream, Error)` |
 | `read` | `(stream HttpStream, max_bytes i64) -> (string, Error)` |
 | `close` | `(stream HttpStream)` |
 
 `http.get_stream` sends a GET request and returns as soon as the final response headers arrive. The status lines and headers, including interim responses, may total up to 1,048,576 bytes. The buffered response limit does not apply to the streamed body.
 
-An `HttpStream` has three read-only members. `status` is the HTTP status code (`i64`), `headers` is a `map[string:string]` with the same name capitalization as `HttpResponse.headers`, and `is_open` is a `bool`. Copies share the same read position and connection.
+An `HttpStream` has three read-only members. `status` is the HTTP status code (`i64`), `headers` is a `map[string:[string]]` with the same name capitalization as `HttpResponse.headers`, and `is_open` is a `bool`. Copies share the same read position and connection.
 
 `http.read` returns up to `max_bytes` available body bytes, including embedded NUL bytes. A read can return fewer bytes than requested. Only an empty string with a nil error means the body is complete. Chunked responses are decoded as they arrive. A premature end to a declared length or an incomplete or malformed chunked body returns `ParseFailure`. For a connection-delimited body, a clean connection close ends the body. A nonpositive read size returns `InvalidInput`. Reading a closed stream returns `Closed`.
 
@@ -4363,7 +4387,7 @@ fn download(url string) {
 |-------|------|-------------|
 | `status` | `i64` | HTTP status code |
 | `body` | `string` | Response body |
-| `headers` | `map[string:string]` | Response headers; names are canonicalized (the first letter of each hyphen-separated word is uppercase, the rest lowercase), so the content type is `headers["Content-Type"]` whatever case the server sent |
+| `headers` | `map[string:[string]]` | Response headers; names are canonicalized (the first letter of each hyphen-separated word is uppercase, the rest lowercase), so the content type is `headers["Content-Type"][0]` whatever case the server sent |
 
 ```gray
 import @server
@@ -4371,8 +4395,8 @@ import @server
 do main() {
     mut response = server.text(200, "hi")
     println(response.status)                   // 200
-    println(response.headers["Content-Type"])  // text/plain
-    println(response)                          // HttpResponse{status: 200, body: "hi", headers: {"Content-Type": "text/plain"}}
+    println(response.headers["Content-Type"][0])  // text/plain
+    println(response)                          // HttpResponse{status: 200, body: "hi", headers: {"Content-Type": {"text/plain"}}}
 }
 ```
 
@@ -4636,12 +4660,12 @@ do main() {
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `text` | `(status i64, body string) -> HttpResponse` | Response with `headers["Content-Type"]` set to `text/plain` |
-| `json` | `(status i64, body string) -> HttpResponse` | Response with `headers["Content-Type"]` set to `application/json` |
-| `html` | `(status i64, body string) -> HttpResponse` | Response with `headers["Content-Type"]` set to `text/html` |
-| `redirect` | `(status i64, url string) -> HttpResponse` | Response with an empty body and `headers["Location"]` set to `url` |
+| `text` | `(status i64, body string) -> HttpResponse` | Response with `headers["Content-Type"][0]` set to `text/plain` |
+| `json` | `(status i64, body string) -> HttpResponse` | Response with `headers["Content-Type"][0]` set to `application/json` |
+| `html` | `(status i64, body string) -> HttpResponse` | Response with `headers["Content-Type"][0]` set to `text/html` |
+| `redirect` | `(status i64, url string) -> HttpResponse` | Response with an empty body and `headers["Location"][0]` set to `url` |
 
-A handler returns an `HttpResponse` (see the HttpResponse Type under `@http`). The server sends every entry in its `headers` map, and sets `Content-Length` and `Connection` itself: a `Content-Length`, `Transfer-Encoding` or `Connection` entry in the map is not sent. A header key or value containing CR or LF panics.
+A handler can forward an `HttpResponse` from the client. The server writes each value on a separate line, including each `Set-Cookie`. It supplies its own framing and omits upstream `Content-Length`, `Transfer-Encoding` and `Connection` fields. Invalid duplicate response fields produce `500 Internal Server Error`.
 
 With `server.listen`, a request has 30 seconds in total to arrive, counted from the connection being accepted. A connection that has not sent a complete request by then is closed without a response, however slowly it is still sending, and so is one whose headers are cut short by the peer closing the connection. With either server function, a request whose body ends before its declared `Content-Length` because the peer closed the connection is answered `400 Bad Request`, and one whose headers, or headers and declared body, do not fit within the request limit (a 64 KiB buffer including the terminating byte for `server.listen`) is answered `413 Payload Too Large`. No handler or middleware runs for any of these.
 
@@ -4660,7 +4684,7 @@ Every handler receives an `HttpRequest` struct:
 | `method` | `string` | HTTP method (GET, POST, etc.) |
 | `path` | `string` | Request path, percent-decoded |
 | `query` | `map[string:string]` | Query parameters, percent-decoded |
-| `headers` | `map[string:string]` | Request headers |
+| `headers` | `map[string:[string]]` | Request headers |
 | `params` | `map[string:string]` | Path parameters (from `:param` segments), percent-decoded |
 | `body` | `string` | Raw request body |
 

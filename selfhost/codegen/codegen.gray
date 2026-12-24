@@ -1908,7 +1908,7 @@ fn gen_struct_literal(generator ^CodeGen, node ^ast.AstNode) -> string {
     }
     for i in range(0, len(data^.field_names)) {
         given[data^.field_names[i]] = true
-        if data^.name == "HttpClient" && !maps.contains_key(generator^.structs, data^.name) && data^.field_names[i] == "headers" { expect_type(data^.field_values[i], "map[string:string]") }
+        if data^.name == "HttpClient" && !maps.contains_key(generator^.structs, data^.name) && data^.field_names[i] == "headers" { expect_type(data^.field_values[i], "map[string:[string]]") }
         if maps.contains_key(generator^.structs, data^.name) {
             for_each declared in generator^.structs[data^.name]^.struct_decl^.struct_fields {
                 if declared.name == data^.field_names[i] { expect_type(data^.field_values[i], declared.type_name) }
@@ -1951,7 +1951,7 @@ fn gen_struct_literal(generator ^CodeGen, node ^ast.AstNode) -> string {
         if !maps.contains_key(given, "timeout_ms") { arrays.append(field_inits, ".timeout_ms = GRAY_HTTP_DEFAULT_TIMEOUT_MS") }
         if !maps.contains_key(given, "max_response_bytes") { arrays.append(field_inits, ".max_response_bytes = GRAY_HTTP_DEFAULT_RESPONSE_BYTES") }
         if !maps.contains_key(given, "max_redirects") { arrays.append(field_inits, ".max_redirects = GRAY_HTTP_DEFAULT_REDIRECTS") }
-        if !maps.contains_key(given, "headers") { arrays.append(field_inits, ".headers = GRAY_MAP_NEW_OF(gray_default_arena, GrayString, GrayString, 8)") }
+        if !maps.contains_key(given, "headers") { arrays.append(field_inits, ".headers = GRAY_MAP_NEW_OF(gray_default_arena, GrayString, GrayArray, 8)") }
     }
     // Declared defaults fill the fields the literal leaves out
     if maps.contains_key(generator^.structs, data^.name) {
@@ -2287,7 +2287,7 @@ fn value_deep_copy(generator ^CodeGen, written_type string, source string) -> st
     }
     if !maps.contains_key(generator^.structs, type_name) && unqualified_type_name(type_name) == "HttpClient" {
         id = next_id(generator)
-        return "({ GrayHttpClient _client${id} = ${source}; _client${id}.headers = ${value_deep_copy(generator, "map[string:string]", "_client${id}.headers")}; _client${id}; })"
+        return "({ GrayHttpClient _client${id} = ${source}; _client${id}.headers = ${value_deep_copy(generator, "map[string:[string]]", "_client${id}.headers")}; _client${id}; })"
     }
     if !maps.contains_key(generator^.structs, type_name) && is_http_response_type(type_name) { return http_response_deep_copy(generator, source) }
     return struct_deep_copy(generator, type_name, source)
@@ -2475,7 +2475,7 @@ fn compiler_struct_fields(struct_name string) -> ([string], [string]) {
         }
         is "HttpRequest" {
             names = {"method", "path", "body", "query", "headers", "params"}
-            field_types = {"string", "string", "string", "map[string:string]", "map[string:string]", "map[string:string]"}
+            field_types = {"string", "string", "string", "map[string:string]", "map[string:[string]]", "map[string:string]"}
         }
         is "HttpServer" {
             names = {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"}
@@ -2491,11 +2491,11 @@ fn compiler_struct_fields(struct_name string) -> ([string], [string]) {
         }
         is "HttpClient" {
             names = {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"}
-            field_types = {"i64", "i64", "bool", "i64", "map[string:string]"}
+            field_types = {"i64", "i64", "bool", "i64", "map[string:[string]]"}
         }
         is "HttpResponse" {
             names = {"status", "body", "headers"}
-            field_types = {"i64", "string", "map[string:string]"}
+            field_types = {"i64", "string", "map[string:[string]]"}
         }
         is "UUID" {
             names = {"value"}
@@ -2539,7 +2539,7 @@ fn handle_members(generator ^CodeGen, type_name string) -> ([string], [string]) 
         }
         is "HttpStream" {
             names = {"status", "headers", "is_open"}
-            member_types = {"i64", "map[string:string]", "bool"}
+            member_types = {"i64", "map[string:[string]]", "bool"}
         }
         is "Socket" {
             names = {"remote_host", "remote_port", "is_open"}
@@ -7395,6 +7395,11 @@ fn gen_more_module_call(generator ^CodeGen, node ^ast.AstNode, module_name strin
     mut result_suffix = ""
     if is_result { result_suffix = "_result" }
     if module_name == "http" {
+        if strings.starts_with(function_name, "header_") {
+            mut pieces [string] = {address_of_arg(generator, arguments[0]), gen_expr(generator, arguments[1])}
+            if len(arguments) == 3 { arrays.append(pieces, gen_expr(generator, arguments[2])) }
+            return "gray_http_${function_name}(gray_default_arena, ${strings.join(pieces, ", ")})"
+        }
         if function_name == "request" {
             mut pieces [string] = {}
             for_each arg in arguments { arrays.append(pieces, gen_expr(generator, arg)) }
@@ -7885,7 +7890,7 @@ fn enum_deep_copy(generator ^CodeGen, type_name string, source string) -> string
 // that leaves its function's arena has to take both along.
 fn http_response_deep_copy(generator ^CodeGen, source string) -> string {
     id = next_id(generator)
-    return "({ GrayHttpResponse _ss${id} = ${source}; GrayHttpResponse _sd${id} = _ss${id}; _sd${id}.body = ${value_deep_copy(generator, "string", "_ss${id}.body")}; _sd${id}.headers = ${value_deep_copy(generator, "map[string:string]", "_ss${id}.headers")}; _sd${id}; })"
+    return "({ GrayHttpResponse _ss${id} = ${source}; GrayHttpResponse _sd${id} = _ss${id}; _sd${id}.body = ${value_deep_copy(generator, "string", "_ss${id}.body")}; _sd${id}.headers = ${value_deep_copy(generator, "map[string:[string]]", "_ss${id}.headers")}; _sd${id}; })"
 }
 
 // --- Scoped arenas for loop bodies and branches ---

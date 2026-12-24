@@ -6,7 +6,7 @@
 import @http
 
 do main() {
-    mut headers map[string:string] = {:}
+    mut headers map[string:[string]] = {:}
     mut resp, err = http.get("http://httpbin.org/get", headers)
     if err != nil {
         println("Request failed.")

@@ -1,7 +1,7 @@
 import @http
 
 do main() {
-    mut headers map[string:string] = {:}
+    mut headers map[string:[string]] = {:}
     mut rejected i64 = 0
 
     mut _, large_port_err = http.get("http://127.0.0.1:99999/", headers)

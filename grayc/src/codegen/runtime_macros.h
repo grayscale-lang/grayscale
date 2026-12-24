@@ -591,6 +591,11 @@
     X(gray_http_get_stream_result) \
     X(gray_http_head) \
     X(gray_http_head_result) \
+    X(gray_http_header_add) \
+    X(gray_http_header_get) \
+    X(gray_http_header_set) \
+    X(gray_http_header_values) \
+    X(gray_http_headers_copy) \
     X(gray_http_patch) \
     X(gray_http_patch_result) \
     X(gray_http_post) \
@@ -598,8 +603,10 @@
     X(gray_http_put) \
     X(gray_http_put_result) \
     X(gray_http_read_result) \
+    X(gray_http_record_header) \
     X(gray_http_request_result) \
     X(gray_http_stream_headers_copy) \
+    X(gray_http_valid_header) \
     X(gray_i128) \
     X(gray_i128_abs_checked) \
     X(gray_i128_add) \

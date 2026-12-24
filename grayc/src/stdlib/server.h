@@ -54,7 +54,7 @@ typedef struct {
  *@field path string
  *@field body string
  *@field query map[string:string]
- *@field headers map[string:string]
+ *@field headers map[string:[string]]
  *@field params map[string:string]
  *@desc The request object passed to every handler function. path, query and params are percent-decoded.
  *@example
@@ -73,7 +73,7 @@ typedef struct {
     GrayString path;
     GrayString body;
     GrayMap query;       /* map[string:string] */
-    GrayMap headers;     /* map[string:string] */
+    GrayMap headers;     /* map[string:[string]] */
     GrayMap params;      /* map[string:string] — path params from :id patterns */
 } GrayRequest;
 
@@ -83,8 +83,8 @@ typedef struct {
  *@kind type
  *@field status i64
  *@field body string
- *@field headers map[string:string]
- *@desc The response object returned by handler functions. It is the same type the http module returns, so a handler can return an http.get() response unchanged. Build one with server.text(), server.json(), server.html(), or server.redirect(); the content type is the "Content-Type" entry in headers. Every header is sent with the response.
+ *@field headers map[string:[string]]
+ *@desc The response object returned by handler functions. It is the same type the http module returns, so a handler can return an http.get() response unchanged. Build one with server.text(), server.json(), server.html(), or server.redirect(); the content type is the "Content-Type" entry in headers. Each value is sent on its own line. The server supplies framing headers.
  *@example
  *   import @server
  *   do handler(req HttpRequest) -> HttpResponse {
@@ -236,7 +236,7 @@ GrayString gray_member_Router_cors_origin(GrayRouter router);
  *@module server
  *@group Response Builders
  *@sig text(status i64, body string) -> HttpResponse
- *@desc Returns an HttpResponse with the given status code and body, and headers["Content-Type"] set to "text/plain".
+ *@desc Returns an HttpResponse with the given status code and body, and headers["Content-Type"][0] set to "text/plain".
  *@example
  *   import @server
  *   do handler(req HttpRequest) -> HttpResponse {
@@ -251,7 +251,7 @@ GrayHttpResponse gray_server_text(GrayArena *arena, int64_t status, GrayString b
  *@module server
  *@group Response Builders
  *@sig json(status i64, body string) -> HttpResponse
- *@desc Returns an HttpResponse with the given status code and body, and headers["Content-Type"] set to "application/json".
+ *@desc Returns an HttpResponse with the given status code and body, and headers["Content-Type"][0] set to "application/json".
  *@example
  *   import @server
  *   do handler(req HttpRequest) -> HttpResponse {
@@ -265,7 +265,7 @@ GrayHttpResponse gray_server_json(GrayArena *arena, int64_t status, GrayString b
  *@module server
  *@group Response Builders
  *@sig html(status i64, body string) -> HttpResponse
- *@desc Returns an HttpResponse with the given status code and body, and headers["Content-Type"] set to "text/html".
+ *@desc Returns an HttpResponse with the given status code and body, and headers["Content-Type"][0] set to "text/html".
  *@example
  *   import @server
  *   do handler(req HttpRequest) -> HttpResponse {
@@ -279,7 +279,7 @@ GrayHttpResponse gray_server_html(GrayArena *arena, int64_t status, GrayString b
  *@module server
  *@group Response Builders
  *@sig redirect(status i64, url string) -> HttpResponse
- *@desc Returns an HttpResponse that redirects to url: an empty body and headers["Location"] set to url. Use 301 for permanent or 302 for temporary redirects.
+ *@desc Returns an HttpResponse that redirects to url: an empty body and headers["Location"][0] set to url. Use 301 for permanent or 302 for temporary redirects.
  *@example
  *   import @server
  *   do handler(req HttpRequest) -> HttpResponse {

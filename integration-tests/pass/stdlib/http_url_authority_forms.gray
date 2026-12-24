@@ -1,7 +1,7 @@
 import @http
 import @strings
 do main() {
-    mut headers map[string:string] = {:}
+    mut headers map[string:[string]] = {:}
     mut failures i64 = 0
 
     // Well-formed URLs are accepted: the request is attempted, so the failure

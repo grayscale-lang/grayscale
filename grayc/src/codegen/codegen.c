@@ -1370,7 +1370,7 @@ static void emit_struct_deep_copy(CodeGen *codegen, const char *struct_type_name
         char headers[MESSAGE_BUFFER_SIZE];
         snprintf(headers, sizeof(headers), "_client%d.headers", id);
         emit_formatted(codegen, "({ GrayHttpClient _client%d = %s; %s = ", id, source_variable, headers);
-        emit_value_deep_copy(codegen, "map[string:string]", headers);
+        emit_value_deep_copy(codegen, "map[string:[string]]", headers);
         emit_formatted(codegen, "; _client%d; })", id);
         return;
     }
@@ -1383,7 +1383,7 @@ static void emit_struct_deep_copy(CodeGen *codegen, const char *struct_type_name
         emit_value_deep_copy(codegen, "string", source_field);
         emit_formatted(codegen, "; _sd%d.headers = ", unique_id);
         snprintf(source_field, sizeof(source_field), "_ss%d.headers", unique_id);
-        emit_value_deep_copy(codegen, "map[string:string]", source_field);
+        emit_value_deep_copy(codegen, "map[string:[string]]", source_field);
         emit_formatted(codegen, "; _sd%d; })", unique_id);
         return;
     }
@@ -3281,7 +3281,7 @@ static void emit_struct_value(CodeGen *codegen, AstNode *node) {
         if (i > 0) emit(codegen, ", ");
         const char *field_name = node->data.struct_value.field_names[i];
         emit_formatted(codegen, ".%s = ", sanitize_name(field_name));
-        const char *field_type = http_client && strcmp(field_name, "headers") == 0 ? "map[string:string]" : NULL;
+        const char *field_type = http_client && strcmp(field_name, "headers") == 0 ? "map[string:[string]]" : NULL;
         if (struct_declaration_for_fields) {
             for (int field_index = 0; field_index < struct_declaration_for_fields->data.struct_declaration.field_count; field_index++) {
                 if (strcmp(struct_declaration_for_fields->data.struct_declaration.fields[field_index].name, field_name) == 0) {
@@ -3335,7 +3335,7 @@ static void emit_struct_value(CodeGen *codegen, AstNode *node) {
     if (http_client) {
         const char *names[] = {"timeout_ms", "max_response_bytes", "max_redirects", "headers"};
         const char *defaults[] = {"GRAY_HTTP_DEFAULT_TIMEOUT_MS", "GRAY_HTTP_DEFAULT_RESPONSE_BYTES",
-                                  "GRAY_HTTP_DEFAULT_REDIRECTS", "GRAY_MAP_NEW_OF(gray_default_arena, GrayString, GrayString, 8)"};
+                                  "GRAY_HTTP_DEFAULT_REDIRECTS", "GRAY_MAP_NEW_OF(gray_default_arena, GrayString, GrayArray, 8)"};
         for (int i = 0; i < 4; i++) {
             if (struct_literal_specifies_field(node, names[i])) continue;
             emit_formatted(codegen, "%s.%s = %s", emitted_field ? ", " : "", names[i], defaults[i]);
@@ -4231,7 +4231,7 @@ static const HandleStruct handle_structs[] = {
     {"Arena", {"size", "used", "is_destroyed"}, {"i64", "i64", "bool"}},
     {"Database", {"path", "is_open"}, {"string", "bool"}},
     {"Router", {"route_count", "middleware_count", "cors_origin"}, {"i64", "i64", "string"}},
-    {"HttpStream", {"status", "headers", "is_open"}, {"i64", "map[string:string]", "bool"}},
+    {"HttpStream", {"status", "headers", "is_open"}, {"i64", "map[string:[string]]", "bool"}},
     {"Socket", {"remote_host", "remote_port", "is_open"}, {"string", "i64", "bool"}},
     {"Listener", {"host", "port", "is_open"}, {"string", "i64", "bool"}},
     {"Mutex", {NULL}, {NULL}},
@@ -6166,15 +6166,15 @@ static const CompilerStruct compiler_structs[] = {
     {"FileInfo", {"size", "mode", "mod_time", "is_dir", "is_file", "is_symlink"},
                  {"i64", "i64", "i64", "bool", "bool", "bool"}},
     {"HttpRequest", {"method", "path", "body", "query", "headers", "params"},
-                    {"string", "string", "string", "map[string:string]", "map[string:string]", "map[string:string]"}},
+                    {"string", "string", "string", "map[string:string]", "map[string:[string]]", "map[string:string]"}},
     {"HttpServer", {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"},
                    {"string", "i64", "i64", "i64", "i64", "i64"}},
     {"ListenerConfig", {"host", "port", "backlog", "reuse_address"}, {"string", "i64", "i64", "bool"}},
     {"SocketConfig", {"connect_timeout_ms", "read_timeout_ms", "write_timeout_ms", "keep_alive", "no_delay"},
                      {"i64", "i64", "i64", "bool", "bool"}},
     {"HttpClient", {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"},
-                   {"i64", "i64", "bool", "i64", "map[string:string]"}},
-    {"HttpResponse", {"status", "body", "headers"}, {"i64", "string", "map[string:string]"}},
+                   {"i64", "i64", "bool", "i64", "map[string:[string]]"}},
+    {"HttpResponse", {"status", "body", "headers"}, {"i64", "string", "map[string:[string]]"}},
     {"UUID", {"value"}, {"string"}},
 };
 
@@ -8083,6 +8083,16 @@ static bool emit_http_call(CodeGen *codegen, AstNode *node, const char *function
         if (read) {
             emit(codegen, ", ");
             emit_expression(codegen, node->data.call.arguments[1]);
+        }
+        emit(codegen, ")");
+        return true;
+    }
+    if (strncmp(function_name, "header_", 7) == 0) {
+        emit_formatted(codegen, "gray_http_%s(gray_default_arena, ", function_name);
+        emit_address_of(codegen, node->data.call.arguments[0]);
+        for (int i = 1; i < node->data.call.argument_count; i++) {
+            emit(codegen, ", ");
+            emit_expression(codegen, node->data.call.arguments[i]);
         }
         emit(codegen, ")");
         return true;

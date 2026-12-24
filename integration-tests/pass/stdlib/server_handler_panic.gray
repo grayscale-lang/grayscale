@@ -36,7 +36,7 @@ do assert_route(req HttpRequest) -> HttpResponse {
 
 do header_route(req HttpRequest) -> HttpResponse {
     mut response HttpResponse = server.text(200, "unreached")
-    response.headers["X-Bad"] = "a\r\nb"
+    response.headers["X-Bad"] = {"valid", "a\r\nb"}
     return response
 }
 

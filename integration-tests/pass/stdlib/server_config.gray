@@ -14,7 +14,7 @@ fn echo(req HttpRequest) -> HttpResponse {
 }
 
 fn middleware(req ^HttpRequest, resp ^HttpResponse) {
-    resp^.headers["X-Test"] = "yes"
+    resp^.headers["X-Test"] = {"yes"}
 }
 
 fn serve() {
@@ -37,7 +37,7 @@ fn invalid(app HttpServer) {
 fn check_health() {
     reply, err = http.get(URL)
     assert(err == nil && reply.status == 200 && reply.body == "ok")
-    assert(reply.headers["Access-Control-Allow-Origin"] == "*" && reply.headers["X-Test"] == "yes")
+    assert(reply.headers["Access-Control-Allow-Origin"][0] == "*" && reply.headers["X-Test"][0] == "yes")
 }
 
 fn send_request(wire string, status string) {

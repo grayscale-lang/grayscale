@@ -1,6 +1,6 @@
 /*
  * Error Test: E3010 - HttpResponse has no content_type field; the content
- * type is headers["Content-Type"]
+ * type is headers["Content-Type"][0]
  * Expected: "struct 'HttpResponse' has no field 'content_type'"
  */
 

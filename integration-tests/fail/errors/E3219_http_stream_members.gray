@@ -3,6 +3,6 @@ import @http
 fn main() {
     mut stream, _ = http.get_stream("http://127.0.0.1:47362/")
     stream.status = 200
-    stream.headers["X-Test"] = "value"
+    stream.headers["X-Test"] = {"value"}
     stream.is_open = false
 }

@@ -19,7 +19,7 @@ do edit_route(req HttpRequest) -> HttpResponse {
 }
 
 do report_params(req ^HttpRequest, resp ^HttpResponse) {
-    resp^.headers["X-Params"] = "${req^.params}"
+    resp^.headers["X-Params"] = {"${req^.params}"}
 }
 
 do serve() {

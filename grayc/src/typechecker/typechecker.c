@@ -2240,6 +2240,8 @@ typedef struct {
 } PointerWriter;
 
 static const PointerWriter pointer_writers[] = {
+    {"http", "header_add", "headers", true},
+    {"http", "header_set", "headers", true},
     {"atomic", "add",      "ptr", false},
     {"atomic", "sub",      "ptr", false},
     {"atomic", "exchange", "ptr", false},
@@ -2705,7 +2707,7 @@ static const HandleMemberStruct handle_member_structs[] = {
     {"Arena", "mem", {"size", "used", "is_destroyed"}, {"i64", "i64", "bool"}},
     {"Database", "sqlite", {"path", "is_open"}, {"string", "bool"}},
     {"Router", "server", {"route_count", "middleware_count", "cors_origin"}, {"i64", "i64", "string"}},
-    {"HttpStream", "http", {"status", "headers", "is_open"}, {"i64", "map[string:string]", "bool"}},
+    {"HttpStream", "http", {"status", "headers", "is_open"}, {"i64", "map[string:[string]]", "bool"}},
     {"Socket", "net", {"remote_host", "remote_port", "is_open"}, {"string", "i64", "bool"}},
     {"Listener", "net", {"host", "port", "is_open"}, {"string", "i64", "bool"}},
 };
@@ -3579,8 +3581,8 @@ typedef enum {
     EXPECTED_ARGUMENT_BUILDER, EXPECTED_ARGUMENT_UUID, EXPECTED_ARGUMENT_U8_ARRAY, EXPECTED_ARGUMENT_I64_POINTER,
     /* An array whose element type is fixed: [string], [char], [[string]], [map[string:string]]. */
     EXPECTED_ARGUMENT_STRING_ARRAY, EXPECTED_ARGUMENT_CHAR_ARRAY, EXPECTED_ARGUMENT_STRING_GRID, EXPECTED_ARGUMENT_STRING_MAP_ARRAY,
-    /* A map whose key and value types are both string: map[string:string]. */
-    EXPECTED_ARGUMENT_STRING_MAP,
+    /* HTTP headers map each field name to an ordered array of strings. */
+    EXPECTED_ARGUMENT_HTTP_HEADERS,
     /* A number the function reads as an f64: any number is accepted and is
      * converted to f64. */
     EXPECTED_ARGUMENT_F64_NUMBER,
@@ -3655,9 +3657,9 @@ static bool argument_kind_matches(ExpectedArgumentKind expected, GrayType *actua
     case EXPECTED_ARGUMENT_ROUTER:     return actual->kind == TYPE_KIND_STRUCT && actual->name && strcmp(actual->name, "Router") == 0;
     case EXPECTED_ARGUMENT_POINTER:  return actual->kind == TYPE_KIND_POINTER;
     /* An empty map literal `{:}` carries no key or value type yet. */
-    case EXPECTED_ARGUMENT_STRING_MAP: return actual->kind == TYPE_KIND_MAP &&
+    case EXPECTED_ARGUMENT_HTTP_HEADERS: return actual->kind == TYPE_KIND_MAP &&
                              (!actual->key_type || strcmp(actual->key_type, "string") == 0) &&
-                             (!actual->value_type || strcmp(actual->value_type, "string") == 0);
+                             (!actual->value_type || strcmp(actual->value_type, "[string]") == 0);
     case EXPECTED_ARGUMENT_STRING_ARRAY:
     case EXPECTED_ARGUMENT_CHAR_ARRAY:
     case EXPECTED_ARGUMENT_STRING_GRID:
@@ -3705,7 +3707,7 @@ static const char *expected_kind_name(ExpectedArgumentKind kind) {
     case EXPECTED_ARGUMENT_CHAR_ARRAY: return "[char]";
     case EXPECTED_ARGUMENT_STRING_GRID: return "[[string]]";
     case EXPECTED_ARGUMENT_STRING_MAP_ARRAY: return "[map[string:string]]";
-    case EXPECTED_ARGUMENT_STRING_MAP: return "map[string:string]";
+    case EXPECTED_ARGUMENT_HTTP_HEADERS: return "map[string:[string]]";
     case EXPECTED_ARGUMENT_MUTEX:    return "Mutex";
     case EXPECTED_ARGUMENT_THREAD:   return "Thread";
     case EXPECTED_ARGUMENT_SPINLOCK: return "SpinLock";
@@ -3967,16 +3969,20 @@ static const StdlibFunctionMetadata stdlib_function_metadata[] = {
     {"fmt", "printfln",      2, 2, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_STRING}}, "void"},
     {"fmt", "sprintf",       2, 2, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_STRING}}, "string"},
     /* http */
+    {"http", "header_values", 2, 2, false, FALLIBLE_TYPE_NONE, 2, {{0, EXPECTED_ARGUMENT_HTTP_HEADERS}, {1, EXPECTED_ARGUMENT_STRING}}, "[string]"},
+    {"http", "header_get", 2, 2, false, FALLIBLE_TYPE_NONE, 2, {{0, EXPECTED_ARGUMENT_HTTP_HEADERS}, {1, EXPECTED_ARGUMENT_STRING}}, "string"},
+    {"http", "header_set", 3, 3, false, FALLIBLE_TYPE_NONE, 3, {{0, EXPECTED_ARGUMENT_HTTP_HEADERS}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_STRING}}, "void"},
+    {"http", "header_add", 3, 3, false, FALLIBLE_TYPE_NONE, 3, {{0, EXPECTED_ARGUMENT_HTTP_HEADERS}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_STRING}}, "void"},
     {"http", "request", 3, 4, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_STRING}, {3, EXPECTED_ARGUMENT_STRING}}, "HttpResponse"},
     {"http", "close", 1, 1, false, FALLIBLE_TYPE_NONE, 0, {{0}}, "void"},
-    {"http", "get_stream", 1, 2, true, FALLIBLE_TYPE_STRUCT_HTTP_STREAM, 2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING_MAP}}, "HttpStream"},
+    {"http", "get_stream", 1, 2, true, FALLIBLE_TYPE_STRUCT_HTTP_STREAM, 2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_HTTP_HEADERS}}, "HttpStream"},
     {"http", "read", 2, 2, true, FALLIBLE_TYPE_STRING, 1, {{1, EXPECTED_ARGUMENT_I64}}, "string"},
-    {"http", "delete", 1, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING_MAP}, {2, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
-    {"http", "get",    1, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING_MAP}, {2, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
-    {"http", "head",   1, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING_MAP}, {2, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
-    {"http", "patch",  2, 4, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 4, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_STRING_MAP}, {3, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
-    {"http", "post",   2, 4, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 4, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_STRING_MAP}, {3, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
-    {"http", "put",    2, 4, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 4, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_STRING_MAP}, {3, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
+    {"http", "delete", 1, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_HTTP_HEADERS}, {2, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
+    {"http", "get",    1, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_HTTP_HEADERS}, {2, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
+    {"http", "head",   1, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_HTTP_HEADERS}, {2, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
+    {"http", "patch",  2, 4, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 4, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_HTTP_HEADERS}, {3, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
+    {"http", "post",   2, 4, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 4, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_HTTP_HEADERS}, {3, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
+    {"http", "put",    2, 4, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 4, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_HTTP_HEADERS}, {3, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
     /* io */
     {"io", "append_bytes",   2, 2, true,  FALLIBLE_TYPE_BOOL,         2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_U8_ARRAY}}, "bool"},
     {"io", "append_file",    2, 2, true,  FALLIBLE_TYPE_BOOL,         2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING}}, "bool"},
@@ -8651,6 +8657,11 @@ static GrayType *resolve_stdlib_call(TypeChecker *checker, AstNode *node, const 
             check_function_argument_signature(checker, node->data.call.arguments[1], "server", member_function_name, 2,
                 "func(^HttpRequest,^HttpResponse)");
         }
+    } else if (strcmp(module_name, "http") == 0 && node->data.call.argument_count > 0 &&
+               (strcmp(member_function_name, "header_add") == 0 || strcmp(member_function_name, "header_set") == 0)) {
+        AstNode *headers = node->data.call.arguments[0];
+        report_write_to_const_container(checker, node, headers, "map");
+        report_temporary_for_stdlib_mutable_parameter(checker, headers, "headers", "http", member_function_name);
     } else if (strcmp(module_name, "http") == 0 && node->data.call.argument_count > 0 &&
                (strcmp(member_function_name, "read") == 0 || strcmp(member_function_name, "close") == 0 ||
                 strcmp(member_function_name, "request") == 0)) {
@@ -22075,14 +22086,14 @@ void typechecker_check(TypeChecker *checker, AstNode *program) {
         GrayType **types = arena_allocate(checker->arena, 5 * sizeof(*types));
         types[0] = types[1] = types[3] = &TYPE_I64;
         types[2] = &TYPE_BOOL;
-        types[4] = type_from_name("map[string:string]");
+        types[4] = type_from_name("map[string:[string]]");
         register_struct(checker, "HttpClient", "HttpClient", names, types, 5);
     }
     if (program_imports_module(checker, "server") || program_imports_module(checker, "http")) {
         const char **field_names = arena_allocate(checker->arena, sizeof(const char *) * 3);
         GrayType **field_types = arena_allocate(checker->arena, sizeof(GrayType *) * 3);
         field_names[0] = "status"; field_names[1] = "body"; field_names[2] = "headers";
-        field_types[0] = &TYPE_I64; field_types[1] = &TYPE_STRING; field_types[2] = type_from_name("map[string:string]");
+        field_types[0] = &TYPE_I64; field_types[1] = &TYPE_STRING; field_types[2] = type_from_name("map[string:[string]]");
         register_struct(checker, "HttpResponse", "HttpResponse", field_names, field_types, 3);
     }
 
@@ -22117,7 +22128,7 @@ void typechecker_check(TypeChecker *checker, AstNode *program) {
         field_names[3] = "query"; field_names[4] = "headers"; field_names[5] = "params";
         field_types[0] = &TYPE_STRING; field_types[1] = &TYPE_STRING; field_types[2] = &TYPE_STRING;
         field_types[3] = type_from_name("map[string:string]");
-        field_types[4] = type_from_name("map[string:string]");
+        field_types[4] = type_from_name("map[string:[string]]");
         field_types[5] = type_from_name("map[string:string]");
         register_struct(checker, "HttpRequest", "HttpRequest", field_names, field_types, 6);
     }

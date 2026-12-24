@@ -10,7 +10,7 @@ do main() {
     mut fail i64 = 0
 
     // GET with custom headers
-    mut headers map[string:string] = {"X-Custom-Header": "hello-gray", "Accept": "application/json"}
+    mut headers map[string:[string]] = {"X-Custom-Header": {"hello-gray"}, "Accept": {"application/json"}}
     mut resp, err = http.get("http://httpbin.org/headers", headers)
     if err != nil {
         println("FAIL: unexpected error: ${err}")
@@ -20,7 +20,7 @@ do main() {
     }
 
     // POST with custom Content-Type header
-    mut post_headers map[string:string] = {"Content-Type": "application/json"}
+    mut post_headers map[string:[string]] = {"Content-Type": {"application/json"}}
     mut post_resp, post_err = http.post("http://httpbin.org/post", "{\"key\": \"value\"}", post_headers)
     if post_err != nil {
         println("FAIL: unexpected error: ${post_err}")
@@ -30,7 +30,7 @@ do main() {
     }
 
     // Empty headers still works
-    mut empty map[string:string] = {:}
+    mut empty map[string:[string]] = {:}
     mut head_resp, head_err = http.head("http://httpbin.org/status/200", empty)
     if head_err != nil {
         println("FAIL: unexpected error: ${head_err}")

@@ -20,12 +20,12 @@ do home(req server.HttpRequest) -> server.HttpResponse {
 }
 
 do tag(req ^server.HttpRequest, resp ^server.HttpResponse) {
-    resp^.headers["X-Tag"] = "one"
+    resp^.headers["X-Tag"] = {"one"}
 }
 
 do build(body string) -> server.HttpResponse {
     mut response = server.text(200, "${body}-${body}")
-    response.headers["X-Built"] = "${body}!"
+    response.headers["X-Built"] = {"${body}!"}
     return response
 }
 
@@ -80,7 +80,7 @@ do check(name string, actual string, expected [string], &passed i64, &failed i64
 }
 
 do check_response(name string, response server.HttpResponse, body string, &passed i64, &failed i64) {
-    check(name, "${response.body}|${response.headers["X-Built"]}", {"${body}-${body}|${body}!"}, passed, failed)
+    check(name, "${response.body}|${response.headers["X-Built"][0]}", {"${body}-${body}|${body}!"}, passed, failed)
 }
 
 unsafe do main() {

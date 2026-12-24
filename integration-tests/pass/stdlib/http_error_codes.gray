@@ -27,7 +27,7 @@ do serve() {
 unsafe do main() {
     mut passed i64 = 0
     mut failed i64 = 0
-    mut no_headers map[string:string] = {:}
+    mut no_headers map[string:[string]] = {:}
 
     mut bound, _ = net.listen(TEST_PORT, "127.0.0.1")
     listener = bound

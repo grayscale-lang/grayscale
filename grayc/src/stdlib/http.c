@@ -105,13 +105,136 @@ static bool http_ascii_equal_ignore_case(const char *left, int32_t left_length, 
     return true;
 }
 
+static bool header_is_valid(GrayString name, GrayString value);
+
+static GrayString canonical_header(GrayArena *arena, GrayString name) {
+    GrayString key = gray_string_new(arena, name.data, name.len);
+    char *text = (char *)key.data;
+    bool first = true;
+    for (int32_t i = 0; i < key.len; i++) {
+        char c = text[i];
+        if (first && c >= 'a' && c <= 'z') text[i] -= 'a' - 'A';
+        if (!first && c >= 'A' && c <= 'Z') text[i] += 'a' - 'A';
+        first = c == '-';
+    }
+    return key;
+}
+
+static bool single_header(GrayString key) {
+    static const char *const names[] = {
+        "Host", "Content-Length", "Content-Type", "Transfer-Encoding", "Location",
+        "Authorization", "Proxy-Authorization", "User-Agent", "Referer", "Origin",
+        "Date", "Expires", "Last-Modified", "Etag", "Retry-After", "Content-Range",
+        "Content-Disposition", "Access-Control-Allow-Origin", "Server", "Age",
+        "If-Modified-Since", "If-Unmodified-Since", "If-Range", "Max-Forwards"
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (gray_string_eq(key, gray_string_lit(names[i]))) return true;
+    return false;
+}
+
+bool gray_http_valid_header(GrayString key, GrayArray values) {
+    if (values.len > 1 && single_header(key)) return false;
+    for (int32_t j = 0; j < values.len; j++)
+        if (!header_is_valid(key, ((GrayString *)values.data)[j])) return false;
+    return true;
+}
+
+static void append_header(GrayArena *arena, GrayMap *headers, GrayString key, GrayString value) {
+    GrayArray *values = gray_map_get(headers, &key);
+    if (!values) {
+        GrayArray empty = gray_array_new(arena, sizeof(GrayString), 1, GRAY_ELEM_STRING);
+        GRAY_MAP_SET(arena, headers, &key, &empty);
+        values = gray_map_get(headers, &key);
+    }
+    gray_array_push(arena, values, &value, __FILE__, __LINE__);
+}
+
+bool gray_http_record_header(GrayArena *arena, GrayMap *headers, GrayString name, GrayString value) {
+    if (!header_is_valid(name, value)) return false;
+    GrayString key = canonical_header(arena, name);
+    if (single_header(key) && gray_map_has(headers, &key)) return false;
+    append_header(arena, headers, key, value);
+    return true;
+}
+
+/* Direct map writes can introduce several spellings of the same name.
+ * Iterate in insertion order and own the nested values across arena lifetimes. */
+GrayMap gray_http_headers_copy(GrayArena *arena, GrayMap *headers) {
+    GrayMap copy = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayArray), 8, GRAY_ELEM_STRING, GRAY_ELEM_ARRAY);
+    for (int32_t i = 0; i < headers->order_len; i++) {
+        int32_t slot = headers->order[i];
+        if (slot < 0) continue;
+        GrayString key = canonical_header(arena, *(GrayString *)gray_map_key_at(headers, slot));
+        GrayArray *values = gray_map_value_at(headers, slot);
+        for (int32_t j = 0; j < values->len; j++) {
+            GrayString v = ((GrayString *)values->data)[j];
+            append_header(arena, &copy, key, gray_string_new(arena, v.data, v.len));
+        }
+    }
+    return copy;
+}
+
+static bool matches_header(GrayString key, GrayString name) {
+    if (key.len != name.len) return false;
+    for (int32_t i = 0; i < name.len; i++)
+        if (tolower((unsigned char)key.data[i]) != tolower((unsigned char)name.data[i])) return false;
+    return true;
+}
+
+GrayString gray_http_header_get(GrayArena *arena, GrayMap *headers, GrayString name) {
+    (void)arena;
+    for (int32_t i = 0; i < headers->order_len; i++) {
+        int32_t slot = headers->order[i];
+        if (slot < 0 || !matches_header(*(GrayString *)gray_map_key_at(headers, slot), name)) continue;
+        GrayArray *values = gray_map_value_at(headers, slot);
+        if (values->len) return *(GrayString *)values->data;
+    }
+    return gray_string_lit("");
+}
+
+GrayArray gray_http_header_values(GrayArena *arena, GrayMap *headers, GrayString name) {
+    GrayArray result = gray_array_new(arena, sizeof(GrayString), 1, GRAY_ELEM_STRING);
+    for (int32_t i = 0; i < headers->order_len; i++) {
+        int32_t slot = headers->order[i];
+        if (slot < 0 || !matches_header(*(GrayString *)gray_map_key_at(headers, slot), name)) continue;
+        GrayArray *values = gray_map_value_at(headers, slot);
+        for (int32_t j = 0; j < values->len; j++)
+            gray_array_push(arena, &result, &((GrayString *)values->data)[j], __FILE__, __LINE__);
+    }
+    return result;
+}
+
+static void write_header(GrayArena *arena, GrayMap *headers, GrayString name, GrayString value, bool replace) {
+    GrayString key = canonical_header(arena, name);
+    GrayArray values = replace ? gray_array_new(arena, sizeof(GrayString), 1, GRAY_ELEM_STRING) : gray_http_header_values(arena, headers, name);
+    for (int32_t i = 0; i < headers->order_len; i++) {
+        int32_t slot = headers->order[i];
+        if (slot < 0) continue;
+        GrayString old = *(GrayString *)gray_map_key_at(headers, slot);
+        if (!gray_string_eq(old, key) && matches_header(old, name))
+            gray_map_remove(headers, &old, __FILE__, __LINE__);
+    }
+    gray_array_push(arena, &values, &value, __FILE__, __LINE__);
+    GRAY_MAP_SET(arena, headers, &key, &values);
+}
+
+void gray_http_header_add(GrayArena *arena, GrayMap *headers, GrayString name, GrayString value) {
+    write_header(arena, headers, name, value, false);
+}
+
+void gray_http_header_set(GrayArena *arena, GrayMap *headers, GrayString name, GrayString value) {
+    write_header(arena, headers, name, value, true);
+}
+
 /* True when the response headers carry Transfer-Encoding: chunked. */
 static bool response_is_chunked(GrayMap *headers) {
     for (int32_t i = 0; i < headers->order_len; i++) {
         int32_t slot = headers->order[i];
         if (slot < 0) continue;
         GrayString *key = (GrayString *)gray_map_key_at(headers, slot);
-        GrayString *value = (GrayString *)gray_map_value_at(headers, slot);
+        GrayArray *values = gray_map_value_at(headers, slot);
+        GrayString *value = values->len ? values->data : NULL;
         if (!key || !value || !http_ascii_equal_ignore_case(key->data, key->len, "transfer-encoding")) continue;
         for (int32_t start = 0; start + 7 <= value->len; start++) {
             if (http_ascii_equal_ignore_case(value->data + start, 7, "chunked")) return true;
@@ -227,7 +350,8 @@ static int64_t response_content_length(GrayMap *headers) {
         int32_t slot = headers->order[i];
         if (slot < 0) continue;
         GrayString *key = (GrayString *)gray_map_key_at(headers, slot);
-        GrayString *value = (GrayString *)gray_map_value_at(headers, slot);
+        GrayArray *values = gray_map_value_at(headers, slot);
+        GrayString *value = values->len ? values->data : NULL;
         if (!key || !value || !http_ascii_equal_ignore_case(key->data, key->len, "content-length")) continue;
         int64_t declared = 0;
         int32_t position = 0;
@@ -253,7 +377,6 @@ static int response_status(const char *data) {
     return space_position ? atoi(space_position + 1) : 0;
 }
 
-static bool header_is_valid(GrayString key, GrayString value);
 
 /* Parse HTTP response: extract status code, headers, body. Interim 1xx
  * responses ahead of the final one are skipped; 101 is final. `is_head` marks
@@ -266,7 +389,7 @@ static GrayHttpResponse parse_response(GrayArena *arena, ResponseReader *reader,
     GrayHttpResponse resp;
     resp.status = 0;
     resp.body = (GrayString){"", 0};
-    resp.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 16, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
+    resp.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayArray), 16, GRAY_ELEM_STRING, GRAY_ELEM_ARRAY);
 
     int32_t offset = 0;
     int32_t status_start, header_end_offset;
@@ -301,7 +424,7 @@ static GrayHttpResponse parse_response(GrayArena *arena, ResponseReader *reader,
         }
     } while (resp.status >= 100 && resp.status < 200 && resp.status != 101);
 
-    if (body_start && memchr(reader->data, 0, (size_t)offset)) {
+    if (memchr(reader->data, 0, (size_t)offset)) {
         *failure = "invalid HTTP headers";
         return resp;
     }
@@ -315,51 +438,37 @@ static GrayHttpResponse parse_response(GrayArena *arena, ResponseReader *reader,
         if (!end_of_line || end_of_line >= header_end) break;
 
         const char *colon = memchr(line, ':', (size_t)(end_of_line - line));
-        if (body_start && !colon) {
+        if (!colon) {
             *failure = "invalid HTTP header";
             return resp;
         }
         if (colon) {
             int32_t key_length = (int32_t)(colon - line);
             const char *value_start = colon + 1;
-            while (*value_start == ' ' || (body_start && *value_start == '\t')) value_start++;
+            while (*value_start == ' ' || *value_start == '\t') value_start++;
             int32_t value_length = (int32_t)(end_of_line - value_start);
             if (value_length > 0 && value_start[value_length - 1] == '\r') value_length--;
 
-            if (body_start) {
-                while (value_length > 0 && (value_start[value_length - 1] == ' ' || value_start[value_length - 1] == '\t'))
-                    value_length--;
-            }
-            GrayString key = gray_string_new(arena, line, key_length);
-            /* Canonical form: each hyphen-separated word is Capitalized. */
-            char *key_text = (char *)key.data;
-            bool word_start = true;
-            for (int32_t i = 0; i < key.len; i++) {
-                char letter = key_text[i];
-                if (letter == '-') { word_start = true; continue; }
-                if (word_start && letter >= 'a' && letter <= 'z') key_text[i] = (char)(letter - 'a' + 'A');
-                else if (!word_start && letter >= 'A' && letter <= 'Z') key_text[i] = (char)(letter - 'A' + 'a');
-                word_start = false;
-            }
+            while (value_length > 0 && (value_start[value_length - 1] == ' ' || value_start[value_length - 1] == '\t'))
+                value_length--;
+            GrayString key = {line, key_length};
             GrayString value = gray_string_new(arena, value_start, value_length);
-            if (body_start) {
-                bool length = http_ascii_equal_ignore_case(key.data, key.len, "content-length");
-                bool encoding = http_ascii_equal_ignore_case(key.data, key.len, "transfer-encoding");
-                if (!header_is_valid(key, value) || ((length || encoding) && (has_length || has_encoding)) ||
-                    (encoding && !http_ascii_equal_ignore_case(value.data, value.len, "chunked"))) {
-                    *failure = "invalid HTTP response header or framing";
-                    return resp;
-                }
-                has_length |= length;
-                has_encoding |= encoding;
+            bool length = http_ascii_equal_ignore_case(key.data, key.len, "content-length");
+            bool encoding = http_ascii_equal_ignore_case(key.data, key.len, "transfer-encoding");
+            if (!gray_http_record_header(arena, &resp.headers, key, value) ||
+                ((length || encoding) && (has_length || has_encoding)) ||
+                (encoding && !http_ascii_equal_ignore_case(value.data, value.len, "chunked"))) {
+                *failure = "invalid HTTP response header or framing";
+                return resp;
             }
-            GRAY_MAP_SET(arena, &resp.headers, &key, &value);
+            has_length |= length;
+            has_encoding |= encoding;
         }
         line = end_of_line + 1;
     }
 
+    if (response_content_length(&resp.headers) == -2) { *failure = "invalid Content-Length"; return resp; }
     if (body_start) {
-        if (response_content_length(&resp.headers) == -2) *failure = "invalid Content-Length";
         *body_start = offset;
         return resp;
     }
@@ -435,7 +544,7 @@ static GrayHttpResponse request_response(GrayArena *arena, const char *method,
     GrayHttpResponse error_response;
     error_response.status = 0;
     error_response.body = (GrayString){"", 0};
-    error_response.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 4, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
+    error_response.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayArray), 4, GRAY_ELEM_STRING, GRAY_ELEM_ARRAY);
 
     if (max_response_bytes < 0)
         return request_failure(arena, error_response, error_code, GRAY_ERR_InvalidInput,
@@ -472,17 +581,23 @@ static GrayHttpResponse request_response(GrayArena *arena, const char *method,
         return request_failure(arena, error_response, error_code, parse_failure_code, parse_failure);
     }
 
+    GrayMap normalized;
     if (custom_headers) {
-        for (int32_t i = 0; i < custom_headers->order_len; i++) {
-            int32_t slot = custom_headers->order[i];
-            if (slot < 0) continue;
-            GrayString *header_key = (GrayString *)gray_map_key_at(custom_headers, slot);
-            GrayString *header_value = (GrayString *)gray_map_value_at(custom_headers, slot);
-            if (!header_key || !header_value) continue;
-            if (!header_is_valid(*header_key, *header_value)) {
+        normalized = gray_http_headers_copy(arena, custom_headers);
+        custom_headers = &normalized;
+        for (int32_t i = 0; i < normalized.order_len; i++) {
+            int32_t slot = normalized.order[i];
+            GrayString key = *(GrayString *)gray_map_key_at(&normalized, slot);
+            GrayArray *values = gray_map_value_at(&normalized, slot);
+            if (gray_string_eq(key, gray_string_lit("Transfer-Encoding")))
+                return request_failure(arena, error_response, error_code, GRAY_ERR_InvalidInput,
+                                       "client controls request framing");
+            if (values->len > 1 && single_header(key))
+                return request_failure(arena, error_response, error_code, GRAY_ERR_InvalidInput,
+                                       "duplicate single-value HTTP header");
+            if (!gray_http_valid_header(key, *values))
                 return request_failure(arena, error_response, error_code, GRAY_ERR_InvalidInput,
                     "invalid header: name must be a token and value must not contain CR, LF or NUL");
-            }
         }
     }
 
@@ -531,23 +646,25 @@ static GrayHttpResponse request_response(GrayArena *arena, const char *method,
             int32_t slot = custom_headers->order[i];
             if (slot < 0) continue;
             GrayString *header_key = (GrayString *)gray_map_key_at(custom_headers, slot);
-            GrayString *header_value = (GrayString *)gray_map_value_at(custom_headers, slot);
-            if (!header_key || !header_value) continue;
             if (header_is_client_managed(*header_key)) continue;
-            int remaining = (int)(sizeof(header)) - header_length;
-            if (remaining <= 0) {
-                gray_net_close(sock);
-                return request_failure(arena, error_response, error_code, GRAY_ERR_OutOfRange,
-                    "request headers too large");
+            GrayArray *values = gray_map_value_at(custom_headers, slot);
+            for (int32_t j = 0; j < values->len; j++) {
+                GrayString *header_value = &((GrayString *)values->data)[j];
+                int remaining = (int)(sizeof(header)) - header_length;
+                if (remaining <= 0) {
+                    gray_net_close(sock);
+                    return request_failure(arena, error_response, error_code, GRAY_ERR_OutOfRange,
+                        "request headers too large");
+                }
+                int bytes_received = snprintf(header + header_length, (size_t)remaining,
+                    "%.*s: %.*s\r\n", (int)header_key->len, header_key->data, (int)header_value->len, header_value->data);
+                if (bytes_received < 0 || bytes_received >= remaining) {
+                    gray_net_close(sock);
+                    return request_failure(arena, error_response, error_code, GRAY_ERR_OutOfRange,
+                        "request headers too large");
+                }
+                header_length += bytes_received;
             }
-            int bytes_received = snprintf(header + header_length, (size_t)remaining,
-                "%.*s: %.*s\r\n", (int)header_key->len, header_key->data, (int)header_value->len, header_value->data);
-            if (bytes_received < 0 || bytes_received >= remaining) {
-                gray_net_close(sock);
-                return request_failure(arena, error_response, error_code, GRAY_ERR_OutOfRange,
-                    "request headers too large");
-            }
-            header_length += bytes_received;
         }
     }
 
@@ -788,16 +905,8 @@ int64_t gray_member_HttpStream_status(GrayHttpStream stream) {
 
 GrayMap gray_http_stream_headers_copy(GrayHttpStream stream) {
     HttpStreamState *s = stream_acquire(stream, false, NULL);
-    if (!s) return gray_map_new_kind(gray_default_arena, sizeof(GrayString), sizeof(GrayString), 4,
-                                     GRAY_ELEM_STRING, GRAY_ELEM_STRING);
-    /* Map copies own their keys. Copy the string values before releasing the stream. */
-    GrayMap headers = gray_map_copy(gray_default_arena, &s->response.headers);
-    for (int32_t i = 0; i < headers.order_len; i++) {
-        int32_t slot = headers.order[i];
-        if (slot < 0) continue;
-        GrayString *value = gray_map_value_at(&headers, slot);
-        *value = gray_string_new(gray_default_arena, value->data, value->len);
-    }
+    if (!s) return gray_map_new_kind(gray_default_arena, sizeof(GrayString), sizeof(GrayArray), 4, GRAY_ELEM_STRING, GRAY_ELEM_ARRAY);
+    GrayMap headers = gray_http_headers_copy(gray_default_arena, &s->response.headers);
     stream_release(s, false);
     return headers;
 }
@@ -995,8 +1104,7 @@ static const char *redirect_url(const char *base, GrayString location, char *nex
 
 static GrayResult_http client_failure(GrayArena *arena, int64_t code, const char *detail) {
     GrayHttpResponse empty = {0};
-    empty.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 4,
-                                      GRAY_ELEM_STRING, GRAY_ELEM_STRING);
+    empty.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayArray), 4, GRAY_ELEM_STRING, GRAY_ELEM_ARRAY);
     empty.body = gray_string_lit(detail);
     return http_result(arena, empty, code);
 }
@@ -1026,7 +1134,8 @@ GrayResult_http gray_http_request_result(GrayArena *arena, GrayHttpClient client
         bool rewrite = status == 301 || status == 302 || status == 303;
         if (!client.follow_redirects || (!rewrite && status != 307 && status != 308))
             return http_result(arena, response, code);
-        GrayString *location = gray_map_get(&response.headers, &key);
+        GrayArray *locations = gray_map_get(&response.headers, &key);
+        GrayString *location = locations && locations->len ? locations->data : NULL;
         if (!location || !location->len) return http_result(arena, response, code);
         if (redirects >= client.max_redirects)
             return client_failure(arena, GRAY_ERR_OutOfRange, "too many HTTP redirects");

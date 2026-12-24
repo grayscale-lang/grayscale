@@ -22,7 +22,7 @@ do serve() {
 unsafe do fetch(response string) -> HttpResponse {
     canned = response
     mut server_thread = threads.spawn(()serve)
-    mut no_headers map[string:string] = {:}
+    mut no_headers map[string:[string]] = {:}
     mut resp, _ = http.get("http://127.0.0.1:47219/", no_headers)
     threads.join(server_thread)
     return resp
@@ -36,7 +36,7 @@ do main() {
     listener = bound
 
     mut lower = fetch("HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\nx-request-id: abc\r\nConnection: close\r\n\r\nok")
-    if lower.headers["Content-Type"] == "text/plain" && lower.headers["X-Request-Id"] == "abc" {
+    if lower.headers["Content-Type"][0] == "text/plain" && lower.headers["X-Request-Id"][0] == "abc" {
         println("  [PASS] lowercase header names are found by canonical name")
         passed += 1
     } otherwise {
@@ -45,7 +45,7 @@ do main() {
     }
 
     mut upper = fetch("HTTP/1.1 200 OK\r\nCONTENT-TYPE: text/html\r\nX-REQUEST-ID: xyz\r\nConnection: close\r\n\r\nok")
-    if upper.headers["Content-Type"] == "text/html" && upper.headers["X-Request-Id"] == "xyz" {
+    if upper.headers["Content-Type"][0] == "text/html" && upper.headers["X-Request-Id"][0] == "xyz" {
         println("  [PASS] uppercase header names are found by canonical name")
         passed += 1
     } otherwise {

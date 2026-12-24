@@ -5447,7 +5447,7 @@ fn argument_kind_matches(kind string, actual ^types.GrayType) -> bool {
         is "ROUTER" { return actual^.kind == types.TypeKind.STRUCT && actual^.name == "Router" }
         is "POINTER" { return actual^.kind == types.TypeKind.POINTER }
         is "U8_ARRAY" { return actual^.kind == types.TypeKind.ARRAY && actual^.element_type == "u8" }
-        is "STRING_MAP" { return actual^.kind == types.TypeKind.MAP && actual^.key_type == "string" && actual^.value_type == "string" }
+        is "HTTP_HEADERS" { return actual^.kind == types.TypeKind.MAP && actual^.key_type == "string" && actual^.value_type == "[string]" }
         is "STRING_ARRAY" { return actual^.kind == types.TypeKind.ARRAY && actual^.element_type == "string" }
         is "CHAR_ARRAY" { return actual^.kind == types.TypeKind.ARRAY && actual^.element_type == "char" }
         is "STRING_GRID" { return actual^.kind == types.TypeKind.ARRAY && actual^.element_type == "[string]" }
@@ -5475,7 +5475,7 @@ fn expected_kind_name(kind string) -> string {
         is "BUILDER" { return "Builder" }
         is "UUID" { return "UUID" }
         is "U8_ARRAY" { return "[u8]" }
-        is "STRING_MAP" { return "map[string:string]" }
+        is "HTTP_HEADERS" { return "map[string:[string]]" }
         is "STRING_ARRAY" { return "[string]" }
         is "CHAR_ARRAY" { return "[char]" }
         is "STRING_GRID" { return "[[string]]" }
@@ -5662,7 +5662,7 @@ fn check_stdlib_arguments(checker ^TypeChecker, node ^ast.AstNode, signature ^st
         } or kind == "STRING_ARRAY" && argument^.kind == ast.NodeKind.ARRAY_VALUE && len(argument^.array_value^.elements) == 0 {
             // an empty literal takes its element type from the parameter
             slot = types.type_array(checker^.pool, "string")
-        } or kind == "STRING_MAP" && argument^.kind == ast.NodeKind.MAP_VALUE && len(argument^.map_value^.keys) == 0 {
+        } or kind == "HTTP_HEADERS" && argument^.kind == ast.NodeKind.MAP_VALUE && len(argument^.map_value^.keys) == 0 {
             // an empty map literal takes its key and value types from the parameter
             slot = types.type_map(checker^.pool, "string", "string")
         } or kind_is_slot_of_first(kind) {
@@ -6795,6 +6795,9 @@ fn check_stdlib_mutation(checker ^TypeChecker, node ^ast.AstNode, signature ^std
                 }
             }
         }
+    } or signature^.module == "http" && (name == "header_add" || name == "header_set") {
+        report_write_to_const_container(checker, node, first_argument, "map")
+        report_temporary_for_stdlib_mutable_parameter(checker, first_argument, "headers", "http", name)
     } or signature^.module == "maps" {
         if name == "clear" || name == "remove_key" || name == "get_or_insert" || name == "get_and_remove" {
             report_write_to_const_container(checker, node, first_argument, "map")
@@ -10559,6 +10562,7 @@ fn pointer_writer_parameter(checker ^TypeChecker, call ^ast.AstNode) -> (string,
     if module_name == "arrays" {
         if function_name == "append" || function_name == "insert_at" || function_name == "remove" || function_name == "remove_at" || function_name == "remove_last" || function_name == "remove_first" || function_name == "prepend" || function_name == "fill" || function_name == "swap" || function_name == "sort_asc" || function_name == "sort_desc" || function_name == "sort_by" || function_name == "clear" { return module_name, "arr", true }
     }
+    if module_name == "http" && (function_name == "header_add" || function_name == "header_set") { return module_name, "headers", true }
     if module_name == "maps" {
         if function_name == "clear" || function_name == "remove_key" || function_name == "get_or_insert" || function_name == "get_and_remove" { return module_name, "m", true }
     }
@@ -13236,7 +13240,7 @@ fn program_imports_module(checker ^TypeChecker, name string) -> bool {
 fn register_stdlib_structs(checker ^TypeChecker) {
     pool = checker^.pool
     register_struct(checker, "SourceLocation", "SourceLocation", {"file", "line", "column"}, {pool^.type_string, pool^.type_i64, pool^.type_i64})
-    headers = types.type_from_name(pool, "map[string:string]")
+    headers = types.type_from_name(pool, "map[string:[string]]")
     if program_imports_module(checker, "net") {
         register_struct(checker, "ListenerConfig", "ListenerConfig", {"host", "port", "backlog", "reuse_address"}, {pool^.type_string, pool^.type_i64, pool^.type_i64, pool^.type_bool})
         register_struct(checker, "SocketConfig", "SocketConfig", {"connect_timeout_ms", "read_timeout_ms", "write_timeout_ms", "keep_alive", "no_delay"}, {pool^.type_i64, pool^.type_i64, pool^.type_i64, pool^.type_bool, pool^.type_bool})
@@ -13250,7 +13254,7 @@ fn register_stdlib_structs(checker ^TypeChecker) {
     }
     if program_imports_module(checker, "server") {
         register_struct(checker, "HttpServer", "HttpServer", {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"}, {pool^.type_string, pool^.type_i64, pool^.type_i64, pool^.type_i64, pool^.type_i64, pool^.type_i64})
-        register_struct(checker, "HttpRequest", "HttpRequest", {"method", "path", "body", "query", "headers", "params"}, {pool^.type_string, pool^.type_string, pool^.type_string, headers, headers, headers})
+        register_struct(checker, "HttpRequest", "HttpRequest", {"method", "path", "body", "query", "headers", "params"}, {pool^.type_string, pool^.type_string, pool^.type_string, types.type_from_name(pool, "map[string:string]"), headers, types.type_from_name(pool, "map[string:string]")})
     }
     if program_imports_module(checker, "uuid") {
         register_struct(checker, "UUID", "UUID", {"value"}, {pool^.type_string})

@@ -64,13 +64,13 @@ unsafe fn main() {
     http.close(early)
     threads.join(waiting)
 
-    wire = "HTTP/1.1 100 Continue\r\n\r\n" + OK + "Content-Length: 9999\r\nX-Test: yes\r\n\r\na"
+    wire = "HTTP/1.1 100 Continue\r\n\r\n" + OK + "Content-Length: 9999\r\nX-Test: yes\r\nx-TEST: two\r\n\r\na"
     worker = threads.spawn_arg(()serve, listener, wire, true)
-    stream, err = http.get_stream(URL, {"X-Test": "hello"})
+    stream, err = http.get_stream(URL, {"X-Test": {"hello"}})
     assert(err == nil && stream.status == 200 && stream.is_open)
-    assert(stream.headers["X-Test"] == "yes")
+    assert(stream.headers["X-Test"][0] == "yes")
     headers = stream.headers
-    assert(headers["X-Test"] == "yes")
+    assert(headers["X-Test"][0] == "yes")
     mut other HttpStream = stream
     mut _, zero = http.read(stream, 0)
     mut _, negative = http.read(stream, -1)
@@ -79,7 +79,7 @@ unsafe fn main() {
     assert(read_err == nil && first == "a")
     http.close(other)
     http.close(stream)
-    assert(!stream.is_open && !other.is_open && headers["X-Test"] == "yes")
+    assert(!stream.is_open && !other.is_open && headers["X-Test"][0] == "yes" && headers["X-Test"][1] == "two")
     mut _, closed = http.read(stream, 1)
     assert(closed.code == .Closed)
     threads.join(worker)

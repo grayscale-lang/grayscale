@@ -22,7 +22,7 @@ do echo() {
 
 unsafe do get_host_line(url string) -> string {
     mut server_thread = threads.spawn(()echo)
-    mut no_headers map[string:string] = {:}
+    mut no_headers map[string:[string]] = {:}
     mut _, _ = http.get(url, no_headers)
     threads.join(server_thread)
     return seen

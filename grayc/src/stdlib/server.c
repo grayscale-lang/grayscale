@@ -318,15 +318,16 @@ static bool parse_request(GrayArena *arena, const char *data, int data_length,
         if (!end_of_line) break;
 
         const char *colon = memchr(header_start, ':', end_of_line - header_start);
-        if (colon) {
+        if (!colon) return false;
+        {
             int32_t key_length = (int32_t)(colon - header_start);
             const char *value_start = colon + 1;
-            while (*value_start == ' ') value_start++;
+            while (*value_start == ' ' || *value_start == '\t') value_start++;
             int32_t value_length = (int32_t)(end_of_line - value_start);
 
             GrayString key = gray_string_new(arena, header_start, key_length);
             GrayString value = gray_string_new(arena, value_start, value_length);
-            GRAY_MAP_SET(arena, &request->headers, &key, &value);
+            if (!gray_http_record_header(arena, &request->headers, key, value)) return false;
         }
         header_start = end_of_line + 2;
     }
@@ -422,28 +423,32 @@ static bool contains_line_break(GrayString text) {
     return memchr(text.data, '\r', (size_t)text.len) || memchr(text.data, '\n', (size_t)text.len);
 }
 
-/* Write each "Key: Value\r\n" line of `headers` into `buffer`, in insertion
- * order. A key or value holding CR or LF would start a header of its own. */
-static void format_response_headers(GrayMap *headers, char *buffer, size_t buffer_size) {
+/* Validate before sending any bytes. Each value gets its own field line. */
+static bool format_response_headers(GrayArena *arena, GrayMap *headers, char *buffer, size_t buffer_size) {
+    GrayMap normalized = gray_http_headers_copy(arena, headers);
     size_t used = 0;
     buffer[0] = '\0';
-    for (int32_t i = 0; i < headers->order_len; i++) {
-        int32_t slot = headers->order[i];
-        if (slot < 0) continue;
-        GrayString key = *(GrayString *)gray_map_key_at(headers, slot);
-        GrayString value = *(GrayString *)gray_map_value_at(headers, slot);
-        if (contains_line_break(key) || contains_line_break(value)) {
-            gray_panic_code("P0132", "server: response header contains CR or LF — HTTP header injection is not allowed");
+    for (int32_t i = 0; i < normalized.order_len; i++) {
+        int32_t slot = normalized.order[i];
+        GrayString key = *(GrayString *)gray_map_key_at(&normalized, slot);
+        GrayArray *values = gray_map_value_at(&normalized, slot);
+        if (!gray_http_valid_header(key, *values)) {
+            for (int32_t j = 0; j < values->len; j++) {
+                if (contains_line_break(key) || contains_line_break(((GrayString *)values->data)[j]))
+                    gray_panic_code("P0132", "server: response header contains CR or LF — HTTP header injection is not allowed");
+            }
+            return false;
         }
         if (is_framing_header(key)) continue;
-        int written = snprintf(buffer + used, buffer_size - used, "%.*s: %.*s\r\n",
-            (int)key.len, key.data, (int)value.len, value.data);
-        if (written < 0 || (size_t)written >= buffer_size - used) {
-            buffer[used] = '\0';
-            return;
+        for (int32_t j = 0; j < values->len; j++) {
+            GrayString value = ((GrayString *)values->data)[j];
+            int written = snprintf(buffer + used, buffer_size - used, "%.*s: %.*s\r\n",
+                (int)key.len, key.data, (int)value.len, value.data);
+            if (written < 0 || (size_t)written >= buffer_size - used) return false;
+            used += (size_t)written;
         }
-        used += (size_t)written;
     }
+    return true;
 }
 
 /* Offset of the blank line that ends the header block, or -1 if it has not
@@ -458,17 +463,32 @@ static int find_header_end(const char *data, int data_length) {
 /* The declared Content-Length of the request whose headers fill
  * data[0..header_end), or 0 when it declares none. */
 static int64_t declared_content_length(const char *data, int header_end) {
-    static const char name[] = "content-length:";
-    const size_t name_length = sizeof(name) - 1;
-    const char *line = memchr(data, '\n', header_end);
-    while (line && line + 1 < data + header_end) {
-        line++;
-        if ((size_t)(data + header_end - line) > name_length && strncasecmp(line, name, name_length) == 0) {
-            return strtoll(line + name_length, NULL, 10);
+    const char *end = data + header_end + 2;
+    if (memchr(data, 0, header_end)) return -1;
+    const char *line = memchr(data, '\n', end - data);
+    bool seen = false;
+    int64_t length = 0;
+    while (line && line + 1 < end) {
+        const char *start = line + 1;
+        line = memchr(start, '\n', end - start);
+        if (!line) return -1;
+        /* No request transfer decoder. Reject ambiguous framing before waiting for a body. */
+        if (line - start >= 18 && !strncasecmp(start, "Transfer-Encoding:", 18)) return -1;
+        if (line - start < 15 || strncasecmp(start, "Content-Length:", 15)) continue;
+        if (seen) return -1;
+        seen = true;
+        const char *p = start + 15;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p < '0' || *p > '9') return -1;
+        while (*p >= '0' && *p <= '9') {
+            int digit = *p++ - '0';
+            if (length > (INT64_MAX - digit) / 10) return -1;
+            length = length * 10 + digit;
         }
-        line = memchr(line, '\n', data + header_end - line);
+        while (*p == ' ' || *p == '\t') p++;
+        if (p != line - 1 || *p != '\r') return -1;
     }
-    return 0;
+    return length;
 }
 
 static int64_t monotonic_milliseconds(void) {
@@ -526,6 +546,7 @@ static int64_t receive_request(ConnCtx *ctx) {
             end += scanned;
             int64_t body = declared_content_length(ctx->buffer, end);
             int64_t headers = (int64_t)end + 4;
+            if (body < 0) return RECEIVE_INCOMPLETE;
             if (body > limit - headers) return RECEIVE_TOO_LARGE;
             needed = headers + (body > 0 ? body : 0);
         }
@@ -557,7 +578,7 @@ static void serve_request(ConnCtx *connection_context) {
     GrayRequest request;
     request.body = (GrayString){"", 0};
     request.query = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 8, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
-    request.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 16, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
+    request.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayArray), 16, GRAY_ELEM_STRING, GRAY_ELEM_ARRAY);
     request.params = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 8, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
 
     GrayHttpResponse resp = gray_server_text(arena, 404, gray_string_lit("Not Found"));
@@ -603,7 +624,7 @@ static void serve_request(ConnCtx *connection_context) {
                 resp = gray_server_text(arena, 405, gray_string_lit("Method Not Allowed"));
                 GrayString key = gray_string_lit("Allow");
                 GrayString value = gray_string_new(arena, allowed, (int32_t)strlen(allowed));
-                GRAY_MAP_SET(arena, &resp.headers, &key, &value);
+                gray_http_header_set(arena, &resp.headers, key, value);
             }
         }
 
@@ -611,6 +632,10 @@ static void serve_request(ConnCtx *connection_context) {
         for (int i = 0; i < connection_context->router->middleware_count; i++) {
             connection_context->router->middlewares[i](&request, &resp);
         }
+    } else {
+        const char *error = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send_all(connection_context, error, strlen(error));
+        return;
     }
 
     /* Build HTTP response with optional CORS headers */
@@ -625,7 +650,11 @@ static void serve_request(ConnCtx *connection_context) {
     }
 
     char response_headers[GRAY_SERVER_BUFFER_SIZE];
-    format_response_headers(&resp.headers, response_headers, sizeof(response_headers));
+    if (!format_response_headers(arena, &resp.headers, response_headers, sizeof(response_headers))) {
+        const char *error = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send_all(connection_context, error, strlen(error));
+        return;
+    }
 
     char response_head[GRAY_SERVER_BUFFER_SIZE + GRAY_SERVER_CORS_BUFFER_SIZE + 256];
     int status = (int)resp.status;
@@ -745,9 +774,9 @@ static GrayHttpResponse response_with_header(GrayArena *arena, int64_t status, G
     GrayHttpResponse response;
     response.status = status;
     response.body = body;
-    response.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 8, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
+    response.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayArray), 8, GRAY_ELEM_STRING, GRAY_ELEM_ARRAY);
     GrayString key = gray_string_new(arena, header_name, (int32_t)strlen(header_name));
-    GRAY_MAP_SET(arena, &response.headers, &key, &header_value);
+    gray_http_header_set(arena, &response.headers, key, header_value);
     return response;
 }
 

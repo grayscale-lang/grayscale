@@ -24,7 +24,7 @@ do options_route(req HttpRequest) -> HttpResponse {
 }
 
 do tag(req ^HttpRequest, resp ^HttpResponse) {
-    resp^.headers["X-Seen"] = "yes"
+    resp^.headers["X-Seen"] = {"yes"}
 }
 
 do serve(port i64) {
