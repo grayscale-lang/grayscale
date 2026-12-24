@@ -7895,22 +7895,43 @@ fn gen_loop_body_inner(generator ^CodeGen, node ^ast.AstNode, body ^ast.AstNode,
 // with embedded storage is copied there first.
 fn gen_declared_call_scoped(generator ^CodeGen, node ^ast.AstNode, name string, arguments [^ast.AstNode]) -> string {
     callee = generator^.funcs[name]
-    if generator^.loop_scope_depth == 0 || !function_uses_caller_arena(generator, callee) { return gen_declared_call(generator, node, name, arguments) }
-    id = next_id(generator)
+    escape = generator^.loop_scope_depth > 0 && function_uses_caller_arena(generator, callee)
     declared_params = callee^.func_decl^.params
-    mut prefix = ""
-    mut rewritten_args [^ast.AstNode] = {}
+    mut copies map[i64:string] = {:}
     for slot in range(0, len(arguments)) {
         argument = arguments[slot]
-        arrays.append(rewritten_args, argument)
-        if slot >= len(declared_params) || declared_params[slot].is_mutable { continue }
+        if slot >= len(declared_params) || declared_params[slot].is_mutable || declared_params[slot].is_type_param { continue }
+        if !escape && !names_existing_storage(argument) { continue }
         argument_type = expr_type(generator, argument)
-        if argument_type == "" || argument_type == "unknown" || !needs_copy_walk(generator, argument_type, true) { continue }
-        copy_c = ctype(generator, argument_type)
+        if argument_type == "" || argument_type == "unknown" || !needs_copy_walk(generator, argument_type, escape) { continue }
+        copies[slot] = argument_type
+    }
+    if !escape && len(copies) == 0 { return gen_declared_call(generator, node, name, arguments) }
+    // Calls and snapshots must run in source order, including named arguments.
+    mut prefix = ""
+    mut rewritten_args = arguments
+    written_count = len(node^.call^.written_arguments)
+    for pos in range(0, written_count + len(arguments)) {
+        if len(copies) == 0 { break }
+        mut slot = pos - written_count
+        if pos < written_count {
+            slot = arrays.index_of(arguments, node^.call^.written_arguments[pos])
+        }
+        if slot < 0 || slot >= len(declared_params) || rewritten_args[slot] != arguments[slot] { continue }
+        argument = arguments[slot]
+        if declared_params[slot].is_mutable || declared_params[slot].is_type_param { continue }
+        needs_copy = maps.contains_key(copies, slot)
+        if !needs_copy && !expression_can_be_hoisted(argument) { continue }
         argument_id = next_id(generator)
-        source_name = "_gray_as${argument_id}"
         copy_name = "_gray_ac${argument_id}"
-        prefix = "${prefix}${copy_c} ${source_name} = ${gen_expr(generator, argument)}; ${copy_c} ${copy_name} = ${value_deep_copy(generator, argument_type, source_name)}; "
+        if needs_copy {
+            argument_type = copies[slot]
+            copy_c = ctype(generator, argument_type)
+            source_name = "_gray_as${argument_id}"
+            prefix = "${prefix}${copy_c} ${source_name} = ${gen_expr(generator, argument)}; ${copy_c} ${copy_name} = ${value_deep_copy(generator, argument_type, source_name)}; "
+        } otherwise {
+            prefix = "${prefix}__auto_type ${copy_name} = ${gen_expr(generator, argument)}; "
+        }
         copy_label = ast.ast_alloc(ast.NodeKind.LABEL, argument^.tok)
         copy_label_data = new(ast.LabelData)
         copy_label_data^.value = copy_name
@@ -7922,6 +7943,8 @@ fn gen_declared_call_scoped(generator ^CodeGen, node ^ast.AstNode, name string, 
     node^.call^.args = rewritten_args
     call_text = gen_declared_call(generator, node, name, rewritten_args)
     node^.call^.args = original_args
+    if !escape { return "({ ${prefix}${call_text}; })" }
+    id = next_id(generator)
     if len(callee^.func_decl^.return_types) == 0 {
         return "({ GrayArena *_gray_csave${id} = gray_default_arena; gray_default_arena = _gray_outer_arena; ${prefix}${call_text}; gray_default_arena = _gray_csave${id}; })"
     }

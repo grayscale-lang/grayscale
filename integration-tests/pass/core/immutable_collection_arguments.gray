@@ -1,0 +1,64 @@
+mut values [i64] = {1}
+
+const Box struct {
+    items [i64]
+    counts map[string:i64]
+    fn check(self Box, &live Box) -> bool {
+        live.items[0] = 2
+        live.counts["k"] = 2
+        return self.items[0] == 1 && self.counts["k"] == 1
+    }
+}
+
+fn update(a [i64], &live [i64], m map[string:i64], &counts map[string:i64]) -> bool {
+    live[0] = 2
+    counts["k"] = 2
+    return a[0] == 1 && m["k"] == 1
+}
+
+fn update_box(before Box, &live Box) -> bool {
+    live.items[0] = 2
+    live.counts["k"] = 2
+    return before.items[0] == 1 && before.counts["k"] == 1
+}
+
+fn change() -> i64 {
+    values[0] = 2
+    return 2
+}
+
+fn show(items [i64], x i64) -> bool {
+    return items[0] == 1 && x == 2
+}
+
+fn observed(x i64, items [i64]) -> i64 {
+    return 10 * x + items[0]
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut a [i64] = {1}
+    mut m map[string:i64] = {"k": 1}
+    mut b = Box{items: a, counts: m}
+    mut c = b
+    mut d = b
+    direct = update(a, a, m, m)
+    if direct && a[0] == 2 && m["k"] == 2 { passed += 1 } otherwise { failed += 1 }
+    field_result = update(b.items, b.items, b.counts, b.counts)
+    if field_result && b.items[0] == 2 && b.counts["k"] == 2 { passed += 1 } otherwise { failed += 1 }
+    whole = update_box(c, c)
+    if whole && c.items[0] == 2 { passed += 1 } otherwise { failed += 1 }
+    receiver = d.check(d)
+    if receiver && d.counts["k"] == 2 { passed += 1 } otherwise { failed += 1 }
+    ordered = show(values, change())
+    if ordered && values[0] == 2 { passed += 1 } otherwise { failed += 1 }
+    values[0] = 1
+    reversed = observed(change(), values)
+    if reversed == 22 { passed += 1 } otherwise { failed += 1 }
+    values[0] = 1
+    named = observed(items: values, x: change())
+    if named == 21 && values[0] == 2 { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

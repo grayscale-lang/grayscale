@@ -11207,33 +11207,68 @@ static void emit_call_expression(CodeGen *codegen, AstNode *node) {
         return;
     }
     AstNode *named_callee = resolve_called_function(codegen, node);
-    if (named_callee && emit_written_order_call(codegen, node, named_callee)) return;
     if (named_callee && emit_element_write_back_call(codegen, node, named_callee)) return;
-    AstNode *callee = codegen->loop_scope_depth > 0 ? named_callee : NULL;
-    if (!callee || !function_uses_caller_arena(codegen, callee)) {
+    AstNode *callee = named_callee;
+    if (!callee) {
         emit_call_expression_body(codegen, node);
         return;
     }
 
-    int unique_id = codegen_next_id(codegen);
-    emit_formatted(codegen, "({ GrayArena *_gray_csave%d = gray_default_arena; "
-                            "gray_default_arena = _gray_outer_arena; ", unique_id);
-    /* The callee can store a by-value argument through a & or ^T parameter,
-     * so an argument with embedded storage is copied into the outer arena
-     * rather than left in the per-iteration arena that is reset next pass. */
+    /* Bind shared values before later arguments can mutate them. A call
+     * escaping a scratch arena also needs fresh values and strings moved. */
+    bool escape = codegen->loop_scope_depth > 0 && function_uses_caller_arena(codegen, callee);
     int parameter_count = callee->data.function_declaration.parameter_count;
     int argument_count = node->data.call.argument_count < parameter_count
         ? node->data.call.argument_count : parameter_count;
-    AstNode **originals = xcalloc(argument_count > 0 ? argument_count : 1, sizeof(AstNode *));
+    const char **copies = NULL;
     for (int slot = 0; slot < argument_count; slot++) {
-        if (callee->data.function_declaration.parameters[slot].is_mutable) continue;
+        if (callee->data.function_declaration.parameters[slot].is_mutable ||
+            callee->data.function_declaration.parameters[slot].is_type_parameter) continue;
         AstNode *argument = node->data.call.arguments[slot];
+        if (!escape && !names_existing_storage(argument)) continue;
         GrayType *argument_type = codegen_type_of(codegen, argument);
         if (!argument_type || argument_type->kind == TYPE_KIND_UNKNOWN) continue;
         const char *spelling = argument_type->kind == TYPE_KIND_ARRAY
             ? arena_format(codegen->modules->arena, "[%s]", argument_type->element_type ? argument_type->element_type : "")
             : arena_copy_string(codegen->modules->arena, type_name(argument_type));
-        if (!type_needs_deep_copy(codegen, spelling)) continue;
+        if (!type_needs_copy_walk(codegen, spelling, escape)) continue;
+        if (!copies) copies = xcalloc(argument_count, sizeof(*copies));
+        copies[slot] = spelling;
+    }
+    if (!copies && emit_written_order_call(codegen, node, callee)) return;
+    int unique_id = -1;
+    if (escape) {
+        unique_id = codegen_next_id(codegen);
+        emit_formatted(codegen, "({ GrayArena *_gray_csave%d = gray_default_arena; "
+                                "gray_default_arena = _gray_outer_arena; ", unique_id);
+    }
+    AstNode **originals = copies ? xcalloc(argument_count, sizeof(*originals)) : NULL;
+    if (copies && !escape) emit(codegen, "({ ");
+    /* Interleave calls with snapshots in source order, even for named arguments. */
+    int written_count = node->data.call.written_arguments ? node->data.call.written_argument_count : 0;
+    for (int pos = 0; copies && pos < written_count + argument_count; pos++) {
+        int slot = pos - written_count;
+        if (pos < written_count) {
+            AstNode *written = node->data.call.written_arguments[pos];
+            for (slot = 0; slot < argument_count && node->data.call.arguments[slot] != written; slot++) {}
+            if (slot == argument_count) continue;
+        }
+        if (originals[slot]) continue;
+        AstNode *argument = node->data.call.arguments[slot];
+        const char *spelling = copies[slot];
+        if (!spelling) {
+            if (callee->data.function_declaration.parameters[slot].is_mutable ||
+                callee->data.function_declaration.parameters[slot].is_type_parameter ||
+                !expression_can_be_hoisted(argument)) continue;
+            char *name = xmalloc(VARIABLE_NAME_BUFFER_SIZE);
+            snprintf(name, VARIABLE_NAME_BUFFER_SIZE, "_gray_arg%d", codegen_next_id(codegen));
+            emit_formatted(codegen, "__auto_type %s = ", name);
+            emit_expression(codegen, argument);
+            emit(codegen, "; ");
+            originals[slot] = argument;
+            node->data.call.arguments[slot] = make_temporary_label(codegen, argument, name);
+            continue;
+        }
         const char *c_type = spelling[0] == '[' ? "GrayArray"
                            : strncmp(spelling, "map[", 4) == 0 ? "GrayMap"
                            : strcmp(spelling, "string") == 0 ? "GrayString"
@@ -11251,7 +11286,10 @@ static void emit_call_expression(CodeGen *codegen, AstNode *node) {
         originals[slot] = argument;
         node->data.call.arguments[slot] = make_temporary_label(codegen, argument, strdup(copy_variable));
     }
-    if (callee->data.function_declaration.return_type_count == 0) {
+    if (!escape) {
+        emit_call_expression_body(codegen, node);
+        if (originals) emit(codegen, "; })");
+    } else if (callee->data.function_declaration.return_type_count == 0) {
         emit_call_expression_body(codegen, node);
         emit_formatted(codegen, "; gray_default_arena = _gray_csave%d; })", unique_id);
     } else {
@@ -11259,6 +11297,8 @@ static void emit_call_expression(CodeGen *codegen, AstNode *node) {
         emit_call_expression_body(codegen, node);
         emit_formatted(codegen, "; gray_default_arena = _gray_csave%d; _gray_cval%d; })", unique_id, unique_id);
     }
+    free(copies);
+    if (!originals) return;
     for (int slot = 0; slot < argument_count; slot++)
         if (originals[slot]) node->data.call.arguments[slot] = originals[slot];
     free(originals);
