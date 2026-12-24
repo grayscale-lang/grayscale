@@ -4927,11 +4927,6 @@ static void emit_cast_expression(CodeGen *codegen, AstNode *node) {
         if (value_kind == TYPE_KIND_STRING) {
             /* string → string, between a string and a distinct string type */
             emit_expression(codegen, value);
-        } else if (value_kind == TYPE_KIND_CHAR) {
-            /* char → string: single-character string, not ASCII value */
-            emit(codegen, "gray_string_new(gray_default_arena, (char[]){(char)(");
-            emit_expression(codegen, value);
-            emit(codegen, "), '\\0'}, 1)");
         } else {
             emit_to_string(codegen, value);
         }
