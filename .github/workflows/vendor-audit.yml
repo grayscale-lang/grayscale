@@ -10,7 +10,7 @@ name: Vendor Audit
 #     changes, so a hash/manifest drift is caught before merge
 #
 # Advisories are informational and do not fail the job (the script exits
-# non-zero only on a hash mismatch, a missing file, or an uncovered file).
+# non-zero on manifest or file integrity failures).
 
 on:
   schedule:
@@ -36,9 +36,11 @@ jobs:
         run: make -C grayc build
 
       - name: Run check_vendor
+        shell: bash
         run: |
-          ./grayc/grayc scripts/check_vendor.gray -o "$RUNNER_TEMP/check_vendor"
-          "$RUNNER_TEMP/check_vendor" | tee vendor-audit.txt
+          set -o pipefail
+          ./grayc/grayc scripts/check_vendor.gray -o "$RUNNER_TEMP/check_vendor.bin"
+          "$RUNNER_TEMP/check_vendor.bin" 2>&1 | tee vendor-audit.txt
 
       - name: Publish report to job summary
         if: always()
