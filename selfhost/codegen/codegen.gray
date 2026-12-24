@@ -174,6 +174,7 @@ const CodeGen struct {
     multi_name string
     // Declared structs and enums by name
     structs map[string:^ast.AstNode]
+    builtin_fields map[string:[string]]
     enums map[string:^ast.AstNode]
     funcs map[string:^ast.AstNode]
     ref_params [string]
@@ -2777,6 +2778,10 @@ fn gen_fields(generator ^CodeGen, arg ^ast.AstNode) -> string {
     if maps.contains_key(generator^.structs, struct_name) {
         for_each declared in generator^.structs[struct_name]^.struct_decl^.struct_fields {
             arrays.append(names, gen_string_literal(declared.name))
+        }
+    } or maps.contains_key(generator^.builtin_fields, struct_name) {
+        for_each name in generator^.builtin_fields[struct_name] {
+            arrays.append(names, gen_string_literal(name))
         }
     }
     mut array_value = "gray_array_from(gray_default_arena, (GrayString[]){gray_string_lit(\"\")}, sizeof(GrayString), 0, GRAY_ELEM_STRING)"
@@ -6458,9 +6463,10 @@ fn type_definition_dependencies(generator ^CodeGen, name string, is_struct bool)
 }
 
 // The C translation unit for a type-checked program.
-fn generate_program(program ^ast.AstNode, file string) -> string {
+fn generate_program(program ^ast.AstNode, file string, builtin_fields map[string:[string]]) -> string {
     test_functions = strip_test_functions(program, file)
     generator = codegen_create(file)
+    generator^.builtin_fields = builtin_fields
     register_stdlib_calls(generator)
     register_aliases(generator, program)
     register_types(generator, program)

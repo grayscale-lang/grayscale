@@ -6736,7 +6736,7 @@ static bool emit_builtin_call(CodeGen *codegen, AstNode *node, const char *funct
     if (strcmp(function_name, "fields") == 0 && node->data.call.argument_count == 1) {
         AstNode *argument = node->data.call.arguments[0];
         bool wrapped = emit_type_builtin_argument_prefix(codegen, argument);
-        GrayType *type = codegen_type_of(codegen, argument);
+        GrayType *type = codegen_effective_type(codegen, codegen_type_of(codegen, argument));
         const char *struct_name_text = NULL;
         if (type && type->kind == TYPE_KIND_STRUCT && type->name) {
             struct_name_text = type->name;
@@ -6744,18 +6744,26 @@ static bool emit_builtin_call(CodeGen *codegen, AstNode *node, const char *funct
             struct_name_text = type->element_type;
         }
         AstNode *struct_declaration = struct_name_text ? find_struct_declaration(codegen, struct_name_text) : NULL;
-        if (struct_declaration) {
-            int struct_field_count = struct_declaration->data.struct_declaration.field_count;
-            if (struct_field_count == 0) {
-                emit(codegen, "gray_array_from(gray_default_arena, (GrayString[]){gray_string_lit(\"\")}, sizeof(GrayString), 0, GRAY_ELEM_STRING)");
-            } else {
-                emit_formatted(codegen, "gray_array_from(gray_default_arena, (GrayString[%d]){", struct_field_count);
-                for (int i = 0; i < struct_field_count; i++) {
-                    if (i > 0) emit(codegen, ", ");
-                    emit_formatted(codegen, "gray_string_lit(\"%s\")", struct_declaration->data.struct_declaration.fields[i].name);
+        const StructInfo *registered = NULL;
+        if (!struct_declaration && struct_name_text) {
+            for (int i = 0; i < codegen->registered_struct_count; i++) {
+                if (strcmp(codegen->registered_structs[i].struct_name, struct_name_text) == 0) {
+                    registered = &codegen->registered_structs[i];
+                    break;
                 }
-                emit_formatted(codegen, "}, sizeof(GrayString), %d, GRAY_ELEM_STRING)", struct_field_count);
             }
+        }
+        int count = struct_declaration ? struct_declaration->data.struct_declaration.field_count
+                                      : registered ? registered->field_count : 0;
+        if (count > 0) {
+            emit_formatted(codegen, "gray_array_from(gray_default_arena, (GrayString[%d]){", count);
+            for (int i = 0; i < count; i++) {
+                const char *name = registered ? registered->field_names[i]
+                                              : struct_declaration->data.struct_declaration.fields[i].name;
+                if (i > 0) emit(codegen, ", ");
+                emit_formatted(codegen, "gray_string_lit(\"%s\")", name);
+            }
+            emit_formatted(codegen, "}, sizeof(GrayString), %d, GRAY_ELEM_STRING)", count);
         } else {
             emit(codegen, "gray_array_from(gray_default_arena, (GrayString[]){gray_string_lit(\"\")}, sizeof(GrayString), 0, GRAY_ELEM_STRING)");
         }
@@ -15510,6 +15518,8 @@ CodeGen codegen_create(const char *file) {
     codegen.is_functions_by_name_built = false;
     codegen.renamed_function = NULL;
     codegen.type_table = NULL;
+    codegen.registered_structs = NULL;
+    codegen.registered_struct_count = 0;
     codegen.function_signature_symbols = NULL;
     codegen.function_signature_types = NULL;
     codegen.function_signature_count = 0;

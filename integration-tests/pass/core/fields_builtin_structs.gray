@@ -1,0 +1,75 @@
+import @http, @server, @net, @uuid, @strings, @channels, @threads, @mem, @sqlite, @io, @os, @arrays
+
+// Only inspect field names. No resources need to be opened.
+const Samples struct {
+    sample_sourcelocation SourceLocation
+    sample_httpstream HttpStream
+    sample_httpresponse HttpResponse
+    sample_httprequest HttpRequest
+    sample_uuid UUID
+    sample_builder Builder
+    sample_channel Channel
+    sample_thread Thread
+    sample_arena Arena
+    sample_database Database
+    sample_router Router
+    sample_socket Socket
+    sample_listener Listener
+    sample_fileinfo FileInfo
+    sample_execresult ExecResult
+}
+
+mut passed i64 = 0
+mut failed i64 = 0
+
+fn check(value [string], pointer [string], expected string) {
+    if strings.join(value, ",") == expected && strings.join(pointer, ",") == expected {
+        passed += 1
+    } otherwise {
+        println("Expected ${expected}, got ${value} and ${pointer}")
+        failed += 1
+    }
+}
+
+const Point struct {
+    x i64
+    y i64
+}
+
+fn names(kind generic, item kind) -> [string] {
+    return fields(item)
+}
+
+fn main() {
+    mut s = Samples{}
+    mut client = HttpClient{}
+    mut service = HttpServer{}
+    check(fields(s.sample_sourcelocation), fields(addr(s.sample_sourcelocation)), "file,line,column")
+    check(fields(client), fields(addr(client)), "timeout_ms,max_response_bytes,follow_redirects,max_redirects,headers")
+    check(fields(s.sample_httpstream), fields(addr(s.sample_httpstream)), "status,headers,is_open")
+    check(fields(s.sample_httpresponse), fields(addr(s.sample_httpresponse)), "status,body,headers")
+    check(fields(service), fields(addr(service)), "host,port,read_timeout_ms,write_timeout_ms,max_connections,max_request_bytes")
+    check(fields(s.sample_httprequest), fields(addr(s.sample_httprequest)), "method,path,body,query,headers,params")
+    check(fields(s.sample_uuid), fields(addr(s.sample_uuid)), "value")
+    check(fields(s.sample_builder), fields(addr(s.sample_builder)), "value")
+    check(fields(s.sample_channel), fields(addr(s.sample_channel)), "capacity,count,is_closed")
+    check(fields(s.sample_thread), fields(addr(s.sample_thread)), "is_alive")
+    check(fields(s.sample_arena), fields(addr(s.sample_arena)), "size,used,is_destroyed")
+    check(fields(s.sample_database), fields(addr(s.sample_database)), "path,is_open")
+    check(fields(s.sample_router), fields(addr(s.sample_router)), "route_count,middleware_count,cors_origin")
+    check(fields(s.sample_socket), fields(addr(s.sample_socket)), "remote_host,remote_port,is_open")
+    check(fields(s.sample_listener), fields(addr(s.sample_listener)), "host,port,is_open")
+    check(fields(s.sample_fileinfo), fields(addr(s.sample_fileinfo)), "size,mode,mod_time,is_dir,is_file,is_symlink")
+    check(fields(s.sample_execresult), fields(addr(s.sample_execresult)), "exit_code,stdout,stderr,signal")
+    mut loc = here()
+    mut locations [SourceLocation] = {loc}
+    check(fields(here()), fields(addr(loc)), "file,line,column")
+    check(fields(arrays.get_first(locations)), fields(copy(loc)), "file,line,column")
+    mut point = Point{}
+    check(names(Point, point), fields(addr(point)), "x,y")
+    check(names(SourceLocation, loc), fields(addr(loc)), "file,line,column")
+    mut info, _ = io.stat(".")
+    check(fields(info), fields(addr(info)), "size,mode,mod_time,is_dir,is_file,is_symlink")
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

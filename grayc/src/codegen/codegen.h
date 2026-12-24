@@ -129,6 +129,9 @@ typedef struct {
 
     /* Type table from type checker (for type-aware codegen) */
     TypeTable *type_table;
+    /* Borrowed from the checker for structs without a source declaration. */
+    const StructInfo *registered_structs;
+    int registered_struct_count;
 
     /* Module symbol table from the type checker. Module membership and the
      * mangled name of any declaration come from here — codegen does not
