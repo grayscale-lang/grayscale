@@ -15,10 +15,10 @@ do main() {
     if err2 == nil { pass += 1 } otherwise { fail += 1 }
     net.close(listener2)
 
-    // A hostname binds its first IPv4 address
+    // A hostname binds its first supported address
     mut named, named_err = net.listen(18791, "localhost")
     if named_err == nil { pass += 1 } otherwise { fail += 1 }
-    mut client, client_err = net.connect("127.0.0.1", 18791)
+    mut client, client_err = net.connect("localhost", 18791)
     if client_err == nil { pass += 1 } otherwise { fail += 1 }
     net.close(client)
     net.close(named)

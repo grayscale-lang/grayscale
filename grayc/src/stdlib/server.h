@@ -32,7 +32,8 @@
  *@field write_timeout_ms i64
  *@field max_connections i64
  *@field max_request_bytes i64
- *@desc HttpServer{} listens on 0.0.0.0 port 8080 with separate 30000 ms read and write deadlines, 1024 simultaneous connections and a 1048576 byte request limit including headers. Override any subset of these fields.
+ *@field dual_stack bool
+ *@desc IPv6 listeners default to IPv6 only. Set dual_stack to true with host "::" to accept IPv4 too. HttpServer{} listens on 0.0.0.0 port 8080 with separate 30000 ms read and write deadlines, 1024 simultaneous connections and a 1048576 byte request limit including headers. Override any subset of these fields.
  *@example
  *   app = HttpServer{host: "127.0.0.1", port: 8080, max_connections: 500}
  *@end
@@ -44,6 +45,7 @@ typedef struct {
     int64_t write_timeout_ms;
     int64_t max_connections;
     int64_t max_request_bytes;
+    bool dual_stack;
 } GrayHttpServer;
 
 /*@man HttpRequest
@@ -187,7 +189,7 @@ GrayError *gray_server_serve(GrayArena *arena, GrayHttpServer app, GrayRouter *r
  *@module server
  *@group Routing
  *@sig listen(router Router, port i64, host string = "0.0.0.0")
- *@desc Starts the HTTP server on the given port (0 to 65535), bound to host. Panics if it cannot listen. host is an IPv4 address or a hostname, which binds its first IPv4 address; it defaults to "0.0.0.0" (all interfaces). Blocks until the process is killed.
+ *@desc Starts the HTTP server on the given port (0 to 65535), bound to host. Panics if it cannot listen. host is an IPv4 address, an unbracketed IPv6 address or a hostname, which binds its first supported address; it defaults to "0.0.0.0" (all IPv4 interfaces). Blocks until the process is killed.
  *@example
  *   import @server
  *   mut r = server.add_router()

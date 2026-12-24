@@ -43,6 +43,7 @@ static inline void gray_sock_suppress_sigpipe(int file_descriptor) { (void)file_
  * failures a bind or listen can end with over to errno. */
 static inline void gray_sock_set_errno(void) {
     switch (WSAGetLastError()) {
+        case WSAEAFNOSUPPORT: case WSAEPROTONOSUPPORT: errno = ENOSYS; break;
         case WSAEADDRINUSE:    errno = EADDRINUSE; break;
         case WSAEADDRNOTAVAIL: errno = EADDRNOTAVAIL; break;
         case WSAEACCES:        errno = EACCES; break;
@@ -98,7 +99,9 @@ typedef socklen_t gray_socklen_t;
 static inline void gray_net_startup(void) {}
 
 /* A failed socket call has already set errno. */
-static inline void gray_sock_set_errno(void) {}
+static inline void gray_sock_set_errno(void) {
+    if (errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT) errno = ENOSYS;
+}
 
 /* Wakes the calls other threads are blocked in on a socket being closed.
  * Returns true if the descriptor still has to be closed. shutdown wakes them,
@@ -148,6 +151,21 @@ static inline int gray_sock_prepare_listener(int fd, bool reuse) {
 #endif
 }
 
+/* Never rely on the platform default or silently accept the opposite mode. */
+static inline bool gray_sock_ipv6_mode(int fd, bool dual_stack) {
+#ifdef IPV6_V6ONLY
+    int requested = dual_stack ? 0 : 1;
+    int actual = -1;
+    gray_socklen_t size = sizeof(actual);
+    return setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&requested, sizeof(requested)) == 0 &&
+           getsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, (char *)&actual, &size) == 0 && actual == requested;
+#else
+    (void)fd;
+    (void)dual_stack;
+    return false;
+#endif
+}
+
 /* Deadline-bound sockets stay nonblocking. Wait only for the
  * remaining budget and translate Winsock's pending-operation errors. */
 static inline bool gray_sock_set_nonblocking(int fd, bool enable) {
@@ -167,6 +185,7 @@ static inline bool gray_sock_nonblocking(int fd) {
 static inline int gray_sock_io_error(void) {
 #if GRAY_RUNTIME_WINDOWS
     switch (WSAGetLastError()) {
+        case WSAEAFNOSUPPORT: case WSAEPROTONOSUPPORT: return ENOSYS;
         case WSAEWOULDBLOCK: return EAGAIN;
         case WSAEINPROGRESS: return EINPROGRESS;
         case WSAETIMEDOUT: return ETIMEDOUT;
@@ -176,7 +195,7 @@ static inline int gray_sock_io_error(void) {
         default: return EIO;
     }
 #else
-    return errno;
+    return errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT ? ENOSYS : errno;
 #endif
 }
 

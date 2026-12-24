@@ -4269,7 +4269,7 @@ when os.current_os() {
 
 ### 9.11 HTTP Module (`@http`)
 
-HTTP client for making requests. Currently supports HTTP only.
+HTTP client for making requests. Currently supports HTTP only. Enclose IPv6 literals in brackets, as in `http://[::1]:8080/health`. The `Host` header retains the brackets and includes the port when it differs from 80. Malformed or unbracketed IPv6 literals return `InvalidInput`.
 
 The client uses the same address fallback as `net.connect`. The URL and `Host` header retain the original hostname. Fallback ends when the connection opens. A dropped reply or HTTP error status does not cause the client to replay the request on another address.
 
@@ -4292,7 +4292,7 @@ A `Transfer-Encoding: chunked` body is decoded: `resp.body` is the concatenated 
 
 A request with a body sends `Content-Type: application/x-www-form-urlencoded` only when the caller's headers name no `Content-Type` (names are compared case-insensitively). `Host`, `Content-Length`, and `Connection` are always set by the client; a caller entry for any of them is not sent.
 
-A failed request returns an Error with a fixed message and a specific code: `Unsupported` for an `https://` URL or an IPv6 address literal, `InvalidInput` for a malformed URL, the system's code for a failed connection (for example `ConnectionRefused`), `ParseFailure` for a response that is not HTTP, and `Timeout` when the 10 second read timeout elapses.
+A failed request returns an Error with a fixed message and a specific code: `Unsupported` for an `https://` URL or an unavailable address family, `InvalidInput` for a malformed URL, the system's code for a failed connection (for example `ConnectionRefused`), `ParseFailure` for a response that is not HTTP, and `Timeout` when the 10 second read timeout elapses.
 
 #### Header values
 
@@ -4627,6 +4627,7 @@ Import `@server` to use `HttpServer`. A literal such as `HttpServer{host: "127.0
 | `write_timeout_ms` | `i64` | `30000` | Milliseconds to send the entire response, starting with the first write attempt |
 | `max_connections` | `i64` | `1024` | Simultaneous connections per server |
 | `max_request_bytes` | `i64` | `1048576` | Maximum combined size of the request line, headers, separators and body in bytes |
+| `dual_stack` | `bool` | `false` | With host `"::"`, accept IPv4 and IPv6 on one listener. Other hosts with this option enabled return `InvalidInput`. An unavailable mode returns `Unsupported`. |
 
 `server.serve` returns `InvalidInput` before listening if the host is empty, contains a NUL byte or exceeds 255 bytes, the port is outside 1 through 65535, or any timeout or limit is zero or negative. If the host cannot be resolved or the socket cannot listen, it returns the corresponding error, such as `AddressInUse`.
 
@@ -4774,7 +4775,7 @@ TCP sockets and DNS resolution.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `connect` | `(host string, port i64, config SocketConfig = SocketConfig{}) -> (Socket, Error)` | Connect to a remote host on a port from 1 to 65535. Any other port is `InvalidInput`. |
-| `listen` | `(port i64, host string = "0.0.0.0") -> (Listener, Error)` | Listen for incoming connections on a port, bound to host (default: all interfaces). The host is an IPv4 address or a hostname, which binds its first IPv4 address; one that does not resolve, including an empty one, is `NotFound`. The port is 0 to 65535, where 0 picks a free one; any other port is `InvalidInput` — always use destructuring |
+| `listen` | `(port i64, host string = "0.0.0.0") -> (Listener, Error)` | Bind an IPv4 address, an unbracketed IPv6 address or the first supported address of a hostname. The default listens on all IPv4 interfaces. An unresolved or empty host returns `NotFound`. Port 0 requests an available port. Ports outside 0 through 65535 return `InvalidInput`. |
 | `listen_config` | `(config ListenerConfig) -> (Listener, Error)` | Open a TCP listener with configurable queue capacity and address reuse. |
 | `accept` | `(listener Listener, config SocketConfig = SocketConfig{}) -> (Socket, Error)` | Apply the settings to the accepted socket. The listener and the wait for a connection are unchanged. |
 | `send` | `(sock Socket, data string) -> (i64, Error)` | Send all of `data` over a socket, looping over short writes; returns `len(data)` on success, or the bytes written so far with an Error — always use destructuring |
@@ -4782,8 +4783,8 @@ TCP sockets and DNS resolution.
 | `receive_line` | `(sock Socket, max_bytes i64) -> (string, Error)` | Receive one line, without its trailing `\n` or `\r\n`; bytes read past the newline stay on the socket for the next receive. A line over `max_bytes` is `OutOfRange`; a close before any byte is `Closed`, a close after a partial line returns that partial line — always use destructuring |
 | `close` | `(sock Socket)` | Close a socket or listener |
 | `set_timeout` | `(sock Socket, ms i64)` | Override both read and write timeouts on an established socket in milliseconds. |
-| `resolve` | `(hostname string) -> (string, Error)` | Return the first supported IPv4 address in system resolver order. |
-| `resolve_all` | `(hostname string) -> ([string], Error)` | Return all distinct IPv4 addresses in system resolver order. A direct IPv4 address produces one entry. |
+| `resolve` | `(hostname string) -> (string, Error)` | Return the first supported IPv4 or IPv6 address in system resolver order. |
+| `resolve_all` | `(hostname string) -> ([string], Error)` | Return all distinct IPv4 and IPv6 addresses in system resolver order. A direct IP address produces one entry. |
 
 `connect`, `listen`, `listen_config`, `accept`, `send`, `receive`, `receive_line`, `resolve`, and `resolve_all` are fallible. Destructure the result (`mut v, err = ...` or `mut v, _ = ...`).
 
@@ -4797,6 +4798,9 @@ TCP sockets and DNS resolution.
 | `port i64` | `0` | Zero requests an available port. Values outside 0 through 65535 return `InvalidInput`. |
 | `backlog i64` | `128` | Requested number of pending connections. The operating system may cap it. Zero and negative values return `InvalidInput`. |
 | `reuse_address bool` | `true` | Allow address reuse under the platform's binding rules. A second listener cannot take over the same live endpoint. |
+| `dual_stack bool` | `false` | Enable IPv4 and IPv6 together on the IPv6 wildcard address `"::"`. Other hosts with this option enabled return `InvalidInput`. |
+
+IPv6 listeners default to IPv6 only. If the requested mode is unavailable, the operation returns `Unsupported`. Use bare IPv6 literals such as `"::1"` with `net` functions. Malformed IPv6 literals return `InvalidInput`. `Socket.remote_host` and `Listener.host` omit brackets and ports.
 
 Omitting the configuration is equivalent to passing `SocketConfig{}`. You can reuse the same configuration for independent connections. A negative timeout returns `InvalidInput` unless the operation ignores that field.
 

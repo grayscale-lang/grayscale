@@ -6,6 +6,7 @@
 //   curl http://localhost:8080/health
 //   curl http://localhost:8080/api/status
 
+// IPv6 loopback: pass "::1" as the third argument to server.listen and use http://[::1]:8080/.
 import @server
 import @json
 

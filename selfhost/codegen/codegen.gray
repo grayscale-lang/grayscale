@@ -2478,12 +2478,12 @@ fn compiler_struct_fields(struct_name string) -> ([string], [string]) {
             field_types = {"string", "string", "string", "map[string:string]", "map[string:[string]]", "map[string:string]"}
         }
         is "HttpServer" {
-            names = {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"}
-            field_types = {"string", "i64", "i64", "i64", "i64", "i64"}
+            names = {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes", "dual_stack"}
+            field_types = {"string", "i64", "i64", "i64", "i64", "i64", "bool"}
         }
         is "ListenerConfig" {
-            names = {"host", "port", "backlog", "reuse_address"}
-            field_types = {"string", "i64", "i64", "bool"}
+            names = {"host", "port", "backlog", "reuse_address", "dual_stack"}
+            field_types = {"string", "i64", "i64", "bool", "bool"}
         }
         is "SocketConfig" {
             names = {"connect_timeout_ms", "read_timeout_ms", "write_timeout_ms", "keep_alive", "no_delay"}

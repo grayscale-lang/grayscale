@@ -22078,9 +22078,9 @@ void typechecker_check(TypeChecker *checker, AstNode *program) {
         static const char *names[] = {"connect_timeout_ms", "read_timeout_ms", "write_timeout_ms", "keep_alive", "no_delay"};
         static GrayType *types[] = {&TYPE_I64, &TYPE_I64, &TYPE_I64, &TYPE_BOOL, &TYPE_BOOL};
         register_struct(checker, "SocketConfig", "SocketConfig", names, types, 5);
-        static const char *listener_names[] = {"host", "port", "backlog", "reuse_address"};
-        static GrayType *listener_types[] = {&TYPE_STRING, &TYPE_I64, &TYPE_I64, &TYPE_BOOL};
-        register_struct(checker, "ListenerConfig", "ListenerConfig", listener_names, listener_types, 4);
+        static const char *listener_names[] = {"host", "port", "backlog", "reuse_address", "dual_stack"};
+        static GrayType *listener_types[] = {&TYPE_STRING, &TYPE_I64, &TYPE_I64, &TYPE_BOOL, &TYPE_BOOL};
+        register_struct(checker, "ListenerConfig", "ListenerConfig", listener_names, listener_types, 5);
     }
     if (program_imports_module(checker, "http")) {
         static const char *names[] = {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"};
@@ -22117,11 +22117,12 @@ void typechecker_check(TypeChecker *checker, AstNode *program) {
     }
 
     if (program_imports_module(checker, "server")) {
-        static const char *names[] = {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"};
-        GrayType **types = arena_allocate(checker->arena, 6 * sizeof(*types));
+        static const char *names[] = {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes", "dual_stack"};
+        GrayType **types = arena_allocate(checker->arena, 7 * sizeof(*types));
         types[0] = &TYPE_STRING;
         for (int i = 1; i < 6; i++) types[i] = &TYPE_I64;
-        register_struct(checker, "HttpServer", "HttpServer", names, types, 6);
+        types[6] = &TYPE_BOOL;
+        register_struct(checker, "HttpServer", "HttpServer", names, types, 7);
 
         const char **field_names = arena_allocate(checker->arena, sizeof(const char *) * 6);
         GrayType **field_types = arena_allocate(checker->arena, sizeof(GrayType *) * 6);

@@ -3,6 +3,7 @@
 // http.get(url, headers) returns (HttpResponse, Error).
 // Check err against nil; on success, read .status / .body / .headers.
 
+// For an IPv6 server, bracket the literal host, for example http://[::1]:8080/.
 import @http
 
 do main() {

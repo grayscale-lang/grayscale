@@ -10,6 +10,7 @@
 
 #include "http.h"
 #include "net.h"
+#include "../runtime/net_rt.h"
 #include <pthread.h>
 #include <ctype.h>
 #include <errno.h>
@@ -46,11 +47,6 @@ static const char *parse_url(const char *url_text, char *host, size_t host_size,
         return "invalid URL: expected http:// scheme";
     const char *cursor = url_text + 7;
 
-    if (*cursor == '[') {
-        *failure_code = GRAY_ERR_Unsupported;
-        return "IPv6 address literals are not supported";
-    }
-
     /* The authority ends at the first '/', '?' or '#'. */
     const char *authority_end = cursor + strcspn(cursor, "/?#");
 
@@ -58,14 +54,32 @@ static const char *parse_url(const char *url_text, char *host, size_t host_size,
         if (*scan_cursor == '@') return "invalid URL: userinfo is not supported";
     }
 
-    const char *colon = memchr(cursor, ':', (size_t)(authority_end - cursor));
-    const char *host_end = colon ? colon : authority_end;
+    bool ipv6 = *cursor == '[';
+    const char *colon = NULL, *host_end = authority_end;
+    if (ipv6) {
+        cursor++;
+        host_end = memchr(cursor, ']', (size_t)(authority_end - cursor));
+        if (!host_end) return "invalid URL: missing IPv6 closing bracket";
+        if (host_end + 1 < authority_end) {
+            colon = host_end + 1;
+            if (*colon != ':') return "invalid URL: unexpected text after IPv6 address";
+        }
+    } else {
+        if (strcspn(cursor, "[]") < (size_t)(authority_end - cursor)) return "invalid URL: misplaced bracket";
+        colon = memchr(cursor, ':', (size_t)(authority_end - cursor));
+        if (colon) host_end = colon;
+    }
     size_t host_length = (size_t)(host_end - cursor);
     if (host_length == 0) return "invalid URL: empty host";
     if (host_length >= host_size) return "invalid URL: host is too long";
     memcpy(host, cursor, host_length);
     host[host_length] = '\0';
 
+    if (ipv6) {
+        struct in6_addr address;
+        gray_net_startup();
+        if (inet_pton(AF_INET6, host, &address) != 1) return "invalid URL: malformed IPv6 literal";
+    }
     *port = GRAY_HTTP_DEFAULT_PORT;
     if (colon) {
         if (colon + 1 == authority_end) return "invalid URL: empty port";
@@ -614,8 +628,9 @@ static GrayHttpResponse request_response(GrayArena *arena, const char *method,
 
     /* The Host header carries the port unless it is the default one. */
     char host_header[GRAY_HTTP_HOST_BUFFER_SIZE + 8];
-    if (port == GRAY_HTTP_DEFAULT_PORT) snprintf(host_header, sizeof(host_header), "%s", host);
-    else snprintf(host_header, sizeof(host_header), "%s:%d", host, port);
+    bool ipv6 = strchr(host, ':') != NULL;
+    if (port == GRAY_HTTP_DEFAULT_PORT) snprintf(host_header, sizeof(host_header), ipv6 ? "[%s]" : "%s", host);
+    else snprintf(host_header, sizeof(host_header), ipv6 ? "[%s]:%d" : "%s:%d", host, port);
 
     /* Build headers — body is sent separately to avoid truncation */
     char header[GRAY_HTTP_HEADER_BUFFER_SIZE];

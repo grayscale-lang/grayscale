@@ -10,6 +10,7 @@
 
 static struct addrinfo entries[4];
 static struct sockaddr_in ips[4];
+static struct sockaddr_in6 loopback6;
 static int attempts, lookups;
 static bool refuse_all, stalled, drop_response;
 static int64_t elapsed;
@@ -19,7 +20,9 @@ static int fixture_lookup(const char *host, const char *service, const struct ad
     if (!strcmp(host, "127.0.0.1")) return getaddrinfo(host, service, hints, out);
     lookups++;
     if (!strcmp(host, "missing.test")) return EAI_NONAME;
-    assert(!strcmp(host, "multi.test") || !strcmp(host, "unsupported.test"));
+    bool mixed = !strcmp(host, "mixed.test");
+    assert(mixed || !strcmp(host, "multi.test") || !strcmp(host, "unsupported.test"));
+    assert(hints->ai_family == AF_UNSPEC);
     const unsigned int order[] = {2, 2, 1, 3};
     for (int i = 0; i < 4; i++) {
         ips[i].sin_family = AF_INET;
@@ -28,6 +31,15 @@ static int fixture_lookup(const char *host, const char *service, const struct ad
         entries[i].ai_addr = (struct sockaddr *)&ips[i];
         entries[i].ai_addrlen = sizeof(ips[i]);
         entries[i].ai_next = i < 3 ? &entries[i + 1] : NULL;
+    }
+    if (mixed) {
+        loopback6.sin6_family = AF_INET6;
+        inet_pton(AF_INET6, "::1", &loopback6.sin6_addr);
+        for (int i = 0; i < 2; i++) {
+            entries[i].ai_family = AF_INET6;
+            entries[i].ai_addr = (struct sockaddr *)&loopback6;
+            entries[i].ai_addrlen = sizeof(loopback6);
+        }
     }
     *out = entries;
     return 0;
@@ -40,7 +52,7 @@ static void fixture_free(struct addrinfo *list) {
 static int fixture_connect(int fd, const struct sockaddr *address, gray_socklen_t size) {
     const struct sockaddr_in *ip = (const struct sockaddr_in *)address;
     attempts++;
-    if (!stalled && !refuse_all && ip->sin_addr.s_addr == htonl(0x7f000001u))
+    if (!stalled && !refuse_all && address->sa_family == AF_INET && ip->sin_addr.s_addr == htonl(0x7f000001u))
         return connect(fd, address, size);
 #if GRAY_RUNTIME_WINDOWS
     WSASetLastError(stalled ? WSAEWOULDBLOCK : WSAECONNREFUSED);
@@ -65,15 +77,23 @@ static int fixture_wait(int fd, bool writing, int ms) {
     return 0;
 }
 
+/* Simulate an unavailable mode before bind, without opening a wildcard port. */
+static bool fixture_mode(int fd, bool dual_stack) {
+    if (dual_stack) return false;
+    return gray_sock_ipv6_mode(fd, false);
+}
+
 /* Substitute only in this test translation unit. */
 #define getaddrinfo fixture_lookup
 #define freeaddrinfo fixture_free
 #define connect fixture_connect
+#define gray_sock_ipv6_mode fixture_mode
 #define gray_sock_wait fixture_wait
 #define gray_runtime_uptime fixture_clock
 #include "../src/stdlib/net.c"
 #undef gray_runtime_uptime
 #undef gray_sock_wait
+#undef gray_sock_ipv6_mode
 #undef connect
 #undef freeaddrinfo
 #undef getaddrinfo
@@ -122,6 +142,20 @@ int main(void) {
     GraySocket listener = gray_net_listen(arena, 0, local);
     assert(listener.id);
     int64_t port = gray_member_Listener_port(listener);
+    GrayListenerConfig dual = {.host = gray_string_lit("::"), .backlog = 128, .dual_stack = true};
+    GrayResult_socket unsupported = gray_net_listen_config_result(arena, dual);
+    assert(!unsupported.v0.id && unsupported.v1 && unsupported.v1->code == GRAY_ERR_Unsupported);
+
+    GrayString mixed = gray_string_lit("mixed.test");
+    result = gray_net_resolve_all_result(arena, mixed);
+    assert(!result.v1 && result.v0.len == 3);
+    values = result.v0.data;
+    assert(gray_string_eq(values[0], gray_string_lit("::1")) && gray_string_eq(values[1], local));
+    GrayResult_socket fallback = gray_net_dial_result(arena, mixed, port);
+    assert(!fallback.v1 && gray_string_eq(gray_member_Socket_remote_host(fallback.v0), local));
+    gray_net_close(gray_net_accept(arena, listener));
+    gray_net_close(fallback.v0);
+    attempts = 0;
     lookups = 0;
     refuse_all = true;
     GrayResult_socket failed = gray_net_dial_result(arena, local, port);

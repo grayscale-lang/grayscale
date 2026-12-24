@@ -34,10 +34,14 @@ do main() {
         failures += 1
     }
 
-    mut _, ipv6_err = http.get("http://[::1]:1/", headers)
-    if ipv6_err == nil || ipv6_err.code != ErrorCode.Unsupported {
-        println("ipv6 literal not Unsupported")
-        failures += 1
+    malformed [string] = {
+        "http://::1:8080/", "http://[::1/", "http://[::1]extra/",
+        "http://[]/", "http://[127.0.0.1]/", "http://[1:::2]/",
+        "http://[::1]:/", "http://[::1]:65536/", "http://[::1]:80:81/"
+    }
+    for_each url in malformed {
+        mut _, err = http.get(url)
+        if err == nil || err.code != .InvalidInput { failures += 1 }
     }
 
     if failures > 0 {

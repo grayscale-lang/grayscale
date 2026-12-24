@@ -119,7 +119,7 @@ bool gray_member_HttpStream_is_open(GrayHttpStream stream);
  *@module http
  *@group Requests
  *@sig get_stream(url string, headers map[string:[string]] = {:}) -> (HttpStream, Error)
- *@desc Send a GET request and return after the final headers arrive. Response headers are limited to 1 MB. The body has no total byte limit. Always close the stream, even when stopping early.
+ *@desc Use brackets around IPv6 hosts. Send a GET request and return after the final headers arrive. Response headers are limited to 1 MB. The body has no total byte limit. Always close the stream, even when stopping early.
  *@example
  *   import @http
  *   fn download() {
@@ -192,7 +192,7 @@ typedef struct {
  *@module http
  *@group Requests
  *@sig get(url string, headers map[string:[string]] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)
- *@desc Sends an HTTP GET request to url with optional custom headers (omit headers to send none). A chunked body is decoded, and a malformed one returns a ParseFailure Error. Always use destructuring (`mut resp, err = ...` or `mut resp, _ = ...`) — single-variable assignment is a compile error. The limit counts headers and body framing. Exceeding it returns OutOfRange without a partial body. Set max_response_bytes to 0 for no explicit limit. Negative values return InvalidInput.
+ *@desc Enclose IPv6 literals in brackets, as in http://[::1]:8080/. Sends an HTTP GET request to url with optional custom headers (omit headers to send none). A chunked body is decoded, and a malformed one returns a ParseFailure Error. Always use destructuring (`mut resp, err = ...` or `mut resp, _ = ...`) — single-variable assignment is a compile error. The limit counts headers and body framing. Exceeding it returns OutOfRange without a partial body. Set max_response_bytes to 0 for no explicit limit. Negative values return InvalidInput.
  *@example
  *   import @http
  *   mut headers map[string:[string]] = {"Authorization": {"Bearer token"}}

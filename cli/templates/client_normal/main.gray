@@ -5,6 +5,7 @@
 //
 // Note: the http module does not support TLS. Use http:// URLs only.
 
+// For an IPv6 server, bracket the literal host, for example http://[::1]:8080/.
 import @http
 import @json
 

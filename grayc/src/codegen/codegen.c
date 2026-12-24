@@ -6153,7 +6153,7 @@ static AstNode *find_struct_declaration(CodeGen *codegen, const char *name) {
 
 /* Structs with visible fields that the compiler registers itself; the
  * typechecker registers the same fields in the same order. */
-#define COMPILER_STRUCT_MAX_FIELDS 6
+#define COMPILER_STRUCT_MAX_FIELDS 7
 typedef struct {
     const char *name;
     const char *field_names[COMPILER_STRUCT_MAX_FIELDS];
@@ -6167,9 +6167,9 @@ static const CompilerStruct compiler_structs[] = {
                  {"i64", "i64", "i64", "bool", "bool", "bool"}},
     {"HttpRequest", {"method", "path", "body", "query", "headers", "params"},
                     {"string", "string", "string", "map[string:string]", "map[string:[string]]", "map[string:string]"}},
-    {"HttpServer", {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"},
-                   {"string", "i64", "i64", "i64", "i64", "i64"}},
-    {"ListenerConfig", {"host", "port", "backlog", "reuse_address"}, {"string", "i64", "i64", "bool"}},
+    {"HttpServer", {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes", "dual_stack"},
+                   {"string", "i64", "i64", "i64", "i64", "i64", "bool"}},
+    {"ListenerConfig", {"host", "port", "backlog", "reuse_address", "dual_stack"}, {"string", "i64", "i64", "bool", "bool"}},
     {"SocketConfig", {"connect_timeout_ms", "read_timeout_ms", "write_timeout_ms", "keep_alive", "no_delay"},
                      {"i64", "i64", "i64", "bool", "bool"}},
     {"HttpClient", {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"},

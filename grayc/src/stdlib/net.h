@@ -76,7 +76,7 @@ typedef struct {
  *@module net
  *@group Client
  *@sig connect(host string, port i64, config SocketConfig = SocketConfig{}) -> (Socket, Error)
- *@desc Try distinct IPv4 addresses in resolver order until connected. A positive connect_timeout_ms covers DNS and all attempts, sharing remaining time among remaining addresses. Expiry returns Timeout. Opens a TCP connection to host on port, which must be 1 to 65535; any other port returns an InvalidInput Error. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
+ *@desc Try distinct IPv4 and IPv6 addresses in resolver order until connected. A positive connect_timeout_ms covers DNS and all attempts, sharing remaining time among remaining addresses. Expiry returns Timeout. Opens a TCP connection to host on port, which must be 1 to 65535; any other port returns an InvalidInput Error. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
  *@example
  *   import @net
  *   mut sock, err = net.connect("example.com", 80)
@@ -93,7 +93,8 @@ typedef struct {
  *@field port i64
  *@field backlog i64
  *@field reuse_address bool
- *@desc Listener settings default to host "0.0.0.0", port 0 (automatic), backlog 128 and reuse_address true. The system may cap the pending connection queue. Address reuse follows platform binding rules.
+ *@field dual_stack bool
+ *@desc IPv6 listeners default to IPv6 only. Set dual_stack to true with host "::" to accept IPv4 too. Listener settings default to host "0.0.0.0", port 0 (automatic), backlog 128 and reuse_address true. The system may cap the pending connection queue. Address reuse follows platform binding rules.
  *@example
  *   import @net
  *   mut config = ListenerConfig{host: "127.0.0.1", backlog: 512}
@@ -105,13 +106,14 @@ typedef struct {
     GrayString host;
     int64_t port, backlog;
     bool reuse_address;
+    bool dual_stack;
 } GrayListenerConfig;
 
 /*@man listen
  *@module net
  *@group Server
  *@sig listen(port i64, host string = "0.0.0.0") -> (Listener, Error)
- *@desc Opens a TCP listener on port, bound to host. host is an IPv4 address or a hostname, which binds its first IPv4 address, e.g. listen(8080, "localhost"); the default "0.0.0.0" binds all interfaces. A host that does not resolve, including an empty one, returns a NotFound Error. port must be 0 to 65535, where 0 picks a free port; any other port returns an InvalidInput Error. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
+ *@desc Opens a TCP listener on port, bound to host. host is an IPv4 address, an unbracketed IPv6 address or a hostname, which binds its first supported address, e.g. listen(8080, "localhost"); the default "0.0.0.0" binds all IPv4 interfaces. A host that does not resolve, including an empty one, returns a NotFound Error. port must be 0 to 65535, where 0 picks a free port; any other port returns an InvalidInput Error. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
  *@example
  *   import @net
  *   mut listener, err = net.listen(8080)
@@ -212,7 +214,7 @@ typedef struct {
  *@module net
  *@group DNS
  *@sig resolve(hostname string) -> (string, Error)
- *@desc Return the first IPv4 address in resolver order. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
+ *@desc Return the first supported IPv4 or IPv6 address in resolver order. Always use destructuring (`mut v, err = ...` or `mut v, _ = ...`) — single-variable assignment is a compile error.
  *@example
  *   import @net
  *   mut ip, err = net.resolve("localhost")
@@ -225,7 +227,7 @@ typedef struct {
  *@module net
  *@group DNS
  *@sig resolve_all(hostname string) -> ([string], Error)
- *@desc Return unique IPv4 addresses in resolver order. A direct IPv4 address returns one entry. No supported address returns NotFound.
+ *@desc Return unique IPv4 and IPv6 addresses in resolver order. A direct IP address returns one entry. No supported address returns NotFound.
  *@example
  *   import @net
  *   addresses, err = net.resolve_all("localhost")

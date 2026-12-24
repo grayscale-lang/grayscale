@@ -1012,6 +1012,7 @@
     X(gray_sock_connect_error) \
     X(gray_sock_interrupt) \
     X(gray_sock_io_error) \
+    X(gray_sock_ipv6_mode) \
     X(gray_sock_nonblocking) \
     X(gray_sock_prepare_listener) \
     X(gray_sock_set_errno) \

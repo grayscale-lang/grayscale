@@ -13242,7 +13242,7 @@ fn register_stdlib_structs(checker ^TypeChecker) {
     register_struct(checker, "SourceLocation", "SourceLocation", {"file", "line", "column"}, {pool^.type_string, pool^.type_i64, pool^.type_i64})
     headers = types.type_from_name(pool, "map[string:[string]]")
     if program_imports_module(checker, "net") {
-        register_struct(checker, "ListenerConfig", "ListenerConfig", {"host", "port", "backlog", "reuse_address"}, {pool^.type_string, pool^.type_i64, pool^.type_i64, pool^.type_bool})
+        register_struct(checker, "ListenerConfig", "ListenerConfig", {"host", "port", "backlog", "reuse_address", "dual_stack"}, {pool^.type_string, pool^.type_i64, pool^.type_i64, pool^.type_bool, pool^.type_bool})
         register_struct(checker, "SocketConfig", "SocketConfig", {"connect_timeout_ms", "read_timeout_ms", "write_timeout_ms", "keep_alive", "no_delay"}, {pool^.type_i64, pool^.type_i64, pool^.type_i64, pool^.type_bool, pool^.type_bool})
     }
     if program_imports_module(checker, "http") {
@@ -13253,7 +13253,7 @@ fn register_stdlib_structs(checker ^TypeChecker) {
         register_struct(checker, "HttpResponse", "HttpResponse", {"status", "body", "headers"}, {pool^.type_i64, pool^.type_string, headers})
     }
     if program_imports_module(checker, "server") {
-        register_struct(checker, "HttpServer", "HttpServer", {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes"}, {pool^.type_string, pool^.type_i64, pool^.type_i64, pool^.type_i64, pool^.type_i64, pool^.type_i64})
+        register_struct(checker, "HttpServer", "HttpServer", {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes", "dual_stack"}, {pool^.type_string, pool^.type_i64, pool^.type_i64, pool^.type_i64, pool^.type_i64, pool^.type_i64, pool^.type_bool})
         register_struct(checker, "HttpRequest", "HttpRequest", {"method", "path", "body", "query", "headers", "params"}, {pool^.type_string, pool^.type_string, pool^.type_string, types.type_from_name(pool, "map[string:string]"), headers, types.type_from_name(pool, "map[string:string]")})
     }
     if program_imports_module(checker, "uuid") {

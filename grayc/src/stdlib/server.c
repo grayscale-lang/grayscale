@@ -705,7 +705,9 @@ static void *handle_connection(void *argument) {
  * configuration and counter without sharing capacity with other servers. */
 static void serve_connections(GraySocket listener, GrayHttpServer app, GrayRouter *router) {
     int64_t active = 0;
-    printf("Grayscale server listening on %.*s:%d\n", app.host.len, app.host.data, (int)app.port);
+    bool ipv6 = memchr(app.host.data, ':', app.host.len) != NULL;
+    printf("Grayscale server listening on %s%.*s%s:%d\n", ipv6 ? "[" : "", app.host.len, app.host.data,
+           ipv6 ? "]" : "", (int)gray_member_Listener_port(listener));
     fflush(stdout);
     for (;;) {
         int fd = gray_net_detach(gray_net_accept(gray_default_arena, listener));
@@ -744,7 +746,9 @@ GrayError *gray_server_serve(GrayArena *arena, GrayHttpServer app, GrayRouter *r
         app.read_timeout_ms <= 0 || app.write_timeout_ms <= 0 ||
         app.max_connections <= 0 || app.max_request_bytes <= 0)
         return gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_lit("invalid HTTP server configuration"));
-    GrayResult_socket bound = gray_net_listen_result(arena, app.port, app.host);
+    GrayListenerConfig config = {.host = app.host, .port = app.port, .backlog = GRAY_NET_LISTEN_BACKLOG,
+                                 .reuse_address = true, .dual_stack = app.dual_stack};
+    GrayResult_socket bound = gray_net_listen_config_result(arena, config);
     if (bound.v1) return bound.v1;
     serve_connections(bound.v0, app, router);
     return NULL;

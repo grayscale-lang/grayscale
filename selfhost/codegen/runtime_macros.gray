@@ -1021,6 +1021,7 @@ fn runtime_macro_names() -> [string] {
         "gray_sock_connect_error",
         "gray_sock_interrupt",
         "gray_sock_io_error",
+        "gray_sock_ipv6_mode",
         "gray_sock_nonblocking",
         "gray_sock_prepare_listener",
         "gray_sock_set_errno",
