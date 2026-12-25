@@ -8,6 +8,7 @@
  *
  * Contributors:
  *  - @sjh9714
+ *  - @SomSamantray
  */
 
 #include "codegen.h"
@@ -1917,6 +1918,15 @@ static const char *wide_integer_prefix(const char *type_spelling) {
     if (strcmp(type_spelling, "i256") == 0) return "gray_i256";
     if (strcmp(type_spelling, "u256") == 0) return "gray_u256";
     if (strcmp(type_spelling, "u64") == 0) return "gray_u64";
+    return NULL;
+}
+
+/* Get the wide integer zero constant macro for a given type name (e.g., "i128" → "GRAY_I128_ZERO") */
+static const char *wide_integer_zero_macro(const char *type_spelling) {
+    if (strcmp(type_spelling, "i128") == 0) return "GRAY_I128_ZERO";
+    if (strcmp(type_spelling, "u128") == 0) return "GRAY_U128_ZERO";
+    if (strcmp(type_spelling, "i256") == 0) return "GRAY_I256_ZERO";
+    if (strcmp(type_spelling, "u256") == 0) return "GRAY_U256_ZERO";
     return NULL;
 }
 
@@ -4930,6 +4940,11 @@ static void emit_cast_expression(CodeGen *codegen, AstNode *node) {
         if (is_target_wide_integer || source_wide_integer) {
             if (is_target_wide_integer) {
                 emit_wide_integer_target_conversion(codegen, target, value, value_type, value_kind, source_wide_integer, node->token.line);
+            } else if (!is_target_wide_integer && source_wide_integer && strcmp(target, "bool") == 0) {
+                /* wide → bool: nonzero check across all limbs without narrowing */
+                emit_formatted(codegen, "%s_ne(", wide_integer_prefix(source_wide_integer));
+                emit_expression(codegen, value);
+                emit_formatted(codegen, ", %s)", wide_integer_zero_macro(source_wide_integer));
             } else if (!is_target_wide_integer && source_wide_integer &&
                        (strcmp(target, "f32") == 0 || strcmp(target, "f64") == 0)) {
                 /* wide → float: any wide value is representable as a float */
@@ -6982,19 +6997,22 @@ static bool emit_builtin_call(CodeGen *codegen, AstNode *node, const char *funct
             bool to_char = strcmp(function_name, "char") == 0;
             if (source_wide_integer) {
                 const char *source_prefix = wide_integer_prefix(source_wide_integer);
+                if (!to_char) {
+                    emit_formatted(codegen, "%s_ne(", source_prefix);
+                    emit_expression(codegen, c_string_argument);
+                    emit_formatted(codegen, ", %s)", wide_integer_zero_macro(source_wide_integer));
+                    return true;
+                }
                 bool is_source_unsigned = (strcmp(source_wide_integer, "u128") == 0 || strcmp(source_wide_integer, "u256") == 0);
                 const char *to_suffix = is_source_unsigned ? "u64" : "i64";
-                if (to_char)
-                    emit_formatted(codegen, "((%s)%s(", cast_type,
-                                   is_source_unsigned ? "gray_ucast_check_u64" : "gray_ucast_check");
+                emit_formatted(codegen, "((%s)%s(", cast_type,
+                               is_source_unsigned ? "gray_ucast_check_u64" : "gray_ucast_check");
                 emit_formatted(codegen, "((%s)%s_to_%s(", cast_type, source_prefix, to_suffix);
                 emit_expression(codegen, c_string_argument);
                 emit_formatted(codegen, ", \"%s\", %d))", codegen_file_literal(codegen), node->token.line);
-                if (to_char) {
-                    emit(codegen, ", ");
-                    emit_sized_bounds_arguments(codegen, NULL, CHAR_CODEPOINT_MAX, true, "char", node->token.line);
-                    emit(codegen, "))");
-                }
+                emit(codegen, ", ");
+                emit_sized_bounds_arguments(codegen, NULL, CHAR_CODEPOINT_MAX, true, "char", node->token.line);
+                emit(codegen, "))");
                 return true;
             }
             GrayType *c_argument_type = codegen_type_of(codegen, c_string_argument);

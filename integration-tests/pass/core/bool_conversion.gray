@@ -68,6 +68,66 @@ do main() {
         failed += 1
     }
 
+    // Test 7: i128 zero, small nonzero, negative, and >64-bit values (low 64 bits zero)
+    mut i128_zero i128 = 0
+    mut i128_one i128 = 1
+    mut i128_neg i128 = -18446744073709551616
+    mut i128_wide i128 = 18446744073709551616
+    if bool(i128_zero) == false && cast(i128_zero, bool) == false &&
+       bool(i128_one) == true && cast(i128_one, bool) == true &&
+       bool(i128_neg) == true && cast(i128_neg, bool) == true &&
+       bool(i128_wide) == true && cast(i128_wide, bool) == true {
+        println("  [PASS] i128 bool() and cast(_, bool)")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] i128 bool() / cast(_, bool)")
+        failed += 1
+    }
+
+    // Test 8: u128 zero, small nonzero, and >64-bit value (low 64 bits zero)
+    mut u128_zero u128 = 0
+    mut u128_one u128 = 1
+    mut u128_wide u128 = 18446744073709551616
+    if bool(u128_zero) == false && cast(u128_zero, bool) == false &&
+       bool(u128_one) == true && cast(u128_one, bool) == true &&
+       bool(u128_wide) == true && cast(u128_wide, bool) == true {
+        println("  [PASS] u128 bool() and cast(_, bool)")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] u128 bool() / cast(_, bool)")
+        failed += 1
+    }
+
+    // Test 9: i256 zero, small nonzero, negative, and >128-bit value (low 128 bits zero)
+    mut i256_zero i256 = 0
+    mut i256_one i256 = 1
+    mut i256_neg i256 = -340282366920938463463374607431768211456
+    mut i256_wide i256 = 340282366920938463463374607431768211456
+    if bool(i256_zero) == false && cast(i256_zero, bool) == false &&
+       bool(i256_one) == true && cast(i256_one, bool) == true &&
+       bool(i256_neg) == true && cast(i256_neg, bool) == true &&
+       bool(i256_wide) == true && cast(i256_wide, bool) == true {
+        println("  [PASS] i256 bool() and cast(_, bool)")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] i256 bool() / cast(_, bool)")
+        failed += 1
+    }
+
+    // Test 10: u256 zero, small nonzero, and >128-bit value (low 128 bits zero)
+    mut u256_zero u256 = 0
+    mut u256_one u256 = 1
+    mut u256_wide u256 = 340282366920938463463374607431768211456
+    if bool(u256_zero) == false && cast(u256_zero, bool) == false &&
+       bool(u256_one) == true && cast(u256_one, bool) == true &&
+       bool(u256_wide) == true && cast(u256_wide, bool) == true {
+        println("  [PASS] u256 bool() and cast(_, bool)")
+        passed += 1
+    } otherwise {
+        println("  [FAIL] u256 bool() / cast(_, bool)")
+        failed += 1
+    }
+
     println("Results: ${passed} passed, ${failed} failed")
     if failed > 0 {
         println("SOME TESTS FAILED")
