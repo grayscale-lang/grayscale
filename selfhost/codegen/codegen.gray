@@ -7,6 +7,9 @@
  * GitHub: @SchoolyB
  * Copyright (c) 2026-Present Marshall A Burns
  * Licensed under the MIT License. See LICENSE for details.
+ *
+ * Contributors:
+ *  - @SomSamantray
  */
 
 import @strings, @arrays, @fmt, @maps, @io, @strconv, @path
@@ -271,6 +274,15 @@ fn emit_line(generator ^CodeGen, text string) {
 // The runtime prefix of a wide integer type ("gray_i128"), or "" for any other type.
 fn wide_prefix(type_name string) -> string {
     if type_name == "i128" || type_name == "u128" || type_name == "i256" || type_name == "u256" { return "gray_${type_name}" }
+    return ""
+}
+
+// The runtime zero constant macro of a wide integer type ("GRAY_I128_ZERO"), or "" for any other type.
+fn wide_zero_macro(type_name string) -> string {
+    if type_name == "i128" { return "GRAY_I128_ZERO" }
+    if type_name == "u128" { return "GRAY_U128_ZERO" }
+    if type_name == "i256" { return "GRAY_I256_ZERO" }
+    if type_name == "u256" { return "GRAY_U256_ZERO" }
     return ""
 }
 
@@ -1276,7 +1288,10 @@ fn gen_to_string(generator ^CodeGen, source string, source_node ^ast.AstNode) ->
 fn gen_conversion(generator ^CodeGen, node ^ast.AstNode, target string, source_node ^ast.AstNode) -> string {
     source = expr_type(generator, source_node)
     if target == "string" { return gen_to_string(generator, source, source_node) }
-    if target == "bool" { return "((bool)(${gen_expr(generator, source_node)}))" }
+    if target == "bool" {
+        if is_wide_name(source) { return "${wide_prefix(source)}_ne(${gen_expr(generator, source_node)}, ${wide_zero_macro(source)})" }
+        return "((bool)(${gen_expr(generator, source_node)}))"
+    }
     if is_wide_name(target) {
         huge = wide_literal_text(source_node)
         if huge != "" { return "${wide_literal_c(target, huge)}" }
