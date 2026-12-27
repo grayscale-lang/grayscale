@@ -5611,38 +5611,11 @@ static AstNode *unwrap_reference_argument(AstNode *argument) {
 
 /* The print builtin suffix for `arg`; for "_floating_point", `*float_bits` is set to
  * the bit size the value prints at. */
-static const char *resolve_print_suffix(CodeGen *codegen, AstNode *argument, int *floating_point_bits) {
+static const char *resolve_print_suffix(CodeGen *codegen, AstNode *argument, GrayType *type, int *floating_point_bits) {
     *floating_point_bits = 64;
     /* addr() calls always print in hex format */
     if (argument->kind == NODE_CALL_EXPRESSION && argument->data.call.function->kind == NODE_LABEL &&
         strcmp(argument->data.call.function->data.label.value, "addr") == 0) return "_addr";
-    /* During monomorphisation the type table retains the type from the main
-     * pass. If the argument is a label that names a parameter typed by a type
-     * parameter, use what it is bound to instead so each instantiation gets
-     * the correct print variant. */
-    if (codegen->generics.count > 0 && argument->kind == NODE_LABEL && codegen->current_function) {
-        const char *label = argument->data.label.value;
-        for (int i = 0; i < codegen->current_function->data.function_declaration.parameter_count; i++) {
-            Parameter *parameter = &codegen->current_function->data.function_declaration.parameters[i];
-            if (parameter->is_type_parameter || !parameter->type_name || strcmp(parameter->name, label) != 0) continue;
-            const char *effective = codegen_effective_type_string(codegen, parameter->type_name);
-            if (effective == parameter->type_name) break;
-            GrayType *bound_type = type_from_name(effective);
-            switch (bound_type->kind) {
-            case TYPE_KIND_STRING:  return "_str";
-            case TYPE_KIND_FLOATING_POINT:
-                *floating_point_bits = floating_point_bit_size(bound_type->name);
-                return "_floating_point";
-            case TYPE_KIND_BOOL:    return "_bool";
-            case TYPE_KIND_CHAR:    return "_char";
-            case TYPE_KIND_UNSIGNED_INTEGER:    return "_u64";
-            case TYPE_KIND_POINTER: return "_addr";
-            default:         return "_i64";
-            }
-        }
-    }
-    GrayType *type = codegen_type_of(codegen, argument);
-    if (type && type->kind == TYPE_KIND_UNKNOWN) type = codegen_effective_type(codegen, type);
     if (type && type->kind != TYPE_KIND_UNKNOWN) {
         switch (type->kind) {
         case TYPE_KIND_STRING:  return "_str";
@@ -6550,7 +6523,7 @@ static bool emit_composite_print(CodeGen *codegen, AstNode *node,
     if (node->data.call.argument_count < 1) return false;
 
     AstNode *argument = unwrap_reference_argument(node->data.call.arguments[0]);
-    GrayType *type = codegen_type_of(codegen, argument);
+    GrayType *type = codegen_effective_type(codegen, codegen_type_of(codegen, argument));
     if (!type) return false;
     if (type->kind != TYPE_KIND_STRUCT && type->kind != TYPE_KIND_ARRAY &&
         type->kind != TYPE_KIND_MAP && type->kind != TYPE_KIND_POINTER &&
@@ -6602,7 +6575,7 @@ static bool emit_composite_print(CodeGen *codegen, AstNode *node,
  * `variant` is the C builtin name fragment (e.g. "println", "eprint"). */
 static void emit_print_variant(CodeGen *codegen, AstNode *node, const char *variant) {
     AstNode *argument = unwrap_reference_argument(node->data.call.arguments[0]);
-    GrayType *argument_type = codegen_type_of(codegen, argument);
+    GrayType *argument_type = codegen_effective_type(codegen, codegen_type_of(codegen, argument));
     if (argument_type && argument_type->kind == TYPE_KIND_NIL) {
         emit_formatted(codegen, "gray_builtin_%s_str(gray_string_lit(\"nil\"))", variant);
     } else if (argument_type && argument_type->kind == TYPE_KIND_ENUM &&
@@ -6618,7 +6591,7 @@ static void emit_print_variant(CodeGen *codegen, AstNode *node, const char *vari
             emit(codegen, "))");
         } else {
             int floating_point_bits;
-            const char *suffix = resolve_print_suffix(codegen, argument, &floating_point_bits);
+            const char *suffix = resolve_print_suffix(codegen, argument, argument_type, &floating_point_bits);
             emit_formatted(codegen, "gray_builtin_%s%s(", variant, suffix);
             emit_expression(codegen, argument);
             if (strcmp(suffix, "_floating_point") == 0) emit_formatted(codegen, ", %d", floating_point_bits);
