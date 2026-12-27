@@ -1296,6 +1296,15 @@ fn gen_conversion(generator ^CodeGen, node ^ast.AstNode, target string, source_n
     if is_wide_name(source) {
         prefix = wide_prefix(source)
         if is_float_name(target) { return "(${ctype(generator, target)})${prefix}_to_f64(${value})" }
+        if target == "char" {
+            mut check = "gray_ucast_check"
+            mut extraction = "i64"
+            if strings.starts_with(source, "u") {
+                check = "gray_ucast_check_u64"
+                extraction = "u64"
+            }
+            return "((int32_t)${check}(${prefix}_to_${extraction}(${value}, ${location_args(generator, node)}), ${array_cast_bounds(target, generator^.file_literal, node^.tok.line)}))"
+        }
         narrow_minimum, narrow_maximum = sized_bounds(target)
         if narrow_maximum != "" {
             if is_unsigned_int_name(target) { return "(${ctype(generator, target)})gray_ucast_check_u64(${prefix}_to_u64(${value}, ${location_args(generator, node)}), ${cast_bounds_arguments(generator, narrow_minimum, narrow_maximum, true, target, node^.tok.line)})" }

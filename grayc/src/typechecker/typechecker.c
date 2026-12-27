@@ -6777,6 +6777,22 @@ static bool literal_integer_value(AstNode *node, LiteralValue *result) {
            literal_fold(node, result) && !result->is_too_large;
 }
 
+/* A wide integer constructor preserves its integer literal at full width. */
+static void check_char_constant(TypeChecker *checker, AstNode *node, AstNode *value) {
+    if (value->kind == NODE_CALL_EXPRESSION && value->data.call.argument_count == 1 &&
+        value->data.call.function->kind == NODE_LABEL &&
+        is_wide_integer_type_name(value->data.call.function->data.label.value))
+        value = value->data.call.arguments[0];
+    else if (value->kind == NODE_CAST_EXPRESSION && is_wide_integer_type_name(value->data.cast.target_type))
+        value = value->data.cast.value;
+    LiteralValue folded;
+    if (!constant_fold(checker, value, &folded) || folded.is_decimal || folded.is_too_large) return;
+    int64_t codepoint;
+    if (!literal_value_as_i64(&folded, &codepoint) || codepoint < 0 || codepoint > 0x10FFFF ||
+        (codepoint >= 0xD800 && codepoint <= 0xDFFF))
+        NODE_ERROR_FORMATTED(checker, node, "E7014", literal_text(checker, &folded));
+}
+
 /* The value of a constant integer literal expression that fits in i64. */
 static bool literal_i64_value(AstNode *node, int64_t *result) {
     LiteralValue value;
@@ -10719,15 +10735,11 @@ static GrayType *resolve_builtin_call(TypeChecker *checker, AstNode *node, const
             result = &TYPE_CHAR;
             return result;
         }
-        /* E7014: char() with a constant outside U+0000–U+10FFFF */
-        int64_t literal_value;
-        if (literal_i64_value(node->data.call.arguments[0], &literal_value) && (literal_value < 0 || literal_value > 0x10FFFF || (literal_value >= 0xD800 && literal_value <= 0xDFFF))) {
-            NODE_ERROR_FORMATTED(checker, node, "E7014", (long long)literal_value);
-        }
         /* E5026: char() converts an integer codepoint; reject any non-integer
          * argument (a length-1 string still reaches codegen otherwise and
          * emits (int32_t)(GrayString), which cc rejects). */
         GrayType *char_argument_type = resolve_expression(checker, node->data.call.arguments[0]);
+        check_char_constant(checker, node, node->data.call.arguments[0]);
         if (!is_integer_kind(char_argument_type->kind) && char_argument_type->kind != TYPE_KIND_CHAR) {
             typechecker_error_argument_type(checker, node, 1, "char", "an integer codepoint", type_name(char_argument_type));
         }
@@ -14260,6 +14272,8 @@ static GrayType *resolve_expression_inner(TypeChecker *checker, AstNode *node) {
         if (!destination_type && is_enum_name(checker, target))
             destination_type = type_enum(target);
         if (!source_type) source_type = check_expression_as(checker, node->data.cast.value, destination_type);
+        if (destination_type && destination_type->kind == TYPE_KIND_CHAR)
+            check_char_constant(checker, node, node->data.cast.value);
         /* E3167: cast() cannot reinterpret one pointer type as another. A
          * pointer cast bypasses every lifetime and type guarantee the pointer
          * checker relies on; there is no safe form of it in the language. */

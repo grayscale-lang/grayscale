@@ -1,0 +1,4 @@
+fn main() {
+    const n u128 = 4294967361
+    println(cast(n, char))
+}

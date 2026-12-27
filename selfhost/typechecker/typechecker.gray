@@ -3228,6 +3228,7 @@ fn resolve_cast_expr(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayType
 
     if src_t == nil { src_t = check_expression_as(checker, node^.cast_data^.value, dst_t) }
 
+    if dst_t^.kind == types.TypeKind.CHAR { check_char_constant(checker, node, node^.cast_data^.value) }
     if src_t^.kind == types.TypeKind.POINTER && dst_t^.kind == types.TypeKind.POINTER {
         message = fmt.sprintf("cast() cannot reinterpret pointer types ('%s' to '%s'); pointer casts are not supported", {shown_type(checker, src_t), written_target})
         add_diagnostic(checker, "E3167", message, node^.tok.file, node^.tok.line, node^.tok.col)
@@ -4895,12 +4896,21 @@ fn is_scalar_argument_builtin(name string) -> bool {
            name == "sleep_s" || name == "sleep_ms" || name == "sleep_ns"
 }
 
-// True for an integer literal expression: a number, a sign, or arithmetic on those.
-fn is_integer_literal_expression(node ^ast.AstNode) -> bool {
-    if node^.kind == ast.NodeKind.INT_VALUE { return true }
-    if node^.kind == ast.NodeKind.PREFIX_EXPR { return is_integer_literal_expression(node^.prefix^.right) }
-    if node^.kind == ast.NodeKind.INFIX_EXPR { return is_integer_literal_expression(node^.infix^.left) && is_integer_literal_expression(node^.infix^.right) }
-    return false
+// A wide integer constructor preserves its integer literal at full width.
+fn check_char_constant(checker ^TypeChecker, node ^ast.AstNode, argument ^ast.AstNode) {
+    mut operand = argument
+    if argument^.kind == ast.NodeKind.CALL_EXPR && len(argument^.call^.args) == 1 &&
+       argument^.call^.function^.kind == ast.NodeKind.LABEL && types.is_bigint_type(argument^.call^.function^.label^.value) {
+        operand = argument^.call^.args[0]
+    } or argument^.kind == ast.NodeKind.CAST_EXPR && types.is_bigint_type(argument^.cast_data^.target_type) {
+        operand = argument^.cast_data^.value
+    }
+    folded, is_constant = fold_constant(checker, operand)
+    if !is_constant || folded.is_decimal || folded.is_too_large { return }
+    value, fits = folding.literal_value_as_i64(folded)
+    if !fits || value < 0 || value > MAX_CODEPOINT || (value >= SURROGATE_MIN && value <= SURROGATE_MAX) {
+        add_diagnostic(checker, "E7014", error_registry.registry_message_formatted("E7014", {folding.literal_text(folded)}), node^.tok.file, node^.tok.line, node^.tok.col)
+    }
 }
 
 // Reports an error unless argument `index` (1-based) of `callee` has the kind `want`:
@@ -4974,12 +4984,7 @@ fn resolve_scalar_argument_builtin(checker ^TypeChecker, node ^ast.AstNode, name
     if count == 0 { return result }
 
     if name == "char" {
-        if is_integer_literal_expression(arguments[0]) {
-            value, folded, _ = fold_const_integer(checker, arguments[0])
-            if folded && (value < 0 || value > MAX_CODEPOINT || (value >= SURROGATE_MIN && value <= SURROGATE_MAX)) {
-                add_diagnostic(checker, "E7014", error_registry.registry_message_formatted("E7014", {"${value}"}), node^.tok.file, node^.tok.line, node^.tok.col)
-            }
-        }
+        check_char_constant(checker, node, arguments[0])
         argument_type = resolve_expression(checker, arguments[0])
         reject_multi_return_in_single_position(checker, arguments[0])
         if !is_int_kind(argument_type^.kind) && argument_type^.kind != types.TypeKind.CHAR {

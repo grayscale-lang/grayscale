@@ -1,0 +1,4 @@
+fn main() {
+    const n i128 = -4294967231
+    println(char(n))
+}

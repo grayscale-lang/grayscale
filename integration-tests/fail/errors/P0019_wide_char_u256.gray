@@ -1,0 +1,4 @@
+fn main() {
+    mut n u256 = 1114112
+    println(cast(n, char))
+}

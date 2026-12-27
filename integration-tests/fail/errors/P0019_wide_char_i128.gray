@@ -1,0 +1,4 @@
+fn main() {
+    mut n i128 = -4294967231
+    println(char(n))
+}

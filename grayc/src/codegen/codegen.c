@@ -4805,6 +4805,18 @@ static void emit_wide_integer_target_conversion(CodeGen *codegen, const char *ta
     }
 }
 
+/* Check the extracted integer before narrowing it to the C char representation. */
+static void emit_wide_char(CodeGen *codegen, AstNode *value, const char *source, int line) {
+    bool is_unsigned = source[0] == 'u';
+    emit_formatted(codegen, "((int32_t)%s(%s_to_%s(",
+                   is_unsigned ? "gray_ucast_check_u64" : "gray_ucast_check",
+                   wide_integer_prefix(source), is_unsigned ? "u64" : "i64");
+    emit_expression(codegen, value);
+    emit_formatted(codegen, ", \"%s\", %d), ", codegen_file_literal(codegen), line);
+    emit_sized_bounds_arguments(codegen, NULL, CHAR_CODEPOINT_MAX, true, "char", line);
+    emit(codegen, "))");
+}
+
 static void emit_cast_expression(CodeGen *codegen, AstNode *node) {
     /* cast(value, type); dispatch to conversion functions for non-trivial casts */
     const char *target = resolve_type_alias_codegen(codegen,
@@ -5021,6 +5033,8 @@ static void emit_cast_expression(CodeGen *codegen, AstNode *node) {
         if (is_target_wide_integer || source_wide_integer) {
             if (is_target_wide_integer) {
                 emit_wide_integer_target_conversion(codegen, target, value, value_type, value_kind, source_wide_integer, node->token.line);
+            } else if (strcmp(target, "char") == 0) {
+                emit_wide_char(codegen, value, source_wide_integer, node->token.line);
             } else if (!is_target_wide_integer && source_wide_integer &&
                        (strcmp(target, "f32") == 0 || strcmp(target, "f64") == 0)) {
                 /* wide → float: any wide value is representable as a float */
@@ -7047,23 +7061,16 @@ static bool emit_builtin_call(CodeGen *codegen, AstNode *node, const char *funct
         else if (strcmp(function_name, "bool") == 0) cast_type = "bool";
         if (cast_type) {
             AstNode *c_string_argument = node->data.call.arguments[0];
-            /* Bigint→scalar: e.g., char(x128) → gray_i128_to_i64(x128) */
             const char *source_wide_integer = resolve_wide_integer_type(codegen, c_string_argument);
             bool to_char = strcmp(function_name, "char") == 0;
             if (source_wide_integer) {
-                const char *source_prefix = wide_integer_prefix(source_wide_integer);
-                bool is_source_unsigned = (strcmp(source_wide_integer, "u128") == 0 || strcmp(source_wide_integer, "u256") == 0);
-                const char *to_suffix = is_source_unsigned ? "u64" : "i64";
-                if (to_char)
-                    emit_formatted(codegen, "((%s)%s(", cast_type,
-                                   is_source_unsigned ? "gray_ucast_check_u64" : "gray_ucast_check");
-                emit_formatted(codegen, "((%s)%s_to_%s(", cast_type, source_prefix, to_suffix);
-                emit_expression(codegen, c_string_argument);
-                emit_formatted(codegen, ", \"%s\", %d))", codegen_file_literal(codegen), node->token.line);
                 if (to_char) {
-                    emit(codegen, ", ");
-                    emit_sized_bounds_arguments(codegen, NULL, CHAR_CODEPOINT_MAX, true, "char", node->token.line);
-                    emit(codegen, "))");
+                    emit_wide_char(codegen, c_string_argument, source_wide_integer, node->token.line);
+                } else {
+                    emit_formatted(codegen, "((bool)%s_to_%s(", wide_integer_prefix(source_wide_integer),
+                                   source_wide_integer[0] == 'u' ? "u64" : "i64");
+                    emit_expression(codegen, c_string_argument);
+                    emit_formatted(codegen, ", \"%s\", %d))", codegen_file_literal(codegen), node->token.line);
                 }
                 return true;
             }
