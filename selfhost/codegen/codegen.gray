@@ -1114,7 +1114,7 @@ fn gen_array_cast(generator ^CodeGen, node ^ast.AstNode) -> string {
             conversion = "(${target_c})${source_prefix}_to_f64(_cv${id})"
         } or target_element == "u64" || target_element == "i64" {
             conversion = "(${target_c})${source_prefix}_to_${target_element}(_cv${id}, \"${generator^.file_literal}\", ${node^.tok.line})"
-        } or is_unsigned_int_name(target_element) {
+        } or target_element == "char" || is_unsigned_int_name(target_element) {
             conversion = "(${target_c})gray_ucast_check_u64(${source_prefix}_to_u64(_cv${id}, \"${generator^.file_literal}\", ${node^.tok.line}), ${array_cast_bounds(target_element, generator^.file_literal, node^.tok.line)})"
         } otherwise {
             conversion = "(${target_c})gray_cast_check(${source_prefix}_to_i64(_cv${id}, \"${generator^.file_literal}\", ${node^.tok.line}), ${array_cast_bounds(target_element, generator^.file_literal, node^.tok.line)})"
@@ -6988,6 +6988,7 @@ fn array_cast_bounds(type_name string, file string, line i64) -> string {
         is "i8" { return "-128, 127, \"i8\", \"${file}\", ${line}" }
         is "i16" { return "-32768, 32767, \"i16\", \"${file}\", ${line}" }
         is "i32" { return "-2147483648LL, 2147483647, \"i32\", \"${file}\", ${line}" }
+        is "char" { return "1114111, \"char\", \"${file}\", ${line}" }
         is "u8" { return "255, \"u8\", \"${file}\", ${line}" }
         is "u16" { return "65535, \"u16\", \"${file}\", ${line}" }
         is "u32" { return "4294967295ULL, \"u32\", \"${file}\", ${line}" }

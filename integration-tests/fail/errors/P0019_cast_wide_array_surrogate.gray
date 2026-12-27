@@ -1,0 +1,5 @@
+// expect-contains: is a surrogate
+fn main() {
+    mut codes [i128] = {65, 55296}
+    println(cast(codes, [char]))
+}
