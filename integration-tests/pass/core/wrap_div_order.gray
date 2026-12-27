@@ -1,0 +1,39 @@
+mut calls i64 = 0
+
+fn next() -> i64 {
+    calls += 1
+    return calls
+}
+
+unsafe fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    calls = 0
+    if wrap_div(cast(next(), i8), cast(next(), i8)) == 0 && calls == 2 { passed += 1 } otherwise { failed += 1 }
+    calls = 0
+    if wrap_div(cast(next(), i16), cast(next(), i16)) == 0 && calls == 2 { passed += 1 } otherwise { failed += 1 }
+    calls = 0
+    if wrap_div(cast(next(), i32), cast(next(), i32)) == 0 && calls == 2 { passed += 1 } otherwise { failed += 1 }
+    calls = 0
+    if wrap_div(next(), next()) == 0 && calls == 2 { passed += 1 } otherwise { failed += 1 }
+    calls = 0
+    if wrap_div(cast(next(), u8), cast(next(), u8)) == 0 && calls == 2 { passed += 1 } otherwise { failed += 1 }
+    calls = 0
+    if wrap_div(cast(next(), u16), cast(next(), u16)) == 0 && calls == 2 { passed += 1 } otherwise { failed += 1 }
+    calls = 0
+    if wrap_div(cast(next(), u32), cast(next(), u32)) == 0 && calls == 2 { passed += 1 } otherwise { failed += 1 }
+    calls = 0
+    if wrap_div(cast(next(), u64), cast(next(), u64)) == 0 && calls == 2 { passed += 1 } otherwise { failed += 1 }
+    calls = 0
+    if wrap_div(cast(next(), i128), cast(next(), i128)) == 0 && calls == 2 { passed += 1 } otherwise { failed += 1 }
+    calls = 0
+    if wrap_div(cast(next(), u128), cast(next(), u128)) == 0 && calls == 2 { passed += 1 } otherwise { failed += 1 }
+    calls = 0
+    if wrap_div(cast(next(), i256), cast(next(), i256)) == 0 && calls == 2 { passed += 1 } otherwise { failed += 1 }
+    calls = 0
+    if wrap_div(cast(next(), u256), cast(next(), u256)) == 0 && calls == 2 { passed += 1 } otherwise { failed += 1 }
+    calls = -1
+    if wrap_div(next(), next()) == 0 && calls == 1 { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

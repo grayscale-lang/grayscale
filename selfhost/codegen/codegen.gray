@@ -3547,9 +3547,12 @@ fn gen_wrapping_call(generator ^CodeGen, node ^ast.AstNode, name string) -> stri
     if is_wide_name(operation_type) {
         mut wide_operation = operation
         if operation == "mult" { wide_operation = "mul" }
-        mut location = ""
-        if is_division { location = ", \"${generator^.file_literal}\", ${node^.tok.line}" }
-        return "${wide_prefix(operation_type)}_${wide_operation}(${gen_coerced(generator, operation_type, left)}, ${gen_coerced(generator, operation_type, right)}${location})"
+        numerator = gen_coerced(generator, operation_type, left)
+        denominator = gen_coerced(generator, operation_type, right)
+        if is_division {
+            return "({ __auto_type _wn = ${numerator}; __auto_type _wd = ${denominator}; ${wide_prefix(operation_type)}_div(_wn, _wd, \"${generator^.file_literal}\", ${node^.tok.line}); })"
+        }
+        return "${wide_prefix(operation_type)}_${wide_operation}(${numerator}, ${denominator})"
     }
     width = integer_bit_width(operation_type)
     c_name = ctype(generator, operation_type)
@@ -3560,7 +3563,7 @@ fn gen_wrapping_call(generator ^CodeGen, node ^ast.AstNode, name string) -> stri
     }
     mut tail = "(${c_name})(_wn / _wd)"
     if is_signed_int_name(operation_type) { tail = "_wd == -1 ? (${c_name})(uint${width}_t)(0 - (uint64_t)(uint${width}_t)_wn) : (${c_name})(_wn / _wd)" }
-    return "({ ${c_name} _wd = (${gen_expr(generator, right)}); if (!_wd) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0078\", \"division by zero\"); } ${c_name} _wn = (${gen_expr(generator, left)}); ${tail}; })"
+    return "({ ${c_name} _wn = (${gen_expr(generator, left)}); ${c_name} _wd = (${gen_expr(generator, right)}); if (!_wd) { gray_panic_code_at(\"${generator^.file_literal}\", ${node^.tok.line}, \"P0078\", \"division by zero\"); } ${tail}; })"
 }
 
 // The name function_name() reports for the declared function `name`: `Type.func`

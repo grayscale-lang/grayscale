@@ -1,0 +1,11 @@
+// expect-contains: division by zero
+mut calls i64 = -2
+
+fn next() -> i64 {
+    calls += 1
+    return calls
+}
+
+unsafe fn main() {
+    println(wrap_div(next(), next()))
+}

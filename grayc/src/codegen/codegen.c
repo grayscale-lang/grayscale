@@ -3625,12 +3625,11 @@ static bool emit_wrapping_call(CodeGen *codegen, AstNode *node, const char *func
     AstNode *left = node->data.call.arguments[0];
     AstNode *right = node->data.call.arguments[1];
     bool is_division = strcmp(operation, "div") == 0;
-    if (is_wide_integer_type_name(type->name)) {
+    if (!is_division && is_wide_integer_type_name(type->name)) {
         emit_formatted(codegen, "%s_%s(", wide_integer_prefix(type->name), strcmp(operation, "mult") == 0 ? "mul" : operation);
         emit_arithmetic_operand(codegen, left, NULL, type);
         emit(codegen, ", ");
         emit_arithmetic_operand(codegen, right, NULL, type);
-        if (is_division) emit_formatted(codegen, ", \"%s\", %d", codegen_file_literal(codegen), node->token.line);
         emit(codegen, ")");
         return true;
     }
@@ -3644,14 +3643,21 @@ static bool emit_wrapping_call(CodeGen *codegen, AstNode *node, const char *func
         emit(codegen, "))");
         return true;
     }
-    emit_formatted(codegen, "({ %s _wd = ", c_type);
-    emit_arithmetic_operand(codegen, right, NULL, type);
-    emit_formatted(codegen, "; if (!_wd) { %s; } %s _wn = ", panic_call(codegen, node, "P0078", ""), c_type);
+    /* Sequence both operands before checking the divisor or calling a wide helper. */
+    emit_formatted(codegen, "({ %s _wn = ", c_type);
     emit_arithmetic_operand(codegen, left, NULL, type);
+    emit_formatted(codegen, "; %s _wd = ", c_type);
+    emit_arithmetic_operand(codegen, right, NULL, type);
+    if (is_wide_integer_type_name(type->name)) {
+        emit_formatted(codegen, "; %s_div(_wn, _wd, \"%s\", %d); })",
+                       wide_integer_prefix(type->name), codegen_file_literal(codegen), node->token.line);
+        return true;
+    }
+    emit_formatted(codegen, "; if (!_wd) { %s; } ", panic_call(codegen, node, "P0078", ""));
     if (type->kind == TYPE_KIND_SIGNED_INTEGER)
-        emit_formatted(codegen, "; _wd == -1 ? (%s)(uint%d_t)(0 - (uint64_t)(uint%d_t)_wn) : (%s)(_wn / _wd); })", c_type, width, width, c_type);
+        emit_formatted(codegen, "_wd == -1 ? (%s)(uint%d_t)(0 - (uint64_t)(uint%d_t)_wn) : (%s)(_wn / _wd); })", c_type, width, width, c_type);
     else
-        emit_formatted(codegen, "; (%s)(_wn / _wd); })", c_type);
+        emit_formatted(codegen, "(%s)(_wn / _wd); })", c_type);
     return true;
 }
 
