@@ -6659,7 +6659,7 @@ static bool emit_builtin_call(CodeGen *codegen, AstNode *node, const char *funct
 
     if (strcmp(function_name, "len") == 0 && node->data.call.argument_count == 1) {
         AstNode *argument = node->data.call.arguments[0];
-        GrayType *type = codegen_type_of(codegen, argument);
+        GrayType *type = codegen_effective_type(codegen, codegen_type_of(codegen, argument));
         const LengthRule *rule = type ? type_length_rule(type) : NULL;
         if (rule && rule->kind == TYPE_KIND_RANGE) {
             emit_formatted(codegen, "%s_len(", gray_type_to_c_codegen(codegen, type->name));

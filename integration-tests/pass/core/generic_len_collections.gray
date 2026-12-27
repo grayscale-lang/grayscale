@@ -1,0 +1,25 @@
+import @strings, @channels
+
+alias Scores = map[string:i64]
+
+fn count(T generic, x T) -> i64 {
+    return len(x)
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut scores Scores = {"a": 1, "b": 2}
+    mut builder = strings.builder()
+    strings.builder_append(builder, "abc")
+    mut ch = channels.open(4)
+    channels.send(ch, 42)
+
+    if count(Scores, scores) == 2 { passed += 1 } otherwise { failed += 1 }
+    if count(Builder, builder) == 3 { passed += 1 } otherwise { failed += 1 }
+    if count(Channel, ch) == 1 { passed += 1 } otherwise { failed += 1 }
+    channels.close(ch)
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}
