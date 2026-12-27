@@ -1,0 +1,7 @@
+// expect-contains: cast to i64 failed
+alias Target = i64
+
+fn main() {
+    mut xs [u64] = {1, 9223372036854775808}
+    println(cast(xs, [Target]))
+}

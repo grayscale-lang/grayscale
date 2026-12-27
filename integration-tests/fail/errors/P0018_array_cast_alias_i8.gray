@@ -1,0 +1,7 @@
+// expect-contains: cast to i8 failed
+alias Target = i8
+
+fn main() {
+    mut xs [i64] = {1, 128}
+    println(cast(xs, [Target]))
+}

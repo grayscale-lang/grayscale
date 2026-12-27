@@ -1,0 +1,34 @@
+alias Targeti8 = i8
+alias Targeti16 = i16
+alias Targeti32 = i32
+alias Targeti64 = i64
+alias Targetu8 = u8
+alias Targetu16 = u16
+alias Targetu32 = u32
+alias Targetu64 = u64
+alias Targetchar = char
+alias Targeti128 = i128
+alias Targeti256 = i256
+alias Targetu128 = u128
+alias Targetu256 = u256
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut xs [i64] = {0, 65, 127}
+    if "${cast(xs, [Targeti8])}" == "${cast(xs, [i8])}" { passed += 1 } otherwise { failed += 1 }
+    if "${cast(xs, [Targeti16])}" == "${cast(xs, [i16])}" { passed += 1 } otherwise { failed += 1 }
+    if "${cast(xs, [Targeti32])}" == "${cast(xs, [i32])}" { passed += 1 } otherwise { failed += 1 }
+    if "${cast(xs, [Targeti64])}" == "${cast(xs, [i64])}" { passed += 1 } otherwise { failed += 1 }
+    if "${cast(xs, [Targetu8])}" == "${cast(xs, [u8])}" { passed += 1 } otherwise { failed += 1 }
+    if "${cast(xs, [Targetu16])}" == "${cast(xs, [u16])}" { passed += 1 } otherwise { failed += 1 }
+    if "${cast(xs, [Targetu32])}" == "${cast(xs, [u32])}" { passed += 1 } otherwise { failed += 1 }
+    if "${cast(xs, [Targetu64])}" == "${cast(xs, [u64])}" { passed += 1 } otherwise { failed += 1 }
+    if "${cast(xs, [Targetchar])}" == "${cast(xs, [char])}" { passed += 1 } otherwise { failed += 1 }
+    if "${cast(xs, [Targeti128])}" == "${cast(xs, [i128])}" { passed += 1 } otherwise { failed += 1 }
+    if "${cast(xs, [Targeti256])}" == "${cast(xs, [i256])}" { passed += 1 } otherwise { failed += 1 }
+    if "${cast(xs, [Targetu128])}" == "${cast(xs, [u128])}" { passed += 1 } otherwise { failed += 1 }
+    if "${cast(xs, [Targetu256])}" == "${cast(xs, [u256])}" { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}
