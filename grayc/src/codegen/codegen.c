@@ -4805,6 +4805,13 @@ static void emit_wide_integer_target_conversion(CodeGen *codegen, const char *ta
     }
 }
 
+static void emit_wide_bool(CodeGen *codegen, AstNode *value, const char *source) {
+    const char *prefix = wide_integer_prefix(source);
+    emit_formatted(codegen, "%s_ne(", prefix);
+    emit_expression(codegen, value);
+    emit_formatted(codegen, ", %s_from_u64(0))", prefix);
+}
+
 /* Check the extracted integer before narrowing it to the C char representation. */
 static void emit_wide_char(CodeGen *codegen, AstNode *value, const char *source, int line) {
     bool is_unsigned = source[0] == 'u';
@@ -5035,6 +5042,8 @@ static void emit_cast_expression(CodeGen *codegen, AstNode *node) {
                 emit_wide_integer_target_conversion(codegen, target, value, value_type, value_kind, source_wide_integer, node->token.line);
             } else if (strcmp(target, "char") == 0) {
                 emit_wide_char(codegen, value, source_wide_integer, node->token.line);
+            } else if (strcmp(target, "bool") == 0) {
+                emit_wide_bool(codegen, value, source_wide_integer);
             } else if (!is_target_wide_integer && source_wide_integer &&
                        (strcmp(target, "f32") == 0 || strcmp(target, "f64") == 0)) {
                 /* wide → float: any wide value is representable as a float */
@@ -7067,10 +7076,7 @@ static bool emit_builtin_call(CodeGen *codegen, AstNode *node, const char *funct
                 if (to_char) {
                     emit_wide_char(codegen, c_string_argument, source_wide_integer, node->token.line);
                 } else {
-                    emit_formatted(codegen, "((bool)%s_to_%s(", wide_integer_prefix(source_wide_integer),
-                                   source_wide_integer[0] == 'u' ? "u64" : "i64");
-                    emit_expression(codegen, c_string_argument);
-                    emit_formatted(codegen, ", \"%s\", %d))", codegen_file_literal(codegen), node->token.line);
+                    emit_wide_bool(codegen, c_string_argument, source_wide_integer);
                 }
                 return true;
             }

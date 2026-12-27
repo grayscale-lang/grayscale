@@ -1276,7 +1276,7 @@ fn gen_to_string(generator ^CodeGen, source string, source_node ^ast.AstNode) ->
 fn gen_conversion(generator ^CodeGen, node ^ast.AstNode, target string, source_node ^ast.AstNode) -> string {
     source = expr_type(generator, source_node)
     if target == "string" { return gen_to_string(generator, source, source_node) }
-    if target == "bool" { return "((bool)(${gen_expr(generator, source_node)}))" }
+    if target == "bool" && !is_wide_name(source) { return "((bool)(${gen_expr(generator, source_node)}))" }
     if is_wide_name(target) {
         huge = wide_literal_text(source_node)
         if huge != "" { return "${wide_literal_c(target, huge)}" }
@@ -1295,6 +1295,7 @@ fn gen_conversion(generator ^CodeGen, node ^ast.AstNode, target string, source_n
     if target == "f32" && source_node^.kind == ast.NodeKind.FLOAT_VALUE { value = float_literal_f32(source_node) }
     if is_wide_name(source) {
         prefix = wide_prefix(source)
+        if target == "bool" { return "${prefix}_ne(${value}, ${prefix}_from_u64(0))" }
         if is_float_name(target) { return "(${ctype(generator, target)})${prefix}_to_f64(${value})" }
         if target == "char" {
             mut check = "gray_ucast_check"
