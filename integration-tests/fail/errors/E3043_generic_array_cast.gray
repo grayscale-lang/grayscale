@@ -1,0 +1,10 @@
+// expect-contains: T = string
+fn convert(S generic, T generic, xs [S]) -> [T] {
+    return cast(xs, [T])
+}
+
+fn main() {
+    mut values [i32] = {1}
+    println(convert(i32, i64, values))
+    println(convert(i32, string, values))
+}

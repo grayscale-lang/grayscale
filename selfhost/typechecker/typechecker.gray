@@ -3266,7 +3266,9 @@ fn resolve_cast_expr(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayType
             if src_t^.element_type != "" && dst_t^.element_type != "" {
                 src_elem = checker_type_from_name(checker, src_t^.element_type)
                 dst_elem = checker_type_from_name(checker, dst_t^.element_type)
-                if types.type_is_numeric(src_elem) && types.type_is_numeric(dst_elem) { allowed = true }
+                // A bare type parameter is checked again for each instantiation.
+                allowed = (strings.starts_with(src_t^.element_type, "?") || types.type_is_numeric(src_elem)) &&
+                          (strings.starts_with(dst_t^.element_type, "?") || types.type_is_numeric(dst_elem))
             } otherwise {
                 allowed = true
             }

@@ -4825,7 +4825,8 @@ static void emit_cast_expression(CodeGen *codegen, AstNode *node) {
     /* Array cast: allocate new array and convert each element with range checks */
     if (node->data.cast.is_array) {
         const char *source_element_type = (value_type && value_type->element_type) ? value_type->element_type : "i64";
-        const char *destination_element_type = node->data.cast.element_type;
+        const char *destination_element_type = resolve_type_alias_codegen(codegen,
+            codegen_effective_type_string(codegen, node->data.cast.element_type));
         const char *source_c_type = gray_type_to_c_codegen(codegen, source_element_type);
         const char *destination_c_type = gray_type_to_c_codegen(codegen, destination_element_type);
         int unique_id = codegen_next_id(codegen);

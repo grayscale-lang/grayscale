@@ -14326,10 +14326,11 @@ static GrayType *resolve_expression_inner(TypeChecker *checker, AstNode *node) {
             /* Array -> Array: only when both element types are numeric */
             if (source_type->kind == TYPE_KIND_ARRAY && destination_type->kind == TYPE_KIND_ARRAY) {
                 if (source_type->element_type && destination_type->element_type) {
-                    GrayType *source_element_type = type_from_name(source_type->element_type);
-                    GrayType *destination_element_type = type_from_name(destination_type->element_type);
-                    if (type_is_numeric(source_element_type) && type_is_numeric(destination_element_type))
-                        allowed = true;
+                    /* A bare type parameter is checked again for each instantiation. */
+                    const char *source = source_type->element_type;
+                    const char *destination = destination_type->element_type;
+                    allowed = (source[0] == '?' || type_is_numeric(typechecker_type_from_name(checker, source))) &&
+                              (destination[0] == '?' || type_is_numeric(typechecker_type_from_name(checker, destination)));
                 } else {
                     allowed = true;
                 }

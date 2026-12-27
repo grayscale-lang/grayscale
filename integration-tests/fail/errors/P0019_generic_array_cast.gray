@@ -1,0 +1,9 @@
+// expect-contains: cast to u8 failed
+fn narrow(T generic, xs [i32]) -> [T] {
+    return cast(xs, [T])
+}
+
+fn main() {
+    mut values [i32] = {1, 256}
+    println(narrow(u8, values))
+}

@@ -1,0 +1,28 @@
+fn widen(T generic, xs [T]) -> [i64] {
+    return cast(xs, [i64])
+}
+
+fn from_ints(T generic, xs [i32]) -> [T] {
+    return cast(xs, [T])
+}
+
+fn convert(S generic, T generic, xs [S]) -> [T] {
+    return cast(xs, [T])
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut xs [i32] = {65, 66}
+    a = widen(i32, xs)
+    b = from_ints(u8, xs)
+    c = convert(i32, f64, xs)
+    d = convert(i32, i128, xs)
+    e = convert(i128, char, d)
+    if a[0] == 65 && a[1] == 66 { passed += 1 } otherwise { failed += 1 }
+    if b[0] == 65 && b[1] == 66 { passed += 1 } otherwise { failed += 1 }
+    if c[0] == 65.0 && c[1] == 66.0 { passed += 1 } otherwise { failed += 1 }
+    if e[0] == 'A' && e[1] == 'B' { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}
