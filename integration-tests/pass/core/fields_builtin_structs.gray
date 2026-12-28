@@ -48,7 +48,7 @@ fn main() {
     check(fields(client), fields(addr(client)), "timeout_ms,max_response_bytes,follow_redirects,max_redirects,headers")
     check(fields(s.sample_httpstream), fields(addr(s.sample_httpstream)), "status,headers,is_open")
     check(fields(s.sample_httpresponse), fields(addr(s.sample_httpresponse)), "status,body,headers")
-    check(fields(service), fields(addr(service)), "host,port,read_timeout_ms,write_timeout_ms,max_connections,max_request_bytes")
+    check(fields(service), fields(addr(service)), "host,port,read_timeout_ms,write_timeout_ms,max_connections,max_request_bytes,dual_stack")
     check(fields(s.sample_httprequest), fields(addr(s.sample_httprequest)), "method,path,body,query,headers,params")
     check(fields(s.sample_uuid), fields(addr(s.sample_uuid)), "value")
     check(fields(s.sample_builder), fields(addr(s.sample_builder)), "value")
