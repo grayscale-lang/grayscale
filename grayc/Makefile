@@ -235,8 +235,8 @@ tests/test_lexer$(EXE): tests/test_lexer.c $(TEST_DEPS)
 tests/test_parser$(EXE): tests/test_parser.c $(TEST_DEPS)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $^ $(LDFLAGS)
 
-tests/test_typechecker$(EXE): tests/test_typechecker.c $(TEST_DEPS)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $^ $(LDFLAGS)
+tests/test_typechecker$(EXE): tests/test_typechecker.c tests/typechecker_programs.h $(TEST_DEPS)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(TEST_DEPS) $(LDFLAGS)
 
 tests/test_module_table$(EXE): tests/test_module_table.c src/util/arena.o \
                               src/typechecker/module_table.o src/typechecker/scope.o \

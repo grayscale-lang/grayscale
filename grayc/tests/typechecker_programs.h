@@ -4219,22 +4219,26 @@ static const DiagnosticProgram diagnostic_programs[] = {
         "\n"
     },
     {
-        "E3202_pointer_in_interpolation",
+        "E3202_func_ref_in_interpolation",
         "E3202",
         "/*\n"
-        " * Error Test: E3202 - pointer value in string interpolation\n"
+        " * Error Test: E3202 - func-typed variable in string interpolation\n"
         " *\n"
-        " * \"${ptr}\" where ptr is ^T used to leak to\n"
-        " * clang the same way as structs did. Typechecker now rejects with\n"
-        " * a hint to dereference with ^ or format the pointee.\n"
+        " * \"${f}\" where f is a func-typed variable\n"
+        " * holding a function reference used to leak to clang. Typechecker\n"
+        " * now rejects with a hint to call the function or format its result.\n"
+        " * func resolves as TK_UNKNOWN with name \"func\", so the check keys\n"
+        " * off the name rather than the kind.\n"
         " */\n"
         "\n"
-        "do main() {\n"
-        "    mut v i64 = 42\n"
-        "    mut p ^i64 = addr(v)\n"
-        "    println(\"ptr: ${p}\")\n"
+        "do add(a i64, b i64) -> i64 {\n"
+        "    return a + b\n"
         "}\n"
         "\n"
+        "do main() {\n"
+        "    mut f func(i64, i64) -> i64 = ()add\n"
+        "    println(\"fn: ${f}\")\n"
+        "}\n"
     },
     {
         "E3203_negative_literal_index",
