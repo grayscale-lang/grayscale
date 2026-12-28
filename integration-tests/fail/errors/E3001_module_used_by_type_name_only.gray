@@ -2,7 +2,7 @@
  * Error Test: E3001 - naming a module's type counts as using the module
  */
 // expect-error: E3001
-// expect-not: W1002
+// expect-not: [W1002]
 
 import @os, @io, @server, @uuid
 
