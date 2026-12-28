@@ -5671,7 +5671,7 @@ fn check_stdlib_arguments(checker ^TypeChecker, node ^ast.AstNode, signature ^st
             slot = types.type_array(checker^.pool, "string")
         } or kind == "HTTP_HEADERS" && argument^.kind == ast.NodeKind.MAP_VALUE && len(argument^.map_value^.keys) == 0 {
             // an empty map literal takes its key and value types from the parameter
-            slot = types.type_map(checker^.pool, "string", "string")
+            slot = types.type_map(checker^.pool, "string", "[string]")
         } or kind_is_slot_of_first(kind) {
             first_type = checker^.pool^.type_unknown
             if argument_count > 0 {
