@@ -1,5 +1,71 @@
 # Changelog
 
+## experimental-20261228-build14 (2026-12-28)
+
+### Features
+
+* feat(net): support IPv6 and dual-stack listeners across TCP and HTTP (#3669)
+* feat(net): add ListenerConfig and net.listen_config for TCP listeners (#3666)
+* feat(server): add HttpServer configuration and serve() function to server stdlib module (#3664)
+* feat(http): add reusable HttpClient configuration and http.request (#3663)
+* feat(http): stream HTTP response bodies with get_stream (#3662)
+
+### Bug Fixes
+
+* fix(selfhost): infer empty HTTP header maps with string array values
+* fix(selfhost): avoid duplicate diagnostics for module constant assignments
+* fix(parser): prevent cascading errors after malformed extern imports
+* fix(typechecker): restore sorted lookup of reserved stdlib struct names
+* fix(codegen): compare wide integers against zero for boolean conversions (#3692)
+* fix(codegen): validate wide integers before narrowing to char (#3691)
+* fix(codegen): cover array cast range checks and wide alias targets (#3690)
+* fix(typechecker): validate generic array casts at instantiation (#3689)
+* fix(codegen): resolve generic argument types before selecting len operations (#3688)
+* fix(codegen): resolve generic types before selecting print formats (#3687)
+* fix(codegen): evaluate wrap_div arguments left to right (#3686)
+* fix(codegen): validate wide integer array casts to char against Unicode bounds (#3685)
+* fix(codegen): use resolved field types in type_of regardless of capitalization (#3679)
+* fix(runtime): compute wide range lengths using unsigned distances (#3682)
+* fix(codegen): return registered fields for compiler-provided structs (#3678)
+* fix(typechecker): reject handles in nested and tagged enum copies (#3680)
+* fix(codegen): preserve distinct wide integer names in type_of (#3681)
+* fix(codegen): check signedness when casting array elements to i64 or u64 (#3683)
+* fix(codegen): preserve UTF-8 when casting char to string (#3684)
+* fix(codegen): preserve mutable targets in deferred calls (#3676)
+* fix(codegen): capture deferred named arguments in source order (#3675)
+* fix(codegen): snapshot immutable collection arguments in source order (#3674)
+* fix(codegen): snapshot collections captured by defer and ensure (#3673)
+* fix(codegen): capture composite literals and function values when defer and ensure run (#3672)
+* fix(runtime): preserve embedded NUL bytes in composite output and diagnostics (#3670)
+* fix(http): return complete responses without waiting for connection closure (#3659)
+* fix(codegen): deep-copy recursive tagged enum payloads in threads.spawn_arg (#3658)
+* fix(typechecker): reject deeply nested pointers and functions in threads.spawn_arg (#3657)
+* fix: cover recursive struct copy isolation in threads.spawn_arg (#3653)
+* fix: guard return analysis against self-referencing initializers (#3646)
+* fix(typechecker): reject struct values in integer fields (#3647)
+* fix(typechecker): check the full operand type in array membership expressions (#3648)
+* fix(codegen): avoid arena self-assignment when copying array elements (#3649)
+* fix(typechecker): reject array keys in map membership expressions (#3650)
+* fix(arrays): compare struct fields by value for membership and removal (#3651)
+* fix(codegen): deep-copy nested arrays in recursive structs (#3652)
+* fix(maps): preserve declared types in get_or_default (#3655)
+* fix(arrays): preserve element type when flattening empty arrays (#3656)
+* fix(maps): compare floating-point map values numerically (#3654)
+
+### Security
+
+* security(ci): propagate vendor audit failures and retain diagnostics (#3677)
+
+### Refactors
+
+* refactor(net): add resolve_all and retry connections across resolved addresses (#3668)
+* refactor(http): preserve repeated header values across client and server (#3667)
+* refactor(net): introduce SocketConfig for configurable TCP connections (#3665)
+* refactor(http): make the response size limit configurable (#3661)
+* refactor(builtins): accept values and expressions in size_of (#3671)
+* refactor(threads): accept multiple independently typed spawn_arg arguments (#3645)
+* refactor(threads): allow mutable reference callbacks in spawn_arg (#3644)
+
 ## experimental-20261216-build13 (2026-12-16)
 
 ### Bug Fixes
