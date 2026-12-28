@@ -3,7 +3,7 @@
  * and every other provided type nested in a struct.
  * The assert fails the run so the printed line can be matched.
  */
-// expect-contains: {All{result: ExecResult{exit_code: 0, stdout: "", stderr: "", signal: 0}, info: FileInfo{size: 0, mode: 0, mod_time: 0, is_dir: false, is_file: false, is_symlink: false}, request: HttpRequest{method: "", path: "", body: "", query: {:}, headers: {:}, params: {:}}, response: HttpResponse{status: 0, body: "", headers: {:}}, id: UUID{}, socket: Socket{}, listener: Listener{}, thread: Thread{}, mutex: Mutex{}, spin_lock: SpinLock{}, channel: Channel{}, arena: Arena{}, database: Database{}, router: Router{}, builder: Builder{""}, mutexes: {}}}
+// expect-contains: {All{result: ExecResult{exit_code: 0, stdout: "", stderr: "", signal: 0}, info: FileInfo{size: 0, mode: 0, mod_time: 0, is_dir: false, is_file: false, is_symlink: false}, request: HttpRequest{method: "", path: "", body: "", query: {:}, headers: {:}, params: {:}}, response: HttpResponse{status: 0, body: "", headers: {:}}, id: UUID{value: ""}, socket: Socket{remote_host: "", remote_port: 0, is_open: false}, listener: Listener{host: "", port: 0, is_open: false}, thread: Thread{is_alive: false}, mutex: Mutex{nil}, spin_lock: SpinLock{nil}, channel: Channel{capacity: 0, count: 0, is_closed: false}, arena: Arena{size: 0, used: 0, is_destroyed: true}, database: Database{path: "", is_open: false}, router: Router{route_count: 0, middleware_count: 0, cors_origin: ""}, builder: Builder{value: ""}, mutexes: {}}}
 
 import @os, @io, @server, @uuid, @net, @threads, @sync, @atomic, @channels, @mem, @sqlite, @strings
 

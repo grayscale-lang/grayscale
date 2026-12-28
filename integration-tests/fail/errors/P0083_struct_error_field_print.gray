@@ -1,5 +1,5 @@
-// expect-contains: R{e: gone, n: 1}
-/* Panic Test: P0083 - println of a struct with an Error field prints the message;
+// expect-contains: R{e: Error{code: NotFound, msg: "gone"}, n: 1}
+/* Panic Test: P0083 - println of a struct with an Error field prints the code and message;
  * the panic after it makes the run's output reach the harness. */
 const R struct {
     e Error

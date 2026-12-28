@@ -59,7 +59,7 @@ do main() {
     expect("${result}", "ExecResult{exit_code: 0, stdout: \"\", stderr: \"\", signal: 0}")
     mut info, _ = io.stat(".")
     assert(strings.starts_with("${info}", "FileInfo{size: "), "file info")
-    expect("${server.text(200, "hi")}", "HttpResponse{status: 200, body: \"hi\", headers: {\"Content-Type\": \"text/plain\"}}")
+    expect("${server.text(200, "hi")}", "HttpResponse{status: 200, body: \"hi\", headers: {\"Content-Type\": {\"text/plain\"}}}")
 
     mut id = uuid.parse("550e8400-e29b-41d4-a716-446655440000")
     expect("${id}", "UUID{value: \"550e8400-e29b-41d4-a716-446655440000\"}")
