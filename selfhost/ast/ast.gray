@@ -137,6 +137,8 @@ const LabelData struct {
     // The name resolves to a local, parameter, loop variable or pattern binding,
     // which hides a same-named member a `using` brings in
     is_local_reference bool
+    // Return analysis can encounter cycles before name checking rejects them.
+    following_initializer bool
     // The stdlib module whose constant this bare name is, reached through `using`
     stdlib_constant_module string
     // A `module.name` reference the resolver rewrote to this mangled label: the module

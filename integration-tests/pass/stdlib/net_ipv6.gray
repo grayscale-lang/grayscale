@@ -1,0 +1,63 @@
+import @net, @os
+
+// Opt in only where binding all interfaces is appropriate.
+fn check_dual_stack() {
+    listener, err = net.listen_config(ListenerConfig{host: "::", dual_stack: true})
+    if err != nil {
+        assert(err.code == .Unsupported)
+        println("Dual-stack mode unavailable")
+        return
+    }
+    defer net.close(listener)
+    assert(listener.host == "::" && listener.port > 0)
+    config = SocketConfig{connect_timeout_ms: 2000}
+    hosts [string] = {"::1", "127.0.0.1"}
+    for_each host in hosts {
+        client, dial = net.connect(host, listener.port, config)
+        assert(dial == nil)
+        peer, accepted = net.accept(listener)
+        assert(accepted == nil && peer.remote_port > 0)
+        net.close(peer)
+        net.close(client)
+    }
+    println("Dual-stack listener accepted IPv6 and IPv4")
+}
+
+fn main() {
+    defaults = ListenerConfig{}
+    assert(!defaults.dual_stack && defaults.host == "0.0.0.0")
+    ips, lookup = net.resolve_all("::1")
+    assert(lookup == nil && len(ips) == 1 && ips[0] == "::1")
+    ip, single = net.resolve("2001:db8::1")
+    assert(single == nil && ip == "2001:db8::1")
+    _, bad = net.resolve(":::1")
+    assert(bad != nil && bad.code == .InvalidInput)
+    _, bracketed = net.connect("[::1]", 8080)
+    assert(bracketed != nil && bracketed.code == .InvalidInput)
+    _, malformed = net.listen(0, "1:::2")
+    assert(malformed != nil && malformed.code == .InvalidInput)
+    _, incompatible = net.listen_config(ListenerConfig{host: "::1", dual_stack: true})
+    assert(incompatible != nil && incompatible.code == .InvalidInput)
+    _, v4 = net.listen_config(ListenerConfig{host: "127.0.0.1", dual_stack: true})
+    assert(v4 != nil && v4.code == .InvalidInput)
+
+    listener, err = net.listen(0, "::1")
+    if err != nil && err.code == .Unsupported {
+        println("IPv6 unavailable")
+        exit(0)
+    }
+    assert(err == nil && listener.host == "::1" && listener.port > 0)
+    config = SocketConfig{connect_timeout_ms: 2000, read_timeout_ms: 1000}
+    client, dial = net.connect("::1", listener.port, config)
+    assert(dial == nil && client.remote_host == "::1" && client.remote_port == listener.port)
+    peer, accepted = net.accept(listener, config)
+    assert(accepted == nil && peer.remote_host == "::1" && peer.remote_port > 0)
+    _, sent = net.send(client, "ok")
+    data, received = net.receive(peer, 2)
+    assert(sent == nil && received == nil && data == "ok")
+    net.close(peer)
+    net.close(client)
+    net.close(listener)
+    if os.get_env("GRAY_TEST_DUAL_STACK") == "1" { check_dual_stack() }
+    println("ALL TESTS PASSED")
+}

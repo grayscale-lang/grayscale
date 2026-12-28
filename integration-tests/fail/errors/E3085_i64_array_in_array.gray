@@ -1,0 +1,10 @@
+/*
+ * Error Test: E3085 - an array is not a single element of the same array type
+ * Expected: E3085 "'in' operator type mismatch"
+ */
+
+fn contains(a [i64], b [i64]) -> bool {
+    return a in b
+}
+
+fn main() {}

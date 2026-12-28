@@ -1,0 +1,36 @@
+import @maps
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    negative [string:f64] = {"offset": -0.0}
+    positive [string:f64] = {"offset": 0.0}
+    if maps.is_equal(negative, positive) {
+        passed += 1
+    } otherwise {
+        println("[FAIL] f64 signed zero")
+        failed += 1
+    }
+
+    left [i64:f32] = {1: 0.0}
+    right [i64:f32] = {1: -0.0}
+    if maps.is_equal(left, right) {
+        passed += 1
+    } otherwise {
+        println("[FAIL] f32 signed zero")
+        failed += 1
+    }
+
+    different [string:f64] = {"offset": 0.5}
+    if !maps.is_equal(negative, different) {
+        passed += 1
+    } otherwise {
+        println("[FAIL] unequal f64 values")
+        failed += 1
+    }
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { panic("Map equality tests failed") }
+    println("ALL TESTS PASSED")
+}

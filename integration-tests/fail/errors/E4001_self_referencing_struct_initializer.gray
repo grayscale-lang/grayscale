@@ -1,0 +1,8 @@
+// Expected: E4001
+
+const User struct { id i64 }
+fn build() -> User {
+    mut u = User{id: u.id}
+    return u
+}
+fn main() { println(build()) }

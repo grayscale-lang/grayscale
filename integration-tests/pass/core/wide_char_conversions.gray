@@ -1,0 +1,37 @@
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut codes [i64] = {0, 65, 55295, 57344, 128578, 1114111}
+    for_each code in codes {
+        mut value0 i128 = i128(code)
+        if cast(char(value0), i64) == code && cast(cast(value0, char), i64) == code {
+            passed += 1
+        } otherwise {
+            failed += 1
+        }
+        mut value1 u128 = u128(code)
+        if cast(char(value1), i64) == code && cast(cast(value1, char), i64) == code {
+            passed += 1
+        } otherwise {
+            failed += 1
+        }
+        mut value2 i256 = i256(code)
+        if cast(char(value2), i64) == code && cast(cast(value2, char), i64) == code {
+            passed += 1
+        } otherwise {
+            failed += 1
+        }
+        mut value3 u256 = u256(code)
+        if cast(char(value3), i64) == code && cast(cast(value3, char), i64) == code {
+            passed += 1
+        } otherwise {
+            failed += 1
+        }
+    }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

@@ -42,7 +42,8 @@ static pthread_t gray_test_runner_thread;
  * access holds the lock. */
 static pthread_mutex_t gray_test_fail_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool        gray_test_failed = false;
-static char        gray_test_fail_message[1024];
+static char       *gray_test_fail_message;
+static size_t      gray_test_fail_length;
 static const char *gray_test_fail_file = NULL;
 static int         gray_test_fail_line = 0;
 
@@ -50,26 +51,33 @@ bool gray_test_on_runner_thread(void) {
     return pthread_equal(pthread_self(), gray_test_runner_thread) != 0;
 }
 
-static void gray_test_record_failure(const char *file, int line,
-                                     const char *format, va_list arguments) {
+_Noreturn void gray_test_vfail(const char *file, int line, const char *prefix, GrayString value,
+                               const char *format, va_list arguments) {
     pthread_mutex_lock(&gray_test_fail_lock);
     if (!gray_test_failed) {
         gray_test_failed = true;
-        vsnprintf(gray_test_fail_message, sizeof(gray_test_fail_message), format, arguments);
-        /* Result lines are tab-delimited and newline-terminated; a message that
-         * smuggled in either byte would desync the parser. */
-        for (char *cursor = gray_test_fail_message; *cursor; cursor++)
-            if (*cursor == '\t' || *cursor == '\n' || *cursor == '\r') *cursor = ' ';
+        va_list copy;
+        va_copy(copy, arguments);
+        int suffix = vsnprintf(NULL, 0, format, copy);
+        va_end(copy);
+        size_t start = strlen(prefix);
+        size_t offset = start + value.len;
+        gray_test_fail_length = offset + (suffix > 0 ? (size_t)suffix : 0);
+        gray_test_fail_message = malloc(gray_test_fail_length + 1);
+        if (gray_test_fail_message) {
+            memcpy(gray_test_fail_message, prefix, start);
+            if (value.len) memcpy(gray_test_fail_message + start, value.data, value.len);
+            if (suffix > 0) vsnprintf(gray_test_fail_message + offset, suffix + 1, format, arguments);
+            /* Keep the tab-delimited result on one line, even after a NUL. */
+            for (size_t i = 0; i < gray_test_fail_length; i++) {
+                char *cursor = &gray_test_fail_message[i];
+                if (*cursor == '\t' || *cursor == '\n' || *cursor == '\r') *cursor = ' ';
+            }
+        }
         gray_test_fail_file = file;
         gray_test_fail_line = line;
     }
     pthread_mutex_unlock(&gray_test_fail_lock);
-}
-
-_Noreturn void gray_test_vfail(const char *code, const char *file, int line,
-                               const char *format, va_list arguments) {
-    (void)code;
-    gray_test_record_failure(file, line, format, arguments);
     /* gray_test_env belongs to the runner's stack: jumping to it from another
      * thread would put two threads on one stack. */
     if (!gray_test_on_runner_thread()) pthread_exit(NULL);
@@ -81,7 +89,8 @@ _Noreturn void gray_test_fail(const char *code, const char *file, int line,
                               const char *format, ...) {
     va_list arguments;
     va_start(arguments, format);
-    gray_test_vfail(code, file, line, format, arguments);
+    (void)code;
+    gray_test_vfail(file, line, "", (GrayString){0}, format, arguments);
 }
 
 /* --- Runner --- */
@@ -110,7 +119,6 @@ void gray_test_run(const char *name, void (*fn)(void), const char *file, int lin
 
     pthread_mutex_lock(&gray_test_fail_lock);
     gray_test_failed = false;
-    gray_test_fail_message[0] = '\0';
     gray_test_fail_file = NULL;
     gray_test_fail_line = 0;
     pthread_mutex_unlock(&gray_test_fail_lock);
@@ -135,10 +143,16 @@ void gray_test_run(const char *name, void (*fn)(void), const char *file, int lin
         printf("%sGRAYTEST PASS %s\n", gray_test_nonce(), name);
         gray_test_pass_count++;
     } else {
-        printf("%sGRAYTEST FAIL %s\t%s:%d\t%s\n", gray_test_nonce(), name,
+        printf("%sGRAYTEST FAIL %s\t%s:%d\t", gray_test_nonce(), name,
                gray_test_fail_file ? gray_test_fail_file : file,
-               gray_test_fail_file ? gray_test_fail_line : line,
-               gray_test_fail_message[0] ? gray_test_fail_message : "test failed");
+               gray_test_fail_file ? gray_test_fail_line : line);
+        if (gray_test_fail_message && gray_test_fail_length)
+            fwrite(gray_test_fail_message, 1, gray_test_fail_length, stdout);
+        else
+            fputs("test failed", stdout);
+        fputc('\n', stdout);
+        free(gray_test_fail_message);
+        gray_test_fail_message = NULL;
         gray_test_fail_count++;
     }
     pthread_mutex_unlock(&gray_test_fail_lock);

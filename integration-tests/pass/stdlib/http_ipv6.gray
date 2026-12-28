@@ -1,0 +1,45 @@
+import @http, @net, @server, @threads
+
+const PORT i64 = 47368
+const URL string = "http://[::1]:47368/health"
+
+fn health(req HttpRequest) -> HttpResponse {
+    return server.text(200, http.header_get(req.headers, "Host"))
+}
+
+fn serve() {
+    mut router = server.add_router()
+    server.add_route(router, "GET", "/health", ()health)
+    app = HttpServer{host: "::1", port: PORT}
+    err = server.serve(app, router)
+    assert(err == nil)
+}
+
+unsafe fn main() {
+    defaults = HttpServer{}
+    assert(!defaults.dual_stack && defaults.host == "0.0.0.0")
+    mut router = server.add_router()
+    invalid = server.serve(HttpServer{host: "::1", dual_stack: true}, router)
+    assert(invalid != nil && invalid.code == .InvalidInput)
+    probe, failure = net.listen(0, "::1")
+    if failure != nil && failure.code == .Unsupported {
+        println("IPv6 unavailable")
+        exit(0)
+    }
+    assert(failure == nil)
+    net.close(probe)
+    worker = threads.spawn(()serve)
+    threads.detach(worker)
+    sleep_ms(300)
+    response, err = http.get(URL)
+    assert(err == nil && response.status == 200 && response.body == "[::1]:47368")
+    client = HttpClient{timeout_ms: 2000}
+    reply, request_err = http.request(client, "GET", URL)
+    assert(request_err == nil && reply.body == "[::1]:47368")
+    stream, stream_err = http.get_stream(URL)
+    assert(stream_err == nil && stream.status == 200)
+    body, read_err = http.read(stream, 128)
+    assert(read_err == nil && body == "[::1]:47368")
+    http.close(stream)
+    println("ALL TESTS PASSED")
+}

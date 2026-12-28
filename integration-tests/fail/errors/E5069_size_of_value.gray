@@ -1,9 +1,6 @@
-do one() -> i64 {
-    println("one called")
-    return 1
-}
+// A void call produces no value to size.
+fn empty() {}
 
-do main() {
-    mut y i64 = size_of(one())
-    println("${y}")
+fn main() {
+    println(size_of(empty()))
 }

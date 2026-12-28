@@ -1376,7 +1376,7 @@ static inline int64_t GrayRange_i64_len(GrayRange_i64 range, const char *file, i
     return (int64_t)count;
 }
 
-#define GRAY_DEFINE_WIDE_RANGE(WIDE) \
+#define GRAY_DEFINE_WIDE_RANGE(WIDE, UNSIGNED) \
 typedef struct { gray_##WIDE start, stop, step; } GrayRange_##WIDE; \
 static inline bool GrayRange_##WIDE##_has_zero_step(GrayRange_##WIDE range) { \
     return gray_##WIDE##_eq(range.step, gray_##WIDE##_from_u64(0)); \
@@ -1393,20 +1393,25 @@ static inline bool GrayRange_##WIDE##_contains(GrayRange_##WIDE range, gray_##WI
     return is_inside && gray_##WIDE##_eq(gray_##WIDE##_mod(gray_##WIDE##_sub(value, range.start), range.step, file, line), zero); \
 } \
 static inline int64_t GrayRange_##WIDE##_len(GrayRange_##WIDE range, const char *file, int line) { \
-    gray_##WIDE zero = gray_##WIDE##_from_u64(0); \
-    gray_##WIDE one = gray_##WIDE##_from_u64(1); \
-    gray_##WIDE quotient; \
-    if (gray_##WIDE##_eq(range.step, zero)) gray_panic_code_at(file, line, "P0090", "range step cannot be zero"); \
-    if (gray_##WIDE##_gt(range.step, zero)) { \
-        if (gray_##WIDE##_ge(range.start, range.stop)) return 0; \
-        quotient = gray_##WIDE##_div(gray_##WIDE##_sub_checked(gray_##WIDE##_sub_checked(range.stop, range.start, file, line), one, file, line), range.step, file, line); \
+    if (GrayRange_##WIDE##_has_zero_step(range)) gray_panic_code_at(file, line, "P0090", "range step cannot be zero"); \
+    if (!GrayRange_##WIDE##_continues(range, range.start)) return 0; \
+    /* The full endpoint distance and the magnitude of MIN fit only in the \
+     * unsigned width. Preserve the bits and subtract modulo that width. */ \
+    gray_##UNSIGNED start, stop, stride, distance; \
+    memcpy(&start, &range.start, sizeof(start)); \
+    memcpy(&stop, &range.stop, sizeof(stop)); \
+    memcpy(&stride, &range.step, sizeof(stride)); \
+    if (gray_##WIDE##_gt(range.step, gray_##WIDE##_from_u64(0))) { \
+        distance = gray_##UNSIGNED##_sub(stop, start); \
     } else { \
-        if (gray_##WIDE##_le(range.start, range.stop)) return 0; \
-        quotient = gray_##WIDE##_div(gray_##WIDE##_add(gray_##WIDE##_sub_checked(range.stop, range.start, file, line), one), range.step, file, line); \
+        distance = gray_##UNSIGNED##_sub(start, stop); \
+        stride = gray_##UNSIGNED##_sub(gray_##UNSIGNED##_from_u64(0), stride); \
     } \
-    if (gray_##WIDE##_ge(quotient, gray_##WIDE##_from_u64((uint64_t)INT64_MAX))) \
+    gray_##UNSIGNED one = gray_##UNSIGNED##_from_u64(1); \
+    gray_##UNSIGNED quotient = gray_##UNSIGNED##_div(gray_##UNSIGNED##_sub(distance, one), stride, file, line); \
+    if (gray_##UNSIGNED##_ge(quotient, gray_##UNSIGNED##_from_u64((uint64_t)INT64_MAX))) \
         gray_panic_code_at(file, line, "P0155", "len() of a range exceeds the largest i64"); \
-    return gray_##WIDE##_to_i64(quotient, file, line) + 1; \
+    return gray_##UNSIGNED##_to_i64(quotient, file, line) + 1; \
 }
 
 /* u64 is native in C, but its range runs through the same helpers as the wide
@@ -1443,10 +1448,10 @@ static inline gray_u64 gray_u64_range_advance(gray_u64 value, gray_u64 step, gra
     return result < value ? stop : result;
 }
 
-GRAY_DEFINE_WIDE_RANGE(u64)
-GRAY_DEFINE_WIDE_RANGE(i128)
-GRAY_DEFINE_WIDE_RANGE(u128)
-GRAY_DEFINE_WIDE_RANGE(i256)
-GRAY_DEFINE_WIDE_RANGE(u256)
+GRAY_DEFINE_WIDE_RANGE(u64, u64)
+GRAY_DEFINE_WIDE_RANGE(i128, u128)
+GRAY_DEFINE_WIDE_RANGE(u128, u128)
+GRAY_DEFINE_WIDE_RANGE(i256, u256)
+GRAY_DEFINE_WIDE_RANGE(u256, u256)
 
 #endif /* GRAY_BIGINT_H */

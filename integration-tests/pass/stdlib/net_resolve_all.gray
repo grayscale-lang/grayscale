@@ -1,0 +1,23 @@
+import @net
+
+fn main() {
+    addresses, err = net.resolve_all("127.0.0.1")
+    assert(err == nil && len(addresses) == 1 && addresses[0] == "127.0.0.1")
+    first, first_err = net.resolve("localhost")
+    all_ips, lookup_err = net.resolve_all("localhost")
+    assert(first_err == nil && lookup_err == nil && len(all_ips) > 0 && all_ips[0] == first)
+    missing, missing_err = net.resolve_all("")
+    assert(missing_err != nil && missing_err.code == .NotFound && len(missing) == 0)
+
+    listener, listen_err = net.listen(0, "127.0.0.1")
+    assert(listen_err == nil)
+    config = SocketConfig{connect_timeout_ms: 3000, read_timeout_ms: 500}
+    client, dial_err = net.connect("localhost", listener.port, config)
+    assert(dial_err == nil && client.remote_host == "127.0.0.1")
+    peer, accept_err = net.accept(listener)
+    assert(accept_err == nil)
+    net.close(client)
+    net.close(peer)
+    net.close(listener)
+    println("ALL TESTS PASSED")
+}

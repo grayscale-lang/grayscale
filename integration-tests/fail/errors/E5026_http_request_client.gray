@@ -1,0 +1,5 @@
+import @http
+
+fn main() {
+    mut _, _ = http.request("invalid", "GET", "http://127.0.0.1:47364/")
+}

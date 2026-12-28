@@ -1,0 +1,34 @@
+// expect-contains: NotFound|NotFound
+#error_code
+const Kind enum { Retry }
+const Status enum { Ready = "ready" }
+const Point struct { x i64 }
+alias Numbers = [i64]
+alias Counts = map[string:i64]
+alias NumberPtr = ^i64
+
+fn show(T generic, x T) {
+    print(x)
+    print("|")
+    println(x)
+    eprint(x)
+    eprint("|")
+    eprintln(x)
+    println("${x}")
+}
+
+fn main() {
+    mut err = error(.NotFound, "missing")
+    mut values Numbers = {1, 2}
+    mut counts Counts = {"one": 1}
+    mut n i64 = 7
+    show(ErrorCode, err.code)
+    show(Kind, Kind.Retry)
+    show(Error, err)
+    show(Point, Point{x: 3})
+    show(SourceLocation, here())
+    show(Status, Status.Ready)
+    show(Numbers, values)
+    show(Counts, counts)
+    show(NumberPtr, addr(n))
+}

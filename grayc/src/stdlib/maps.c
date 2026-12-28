@@ -115,6 +115,7 @@ bool gray_maps_is_equal(GrayMap *left, GrayMap *right, bool has_string_keys, boo
     if (left->count != right->count) return false;
     if (left->key_size != right->key_size) return false;
     if (left->value_size != right->value_size) return false;
+    int32_t value_kind = has_string_values ? GRAY_ELEM_STRING : left->value_kind;
     for (int32_t order_index = 0; order_index < left->order_len; order_index++) {
         int32_t slot = left->order[order_index];
         if (slot < 0 || left->states[slot] != 1) continue;
@@ -124,14 +125,7 @@ bool gray_maps_is_equal(GrayMap *left, GrayMap *right, bool has_string_keys, boo
             ? gray_map_get_str(right, *(GrayString *)left_key)
             : gray_map_get(right, left_key);
         if (!right_value) return false;
-        if (has_string_values) {
-            GrayString *left_string = (GrayString *)left_value;
-            GrayString *right_string = (GrayString *)right_value;
-            if (left_string->len != right_string->len) return false;
-            if (left_string->len > 0 && memcmp(left_string->data, right_string->data, (size_t)left_string->len) != 0) return false;
-        } else {
-            if (memcmp(left_value, right_value, (size_t)left->value_size) != 0) return false;
-        }
+        if (!gray_elem_equal(value_kind, left->value_size, left_value, right_value)) return false;
     }
     return true;
 }

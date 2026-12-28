@@ -9,14 +9,18 @@ do main() {
     mut fail i64 = 0
 
     // DNS resolve
-    mut ip, _ = net.resolve("localhost")
-    if ip == "127.0.0.1" { pass += 1 } otherwise { fail += 1 }
+    mut ip, resolve_err = net.resolve("localhost")
+    if resolve_err == nil && (ip == "127.0.0.1" || ip == "::1") { pass += 1 } otherwise { fail += 1 }
 
     // TCP listen and close (port 0 = any available). Loopback bind: listening
     // on all interfaces triggers a firewall prompt on Windows and macOS.
-    mut listener, _ = net.listen(0, "127.0.0.1")
-    net.close(listener)
-    pass += 1
+    mut listener, listen_err = net.listen(0, "127.0.0.1")
+    if listen_err == nil {
+        net.close(listener)
+        pass += 1
+    } otherwise {
+        fail += 1
+    }
 
     println("net: ${pass} passed, ${fail} failed")
     if fail > 0 { exit(1) }

@@ -1,0 +1,42 @@
+import @arrays
+
+const User struct {
+    blockedIDs [i64]
+}
+
+const Group struct {
+    members [User]
+}
+
+fn add(&group Group, user User) {
+    arrays.fill(group.members, user, 2)
+    arrays.append(group.members, user)
+    arrays.prepend(group.members, user)
+    arrays.insert_at(group.members, 1, user)
+}
+
+fn main() {
+    mut group = Group{}
+    mut user = User{blockedIDs: {7}}
+    add(group, user)
+    user.blockedIDs[0] = 9
+    group.members[0].blockedIDs[0] = 11
+
+    mut passed i64 = 0
+    mut failed i64 = 0
+    if len(group.members) == 5 && group.members[0].blockedIDs[0] == 11 && user.blockedIDs[0] == 9 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    for i in range(1, len(group.members)) {
+        if group.members[i].blockedIDs[0] == 7 {
+            passed += 1
+        } otherwise {
+            failed += 1
+        }
+    }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { panic("Array elements must be independent copies") }
+    println("ALL TESTS PASSED")
+}

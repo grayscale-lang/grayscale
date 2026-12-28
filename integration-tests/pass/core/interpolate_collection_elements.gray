@@ -1,0 +1,37 @@
+import @maps
+
+do main() {
+    mut nums [i64] = {1, 2, 3}
+    mut empty [i64] = {}
+    mut texts [string] = {"x", "y"}
+    mut flags [bool] = {true, false}
+    mut floats [f64] = {1.5, 2.0}
+    mut letters [char] = {'a', 'é'}
+    mut big [u64] = {18446744073709551615, 0}
+    mut wide [i128] = {-1}
+    mut small [i8] = {-5, 7}
+
+    assert("${nums}" == "{1, 2, 3}", "integer array")
+    assert("${empty}" == "{}", "empty array")
+    assert("${texts}" == "{\"x\", \"y\"}", "string array")
+    assert("${flags}" == "{true, false}", "bool array")
+    assert("${floats}" == "{1.5, 2.0}", "float array")
+    assert("${letters}" == "{'a', 'é'}", "char array")
+    assert("${big}" == "{18446744073709551615, 0}", "unsigned array")
+    assert("${wide}" == "{-1}", "wide integer array")
+    assert("${small}" == "{-5, 7}", "signed byte array")
+
+    mut counts map[string:i64] = {"a": 1, "b": 2}
+    mut labels map[string:string] = {"k": "v"}
+    mut switches map[string:bool] = {"on": true}
+    mut ratios map[string:f64] = {"half": 0.5}
+    assert("${counts}" == "{\"a\": 1, \"b\": 2}", "integer map")
+    maps.remove_key(counts, "a")
+    assert("${counts}" == "{\"b\": 2}", "removed entry")
+    maps.remove_key(counts, "b")
+    assert("${counts}" == "{:}", "empty map")
+    assert("${labels}" == "{\"k\": \"v\"}", "string map")
+    assert("${switches}" == "{\"on\": true}", "bool map")
+    assert("${ratios}" == "{\"half\": 0.5}", "float map")
+    println("ALL TESTS PASSED")
+}

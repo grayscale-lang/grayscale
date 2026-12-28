@@ -1,0 +1,53 @@
+mut total i64 = 1
+
+const Box struct {
+    value i64
+    fn increment(&self Box) { self.value += 1 }
+}
+
+fn bump(&x i64) { x += 1 }
+
+fn finish(&x i64, &b Box, &receiver Box, &a [i64], &m map[string:i64]) {
+    mut i i64 = 0
+    mut key = "first"
+    defer bump(x)
+    defer bump(total)
+    defer bump(b.value)
+    defer receiver.increment()
+    defer bump(a[i])
+    defer bump(m[key])
+    x = 10
+    a[0] = 20
+    m["first"] = 30
+    i = 1
+    key = "second"
+}
+
+fn add(before i64, &live i64) { live += before }
+
+fn mixed(&x i64) {
+    defer add(live: x, before: x)
+    x = 10
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut x i64 = 1
+    mut b = Box{value: 1}
+    mut receiver = Box{value: 1}
+    mut a [i64] = {1, 1}
+    mut m map[string:i64] = {"first": 1, "second": 1}
+    finish(x, b, receiver, a, m)
+    if x == 11 { passed += 1 } otherwise { failed += 1 }
+    if total == 2 { passed += 1 } otherwise { failed += 1 }
+    if b.value == 2 { passed += 1 } otherwise { failed += 1 }
+    if receiver.value == 2 { passed += 1 } otherwise { failed += 1 }
+    if a[0] == 21 && a[1] == 1 { passed += 1 } otherwise { failed += 1 }
+    if m["first"] == 31 && m["second"] == 1 { passed += 1 } otherwise { failed += 1 }
+    x = 3
+    mixed(x)
+    if x == 13 { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

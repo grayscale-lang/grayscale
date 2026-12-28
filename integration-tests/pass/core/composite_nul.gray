@@ -1,0 +1,13 @@
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut s = "A\x00B"
+    mut a [string] = {s}
+    mut err = error(.Unknown, s)
+
+    if "${a}" == "{\"A\x00B\"}" { passed += 1 } otherwise { failed += 1 }
+    if "${err}" == "Error{code: Unknown, msg: \"A\x00B\"}" { passed += 1 } otherwise { failed += 1 }
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

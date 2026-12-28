@@ -590,11 +590,11 @@ void gray_runtime_shutdown(void) {
 /* --- Panic --- */
 
 static _Noreturn void gray_panic_implementation(const char *code, const char *file,
-    int line, const char *format, va_list arguments) {
+    int line, const char *prefix, GrayString value, const char *format, va_list arguments) {
     /* Under `gray test`, a panic inside a test is a test failure, not a
      * process-ending event — hand it to the runner (never returns). */
     if (gray_test_active) {
-        gray_test_vfail(code, file, line, format, arguments);
+        gray_test_vfail(file, line, prefix, value, format, arguments);
     }
     fflush(stdout);
     int use_color = panic_use_color();
@@ -612,10 +612,19 @@ static _Noreturn void gray_panic_implementation(const char *code, const char *fi
 
     /* Message in bold */
     fprintf(stderr, " %s", use_color ? COLOR_BOLD : "");
+    fputs(prefix, stderr);
+    if (value.len) fwrite(value.data, 1, value.len, stderr);
     vfprintf(stderr, format, arguments);
     fprintf(stderr, "%s\n", use_color ? COLOR_RESET : "");
     gray_end_recoverable_thread();
     exit(1);
+}
+
+_Noreturn void gray_panic_string_at(const char *file, int line, const char *code,
+    const char *prefix, GrayString value, const char *suffix, ...) {
+    va_list arguments;
+    va_start(arguments, suffix);
+    gray_panic_implementation(code, file, line, prefix, value, suffix, arguments);
 }
 
 void gray_panic_code(const char *code, const char *format, ...) {
@@ -623,13 +632,13 @@ void gray_panic_code(const char *code, const char *format, ...) {
     va_start(arguments, format);
     /* No location of its own: fall back to the current statement's location,
      * stamped by generated code (NULL before the program's first statement). */
-    gray_panic_implementation(code, gray_panic_call_file, gray_panic_call_line, format, arguments);
+    gray_panic_implementation(code, gray_panic_call_file, gray_panic_call_line, "", (GrayString){0}, format, arguments);
 }
 
 void gray_panic_code_at(const char *file, int line, const char *code, const char *format, ...) {
     va_list arguments;
     va_start(arguments, format);
-    gray_panic_implementation(code, file, line, format, arguments);
+    gray_panic_implementation(code, file, line, "", (GrayString){0}, format, arguments);
 }
 
 /* Out-of-line failure tails for the checked-arithmetic helpers in runtime.h.

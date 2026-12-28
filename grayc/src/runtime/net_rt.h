@@ -14,6 +14,7 @@
 #define GRAY_NET_RT_H
 
 #include "platform_rt.h"
+#include <errno.h>
 
 #if GRAY_RUNTIME_WINDOWS
 
@@ -32,7 +33,7 @@ typedef int gray_socklen_t;
  * not the struct timeval that POSIX expects. Passing a timeval here silently
  * configures a nonsense timeout. */
 #define GRAY_SOCK_TIMEOUT_TYPE DWORD
-#define gray_sock_timeout_value(milliseconds, out) (*(out) = (DWORD)(milliseconds))
+#define gray_sock_timeout_value(milliseconds, out) (*(out) = (DWORD)((milliseconds) > UINT32_MAX ? UINT32_MAX : (milliseconds)))
 #define gray_sock_timeout_arg(timeout) ((const char *)&(timeout))
 
 #define GRAY_SEND_FLAGS 0
@@ -42,6 +43,7 @@ static inline void gray_sock_suppress_sigpipe(int file_descriptor) { (void)file_
  * failures a bind or listen can end with over to errno. */
 static inline void gray_sock_set_errno(void) {
     switch (WSAGetLastError()) {
+        case WSAEAFNOSUPPORT: case WSAEPROTONOSUPPORT: errno = ENOSYS; break;
         case WSAEADDRINUSE:    errno = EADDRINUSE; break;
         case WSAEADDRNOTAVAIL: errno = EADDRNOTAVAIL; break;
         case WSAEACCES:        errno = EACCES; break;
@@ -73,8 +75,10 @@ static inline void gray_net_startup(void) {
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -95,7 +99,9 @@ typedef socklen_t gray_socklen_t;
 static inline void gray_net_startup(void) {}
 
 /* A failed socket call has already set errno. */
-static inline void gray_sock_set_errno(void) {}
+static inline void gray_sock_set_errno(void) {
+    if (errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT) errno = ENOSYS;
+}
 
 /* Wakes the calls other threads are blocked in on a socket being closed.
  * Returns true if the descriptor still has to be closed. shutdown wakes them,
@@ -131,5 +137,96 @@ static inline void gray_sock_suppress_sigpipe(int file_descriptor) {
 #endif
 
 #endif
+
+/* Winsock SO_REUSEADDR permits overlapping live listeners. Keep normal
+ * binding for reuse and request exclusive ownership when reuse is off. */
+static inline int gray_sock_prepare_listener(int fd, bool reuse) {
+#if GRAY_RUNTIME_WINDOWS
+    if (reuse) return 0;
+    int option = 1;
+    return setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&option, sizeof(option));
+#else
+    int option = reuse ? 1 : 0;
+    return setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&option, sizeof(option));
+#endif
+}
+
+/* Never rely on the platform default or silently accept the opposite mode. */
+static inline bool gray_sock_ipv6_mode(int fd, bool dual_stack) {
+#ifdef IPV6_V6ONLY
+    int requested = dual_stack ? 0 : 1;
+    int actual = -1;
+    gray_socklen_t size = sizeof(actual);
+    return setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&requested, sizeof(requested)) == 0 &&
+           getsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, (char *)&actual, &size) == 0 && actual == requested;
+#else
+    (void)fd;
+    (void)dual_stack;
+    return false;
+#endif
+}
+
+/* Deadline-bound sockets stay nonblocking. Wait only for the
+ * remaining budget and translate Winsock's pending-operation errors. */
+static inline bool gray_sock_set_nonblocking(int fd, bool enable) {
+#if GRAY_RUNTIME_WINDOWS
+    u_long enabled = enable ? 1 : 0;
+    return ioctlsocket(fd, FIONBIO, &enabled) == 0;
+#else
+    int flags = fcntl(fd, F_GETFL, 0);
+    return flags >= 0 && fcntl(fd, F_SETFL, enable ? flags | O_NONBLOCK : flags & ~O_NONBLOCK) == 0;
+#endif
+}
+
+static inline bool gray_sock_nonblocking(int fd) {
+    return gray_sock_set_nonblocking(fd, true);
+}
+
+static inline int gray_sock_io_error(void) {
+#if GRAY_RUNTIME_WINDOWS
+    switch (WSAGetLastError()) {
+        case WSAEAFNOSUPPORT: case WSAEPROTONOSUPPORT: return ENOSYS;
+        case WSAEWOULDBLOCK: return EAGAIN;
+        case WSAEINPROGRESS: return EINPROGRESS;
+        case WSAETIMEDOUT: return ETIMEDOUT;
+        case WSAECONNREFUSED: return ECONNREFUSED;
+        case WSAECONNRESET: return ECONNRESET;
+        case WSAEINTR: return EINTR;
+        default: return EIO;
+    }
+#else
+    return errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT ? ENOSYS : errno;
+#endif
+}
+
+static inline int gray_sock_wait(int fd, bool writing, int ms) {
+#if GRAY_RUNTIME_WINDOWS
+    fd_set ready, errors;
+    FD_ZERO(&ready);
+    FD_ZERO(&errors);
+    FD_SET((SOCKET)fd, &ready);
+    FD_SET((SOCKET)fd, &errors);
+    struct timeval timeout = {ms / 1000, (ms % 1000) * 1000};
+    int result = select(0, writing ? NULL : &ready, writing ? &ready : NULL, &errors, &timeout);
+    if (result < 0) errno = gray_sock_io_error();
+    return result;
+#else
+    struct pollfd item = {fd, writing ? POLLOUT : POLLIN, 0};
+    return poll(&item, 1, ms);
+#endif
+}
+
+static inline int gray_sock_connect_error(int fd) {
+    int error = 0;
+    gray_socklen_t size = sizeof(error);
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (void *)&error, &size) != 0) return gray_sock_io_error();
+#if GRAY_RUNTIME_WINDOWS
+    if (error) {
+        WSASetLastError(error);
+        return gray_sock_io_error();
+    }
+#endif
+    return error;
+}
 
 #endif

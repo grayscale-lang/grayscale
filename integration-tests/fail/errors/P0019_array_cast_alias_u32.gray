@@ -1,0 +1,7 @@
+// expect-contains: cast to u32 failed
+alias Target = u32
+
+fn main() {
+    mut xs [i64] = {1, -1}
+    println(cast(xs, [Target]))
+}

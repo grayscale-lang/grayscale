@@ -1,0 +1,53 @@
+import @threads, @channels
+
+const Node struct {
+    value i64
+    children [Node]
+}
+
+unsafe fn update(label string, &left Node, delta i64, right Node, results Channel) {
+    assert(label == "update")
+    left.children[0].children[0].value += delta
+    channels.send(results, left.children[0].children[0].value)
+    channels.send(results, right.children[0].children[0].value)
+}
+
+fn next_value(&counter i64) -> i64 {
+    counter += 1
+    return counter
+}
+
+fn ordered(first i64, second i64) {
+    assert(first == 1 && second == 2)
+}
+
+unsafe fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut results = channels.open(2)
+    mut root = Node{children: {Node{children: {Node{value: 7}}}}}
+    mut worker = threads.spawn_arg(()update, "update", root, 2, root, results)
+    threads.join(worker)
+    left = channels.receive(results)
+    right = channels.receive(results)
+    if left == 9 && right == 7 && root.children[0].children[0].value == 7 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] arguments did not receive independent copies")
+        failed += 1
+    }
+
+    mut counter i64 = 0
+    mut other = threads.spawn_arg(()ordered, next_value(counter), next_value(counter))
+    threads.join(other)
+    if counter == 2 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] arguments were not evaluated exactly once")
+        failed += 1
+    }
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { panic("Multiple spawn argument tests failed") }
+    println("ALL TESTS PASSED")
+}

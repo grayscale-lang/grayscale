@@ -1382,7 +1382,12 @@ fn main() {
 
     // Codegen
     resolve.sanitize_program(program)
-    c_source = codegen.generate_program(program, opts.input_file)
+    // Compiler-provided structs have no declaration in the program AST.
+    mut builtin_fields map[string:[string]] = {:}
+    for_each name, info in checker^.structs {
+        if !info^.is_user_declared { builtin_fields[name] = info^.field_names }
+    }
+    c_source = codegen.generate_program(program, opts.input_file, builtin_fields)
     frontend_end_time i64 = time.now_ms()
 
     mut output_path string = opts.output_file

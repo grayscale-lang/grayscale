@@ -1,0 +1,32 @@
+const Node struct {
+    value i64
+    children [Node]
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut root = Node{children: {Node{children: {Node{value: 7}}}}}
+    mut branch = copy(root)
+    branch.children[0].children[0].value = 9
+    if root.children[0].children[0].value == 7 && branch.children[0].children[0].value == 9 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] changing the copy changed the original")
+        failed += 1
+    }
+
+    mut tree = Node{children: {root, Node{}}}
+    snapshot = copy(tree)
+    tree.children[0].children[0].children[0].value = 11
+    if snapshot.children[0].children[0].children[0].value == 7 && len(snapshot.children[1].children) == 0 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] changing the original changed a deeper copy")
+        failed += 1
+    }
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { panic("Recursive copy tests failed") }
+    println("ALL TESTS PASSED")
+}

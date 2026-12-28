@@ -1,0 +1,12 @@
+// expect-error: E5074
+// expect-error-count: 1
+
+import @threads
+
+fn worker(text string, target ^i64) {}
+
+unsafe fn main() {
+    mut value i64 = 1
+    mut t = threads.spawn_arg(()worker, "ok", addr(value))
+    threads.join(t)
+}

@@ -6,7 +6,7 @@
 import @server
 
 do stamp(req ^HttpRequest, resp ^HttpResponse) {
-    resp^.headers["X-Served-By"] = "grayscale"
+    resp^.headers["X-Served-By"] = {"grayscale"}
 }
 
 do main() {

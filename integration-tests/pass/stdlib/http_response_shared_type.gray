@@ -7,21 +7,34 @@
 
 import @http
 import @server
+import @net
+import @strings
 import @threads
 
 do home(req HttpRequest) -> HttpResponse {
+    assert(req.headers["X-Order"][0] == "a" && req.headers["X-Order"][1] == "b")
     mut resp = server.text(200, "hello " + req.path)
-    resp.headers["X-Custom"] = "yes"
+    resp.headers["X-Custom"] = {"yes"}
     return resp
 }
 
 do data(req HttpRequest) -> HttpResponse {
-    return server.json(200, "{}")
+    mut response = server.json(200, "{}")
+    http.header_add(response.headers, "Set-Cookie", "theme=dark")
+    http.header_add(response.headers, "set-cookie", "lang=en")
+    return response
+}
+
+do duplicate(req HttpRequest) -> HttpResponse {
+    mut response = server.text(200, "ignored")
+    http.header_add(response.headers, "content-type", "application/json")
+    return response
 }
 
 do relay(req HttpRequest) -> HttpResponse {
-    mut headers map[string:string] = {:}
+    mut headers map[string:[string]] = {:}
     mut upstream http.HttpResponse, err Error = http.get("http://127.0.0.1:18741/data", headers)
+    assert(err == nil)
     return upstream
 }
 
@@ -29,13 +42,14 @@ do serve() {
     mut router = server.add_router()
     server.add_route(router, "GET", "/home", ()home)
     server.add_route(router, "GET", "/data", ()data)
+    server.add_route(router, "GET", "/duplicate", ()duplicate)
     server.add_route(router, "GET", "/relay", ()relay)
     server.listen(router, 18741, "127.0.0.1")
 }
 
 do build(name string) -> server.HttpResponse {
     mut resp = server.html(200, "<p>" + name + "</p>")
-    resp.headers["X-Name"] = name + "!"
+    resp.headers["X-Name"] = {name + "!"}
     return resp
 }
 
@@ -46,8 +60,8 @@ unsafe do main() {
     mut text = server.text(200, "a")
     mut json_resp = server.json(201, "{}")
     mut moved = server.redirect(302, "/next")
-    if text.headers["Content-Type"] == "text/plain" && json_resp.headers["Content-Type"] == "application/json" &&
-        moved.body == "" && moved.headers["Location"] == "/next" {
+    if text.headers["Content-Type"][0] == "text/plain" && json_resp.headers["Content-Type"][0] == "application/json" &&
+        moved.body == "" && moved.headers["Location"][0] == "/next" {
         println("  [PASS] builders set Content-Type and Location headers")
         passed += 1
     } otherwise {
@@ -56,7 +70,7 @@ unsafe do main() {
     }
 
     mut built = build("bob")
-    if built.body == "<p>bob</p>" && built.headers["X-Name"] == "bob!" && built.headers["Content-Type"] == "text/html" {
+    if built.body == "<p>bob</p>" && built.headers["X-Name"][0] == "bob!" && built.headers["Content-Type"][0] == "text/html" {
         println("  [PASS] returned response keeps its body and headers")
         passed += 1
     } otherwise {
@@ -68,10 +82,11 @@ unsafe do main() {
     threads.detach(worker)
     sleep_ms(300)
 
-    mut headers map[string:string] = {:}
+    mut headers map[string:[string]] = {:}
+    headers["X-Order"] = {"a", "b"}
     mut home_resp HttpResponse, home_err Error = http.get("http://127.0.0.1:18741/home", headers)
-    if home_resp.status == 200 && home_resp.body == "hello /home" && home_resp.headers["X-Custom"] == "yes" &&
-        home_resp.headers["Content-Type"] == "text/plain" {
+    if home_err == nil && home_resp.status == 200 && home_resp.body == "hello /home" && home_resp.headers["X-Custom"][0] == "yes" &&
+        home_resp.headers["Content-Type"][0] == "text/plain" {
         println("  [PASS] server sends every header")
         passed += 1
     } otherwise {
@@ -80,13 +95,25 @@ unsafe do main() {
     }
 
     mut relayed, relay_err = http.get("http://127.0.0.1:18741/relay", headers)
-    if relayed.status == 200 && relayed.body == "{}" && relayed.headers["Content-Type"] == "application/json" {
+    cookies = http.header_values(relayed.headers, "SET-COOKIE")
+    assert(len(cookies) == 2 && cookies[0] == "theme=dark" && cookies[1] == "lang=en")
+    if relay_err == nil && relayed.status == 200 && relayed.body == "{}" && relayed.headers["Content-Type"][0] == "application/json" {
         println("  [PASS] handler returns an http.get response unchanged")
         passed += 1
     } otherwise {
         println("  [FAIL] handler returns an http.get response unchanged")
         failed += 1
     }
+
+    mut connection, dial_error = net.connect("127.0.0.1", 18741)
+    assert(dial_error == nil)
+    mut _, send_error = net.send(connection, "GET /data HTTP/1.1\r\nHost: localhost\r\nhOST: localhost\r\n\r\n")
+    assert(send_error == nil)
+    mut line, read_error = net.receive_line(connection, 1024)
+    assert(read_error == nil && strings.contains(line, "400 Bad Request"))
+    net.close(connection)
+    mut bad, bad_err = http.get("http://127.0.0.1:18741/duplicate")
+    assert(bad_err == nil && bad.status == 500)
 
     println("Passed: ${passed}, Failed: ${failed}")
     if failed > 0 {

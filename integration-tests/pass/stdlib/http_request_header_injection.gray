@@ -5,7 +5,7 @@
 
 import @http
 
-do rejected(headers map[string:string]) -> bool {
+do rejected(headers map[string:[string]]) -> bool {
     // Nothing listens on this port: an unchecked header would reach
     // ConnectionRefused instead of InvalidInput.
     mut _, err = http.get("http://127.0.0.1:47299/", headers)
@@ -17,7 +17,7 @@ do main() {
     mut passed i64 = 0
     mut failed i64 = 0
 
-    if rejected({"X-Inject": "a\r\nX-Evil: 1"}) {
+    if rejected({"X-Inject": {"a\r\nX-Evil: 1"}}) {
         println("  [PASS] CR LF in a value")
         passed += 1
     } otherwise {
@@ -25,7 +25,7 @@ do main() {
         failed += 1
     }
 
-    if rejected({"X-N\r\nY": "z"}) {
+    if rejected({"X-N\r\nY": {"z"}}) {
         println("  [PASS] CR LF in a name")
         passed += 1
     } otherwise {
@@ -33,7 +33,7 @@ do main() {
         failed += 1
     }
 
-    if rejected({"X-Nul": "a\0b"}) {
+    if rejected({"X-Nul": {"a\0b"}}) {
         println("  [PASS] NUL in a value")
         passed += 1
     } otherwise {
@@ -41,7 +41,7 @@ do main() {
         failed += 1
     }
 
-    if rejected({"Bad Name": "v"}) {
+    if rejected({"Bad Name": {"v"}}) {
         println("  [PASS] space in a name")
         passed += 1
     } otherwise {
@@ -49,7 +49,7 @@ do main() {
         failed += 1
     }
 
-    mut _, ok_err = http.get("http://127.0.0.1:47299/", {"X-Token": "abc 123"})
+    mut _, ok_err = http.get("http://127.0.0.1:47299/", {"X-Token": {"abc 123"}})
     if ok_err != nil && ok_err.code == .ConnectionRefused {
         println("  [PASS] a valid header still reaches the connection")
         passed += 1

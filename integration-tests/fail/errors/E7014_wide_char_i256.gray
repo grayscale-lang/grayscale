@@ -1,0 +1,4 @@
+fn main() {
+    const n i256 = 55296
+    println(char(n))
+}

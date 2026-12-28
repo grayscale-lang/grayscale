@@ -355,7 +355,7 @@ fn checker_substitute_generics(checker ^TypeChecker, type_text string) -> string
 fn strip_stdlib_qualifiers(checker ^TypeChecker, written_name string) -> string {
     if !strings.contains(written_name, ".") { return written_name }
     mut result string = written_name
-    for_each opaque_name in {"Arena", "Builder", "Thread", "Mutex", "SpinLock", "Channel", "Socket", "Listener", "Database", "Router", "HttpRequest", "HttpResponse", "ExecResult", "FileInfo", "UUID"} {
+    for_each opaque_name in {"Arena", "Builder", "Thread", "Mutex", "SpinLock", "Channel", "Socket", "SocketConfig", "ListenerConfig", "Listener", "Database", "Router", "HttpRequest", "HttpServer", "HttpClient", "HttpResponse", "HttpStream", "ExecResult", "FileInfo", "UUID"} {
         for_each owner in stdlib_opaque_modules(opaque_name) {
             result = strings.replace(result, "${owner}.${opaque_name}", opaque_name)
             for_each alias_entry in checker^.import_aliases {
@@ -2646,12 +2646,12 @@ fn resolve_infix_expr(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayTyp
         right_type_name = types.type_display_name(right)
         if right^.kind == types.TypeKind.ARRAY && right^.element_type != "" {
             element_type = checker_type_from_name(checker, right^.element_type)
-            if element_type^.kind != types.TypeKind.UNKNOWN && !types_assignable(checker, element_type, left) && left^.name != right^.element_type {
+            if element_type^.kind != types.TypeKind.UNKNOWN && !types_assignable(checker, element_type, left) && left_type_name != right^.element_type {
                 mismatch = true
             }
         } or right^.kind == types.TypeKind.MAP && right^.key_type != "" {
             key_type_of_right = checker_type_from_name(checker, right^.key_type)
-            if key_type_of_right^.kind != types.TypeKind.UNKNOWN && !types_assignable(checker, key_type_of_right, left) && left^.name != right^.key_type {
+            if key_type_of_right^.kind != types.TypeKind.UNKNOWN && !types_assignable(checker, key_type_of_right, left) && left_type_name != right^.key_type {
                 mismatch = true
             }
         } or right^.kind == types.TypeKind.STRING {
@@ -3081,7 +3081,6 @@ fn resolve_expression_inner(checker ^TypeChecker, node ^ast.AstNode) -> ^types.G
 fn struct_literal_value_mismatches_field(checker ^TypeChecker, expected_type ^types.GrayType, value_type ^types.GrayType) -> bool {
     if value_type^.kind == types.TypeKind.UNKNOWN || expected_type^.kind == types.TypeKind.UNKNOWN { return false }
     if expected_type^.kind == types.TypeKind.ENUM && is_int_kind(value_type^.kind) { return false }
-    if is_int_kind(expected_type^.kind) && value_type^.kind == types.TypeKind.STRUCT { return false }
     if value_type^.kind == types.TypeKind.NIL_TYPE && (expected_type^.kind == types.TypeKind.POINTER || expected_type^.kind == types.TypeKind.ERROR) { return false }
     if !types_assignable(checker, expected_type, value_type) { return true }
     if expected_type^.kind == types.TypeKind.POINTER && expected_type^.name != "" && value_type^.name != "" && expected_type^.name != value_type^.name { return true }
@@ -3091,6 +3090,11 @@ fn struct_literal_value_mismatches_field(checker ^TypeChecker, expected_type ^ty
 
 // Struct literal.
 fn resolve_struct_value(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayType {
+    // The networking configuration types have public literal constructors.
+    bare = strip_stdlib_qualifiers(checker, node^.struct_value^.name)
+    if ((bare == "ListenerConfig" || bare == "SocketConfig") && program_imports_module(checker, "net")) || (bare == "HttpClient" && program_imports_module(checker, "http")) || (bare == "HttpServer" && program_imports_module(checker, "server")) {
+        node^.struct_value^.name = bare
+    }
     struct_name = resolve_type_alias(checker, checker_substitute_generics(checker, node^.struct_value^.name))
 
     mark_written_type_module_used(checker, struct_name)
@@ -3103,7 +3107,7 @@ fn resolve_struct_value(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayT
     }
     // A stdlib opaque type (UUID, Mutex, ...) has no literal form, and SourceLocation is
     // compiler-provided: only here() makes one
-    if (stdlib_opaque_type_available(checker, struct_name) && (si == nil || !si^.is_user_declared)) || struct_name == "SourceLocation" {
+    if (struct_name != "ListenerConfig" && struct_name != "SocketConfig" && struct_name != "HttpClient" && struct_name != "HttpServer" && stdlib_opaque_type_available(checker, struct_name) && (si == nil || !si^.is_user_declared)) || struct_name == "SourceLocation" {
         add_diagnostic(checker, "E4016", error_registry.registry_message_formatted("E4016", {struct_name}), node^.tok.file, node^.tok.line, node^.tok.col)
         return checker^.pool^.type_unknown
     }
@@ -3224,6 +3228,7 @@ fn resolve_cast_expr(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayType
 
     if src_t == nil { src_t = check_expression_as(checker, node^.cast_data^.value, dst_t) }
 
+    if dst_t^.kind == types.TypeKind.CHAR { check_char_constant(checker, node, node^.cast_data^.value) }
     if src_t^.kind == types.TypeKind.POINTER && dst_t^.kind == types.TypeKind.POINTER {
         message = fmt.sprintf("cast() cannot reinterpret pointer types ('%s' to '%s'); pointer casts are not supported", {shown_type(checker, src_t), written_target})
         add_diagnostic(checker, "E3167", message, node^.tok.file, node^.tok.line, node^.tok.col)
@@ -3262,7 +3267,9 @@ fn resolve_cast_expr(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayType
             if src_t^.element_type != "" && dst_t^.element_type != "" {
                 src_elem = checker_type_from_name(checker, src_t^.element_type)
                 dst_elem = checker_type_from_name(checker, dst_t^.element_type)
-                if types.type_is_numeric(src_elem) && types.type_is_numeric(dst_elem) { allowed = true }
+                // A bare type parameter is checked again for each instantiation.
+                allowed = (strings.starts_with(src_t^.element_type, "?") || types.type_is_numeric(src_elem)) &&
+                          (strings.starts_with(dst_t^.element_type, "?") || types.type_is_numeric(dst_elem))
             } otherwise {
                 allowed = true
             }
@@ -4651,6 +4658,9 @@ fn size_of_type_spelling(checker ^TypeChecker, argument ^ast.AstNode) -> string 
         return argument^.label^.value
     }
     if argument^.kind == ast.NodeKind.MEMBER_EXPR && argument^.member^.object != nil && argument^.member^.object^.kind == ast.NodeKind.LABEL && is_imported_module_name(checker, argument^.member^.object^.label^.value) {
+        qualifier = argument^.member^.object^.label^.value
+        if scope.scope_lookup(checker^.current_scope, qualifier) != nil { return "" }
+        if stdlib_constant_type(checker, resolve_import_alias(checker, qualifier), argument^.member^.member) != nil { return "" }
         return "${argument^.member^.object^.label^.value}.${argument^.member^.member}"
     }
     return ""
@@ -4728,7 +4738,7 @@ fn report_write_to_handle_member(checker ^TypeChecker, report_node ^ast.AstNode,
             mut type_name = ""
             if object_type^.kind == types.TypeKind.STRUCT { type_name = object_type^.name }
             if object_type^.kind == types.TypeKind.POINTER { type_name = object_type^.element_type }
-            if arrays.contains({"UUID", "Builder", "Channel", "Thread", "Arena", "Database", "Router", "Socket", "Listener", "FileInfo", "ExecResult"}, type_name) && stdlib_opaque_type_available(checker, type_name) || type_name == "SourceLocation" {
+            if arrays.contains({"UUID", "Builder", "Channel", "Thread", "Arena", "Database", "Router", "Socket", "Listener", "HttpStream", "FileInfo", "ExecResult"}, type_name) && stdlib_opaque_type_available(checker, type_name) || type_name == "SourceLocation" {
                 add_diagnostic(checker, "E3219", error_registry.registry_message_formatted("E3219", {current^.member^.member, type_name}), report_node^.tok.file, report_node^.tok.line, report_node^.tok.col)
                 return true
             }
@@ -4886,12 +4896,21 @@ fn is_scalar_argument_builtin(name string) -> bool {
            name == "sleep_s" || name == "sleep_ms" || name == "sleep_ns"
 }
 
-// True for an integer literal expression: a number, a sign, or arithmetic on those.
-fn is_integer_literal_expression(node ^ast.AstNode) -> bool {
-    if node^.kind == ast.NodeKind.INT_VALUE { return true }
-    if node^.kind == ast.NodeKind.PREFIX_EXPR { return is_integer_literal_expression(node^.prefix^.right) }
-    if node^.kind == ast.NodeKind.INFIX_EXPR { return is_integer_literal_expression(node^.infix^.left) && is_integer_literal_expression(node^.infix^.right) }
-    return false
+// A wide integer constructor preserves its integer literal at full width.
+fn check_char_constant(checker ^TypeChecker, node ^ast.AstNode, argument ^ast.AstNode) {
+    mut operand = argument
+    if argument^.kind == ast.NodeKind.CALL_EXPR && len(argument^.call^.args) == 1 &&
+       argument^.call^.function^.kind == ast.NodeKind.LABEL && types.is_bigint_type(argument^.call^.function^.label^.value) {
+        operand = argument^.call^.args[0]
+    } or argument^.kind == ast.NodeKind.CAST_EXPR && types.is_bigint_type(argument^.cast_data^.target_type) {
+        operand = argument^.cast_data^.value
+    }
+    folded, is_constant = fold_constant(checker, operand)
+    if !is_constant || folded.is_decimal || folded.is_too_large { return }
+    value, fits = folding.literal_value_as_i64(folded)
+    if !fits || value < 0 || value > MAX_CODEPOINT || (value >= SURROGATE_MIN && value <= SURROGATE_MAX) {
+        add_diagnostic(checker, "E7014", error_registry.registry_message_formatted("E7014", {folding.literal_text(folded)}), node^.tok.file, node^.tok.line, node^.tok.col)
+    }
 }
 
 // Reports an error unless argument `index` (1-based) of `callee` has the kind `want`:
@@ -4965,12 +4984,7 @@ fn resolve_scalar_argument_builtin(checker ^TypeChecker, node ^ast.AstNode, name
     if count == 0 { return result }
 
     if name == "char" {
-        if is_integer_literal_expression(arguments[0]) {
-            value, folded, _ = fold_const_integer(checker, arguments[0])
-            if folded && (value < 0 || value > MAX_CODEPOINT || (value >= SURROGATE_MIN && value <= SURROGATE_MAX)) {
-                add_diagnostic(checker, "E7014", error_registry.registry_message_formatted("E7014", {"${value}"}), node^.tok.file, node^.tok.line, node^.tok.col)
-            }
-        }
+        check_char_constant(checker, node, arguments[0])
         argument_type = resolve_expression(checker, arguments[0])
         reject_multi_return_in_single_position(checker, arguments[0])
         if !is_int_kind(argument_type^.kind) && argument_type^.kind != types.TypeKind.CHAR {
@@ -5043,8 +5057,22 @@ fn resolve_builtin_call(checker ^TypeChecker, node ^ast.AstNode, name string) ->
         }
         written = size_of_type_spelling(checker, argument)
         if written == "" {
-            add_diagnostic(checker, "E5069", error_registry.registry_message("E5069"), argument^.tok.file, argument^.tok.line, argument^.tok.col)
-            resolve_quietly(checker, argument)
+            value_type = resolve_expression(checker, argument)
+            // The unbound pass cannot size a generic operand yet.
+            if len(checker^.generics.names) > 0 && checker^.generics.types[0] == "" { return checker^.pool^.type_i64 }
+            kind = value_type^.kind
+            if kind == types.TypeKind.RANGE {
+                add_diagnostic(checker, "E3205", error_registry.registry_message("E3205"), argument^.tok.file, argument^.tok.line, argument^.tok.col)
+            } or kind == types.TypeKind.VOID || kind == types.TypeKind.NIL_TYPE || kind == types.TypeKind.C_FUNCTION || kind == types.TypeKind.UNKNOWN {
+                add_diagnostic(checker, "E5069", error_registry.registry_message("E5069"), argument^.tok.file, argument^.tok.line, argument^.tok.col)
+            } otherwise {
+                // Keep only the static type so codegen cannot evaluate the operand.
+                label_node = ast.ast_alloc(ast.NodeKind.LABEL, argument^.tok)
+                ast.ast_convert_to_label(label_node, types.type_display_name(value_type))
+                // Each instantiation retains its own call form.
+                resolved_args [^ast.AstNode] = {label_node}
+                node^.call^.args = resolved_args
+            }
             return checker^.pool^.type_i64
         }
         // A type parameter is checked where its argument is named; codegen sizes
@@ -5168,7 +5196,8 @@ fn resolve_builtin_call(checker ^TypeChecker, node ^ast.AstNode, name string) ->
             add_diagnostic(checker, "E5037", error_registry.registry_message("E5037"), node^.tok.file, node^.tok.line, node^.tok.col)
             return checker^.pool^.type_unknown
         }
-        handle_name = handle_type_in_copied_type(checker, copied_type, 0)
+        mut visited [string] = {}
+        handle_name = handle_type_in_copied_type(checker, copied_type, visited)
         if handle_name != "" {
             add_diagnostic(checker, "E5070", error_registry.registry_message_formatted("E5070", {handle_name}), node^.tok.file, node^.tok.line, node^.tok.col)
             return checker^.pool^.type_unknown
@@ -5230,26 +5259,38 @@ fn resolve_builtin_call(checker ^TypeChecker, node ^ast.AstNode, name string) ->
     return checker^.pool^.type_unknown
 }
 
-// The handle type a copied value reaches through struct fields, array elements or map
-// values, or "". A handle shares its state with every copy; a pointer is not followed,
-// as copy() leaves it aliased.
-fn handle_type_in_copied_type(checker ^TypeChecker, copied_type ^types.GrayType, depth i64) -> string {
-    if copied_type == nil || depth > MAX_TYPE_DISPLAY_DEPTH { return "" }
+// Visit each declaration once, including inactive variant payloads.
+// Pointers stay aliased by copy(), so their pointees are not traversed.
+fn handle_type_in_copied_type(checker ^TypeChecker, copied_type ^types.GrayType, &visited [string]) -> string {
+    if copied_type == nil { return "" }
     if copied_type^.kind == types.TypeKind.ARRAY && copied_type^.element_type != "" {
-        return handle_type_in_copied_type(checker, checker_type_from_name(checker, copied_type^.element_type), depth + 1)
+        return handle_type_in_copied_type(checker, checker_type_from_name(checker, copied_type^.element_type), visited)
     }
     if copied_type^.kind == types.TypeKind.MAP && copied_type^.value_type != "" {
-        return handle_type_in_copied_type(checker, checker_type_from_name(checker, copied_type^.value_type), depth + 1)
+        return handle_type_in_copied_type(checker, checker_type_from_name(checker, copied_type^.value_type), visited)
     }
-    if copied_type^.kind != types.TypeKind.STRUCT || copied_type^.name == "" { return "" }
-    handle_names [string] = {"Builder", "Channel", "Mutex", "SpinLock", "Thread", "Database", "Router", "Socket", "Listener", "Arena"}
+    if copied_type^.kind != types.TypeKind.STRUCT && copied_type^.kind != types.TypeKind.ENUM { return "" }
+    if copied_type^.name == "" || arrays.contains(visited, copied_type^.name) { return "" }
+    arrays.append(visited, copied_type^.name)
+    if copied_type^.kind == types.TypeKind.ENUM {
+        enum_info = find_enum(checker, copied_type^.name)
+        if enum_info == nil || !enum_info^.is_tagged { return "" }
+        for_each payloads in enum_info^.variant_payload_types {
+            for_each payload_type in payloads {
+                found = handle_type_in_copied_type(checker, checker_type_from_name(checker, payload_type), visited)
+                if found != "" { return found }
+            }
+        }
+        return ""
+    }
+    handle_names [string] = {"Builder", "Channel", "Mutex", "SpinLock", "Thread", "Database", "Router", "Socket", "Listener", "HttpStream", "Arena"}
     for_each handle_name in handle_names {
         if copied_type^.name == handle_name { return handle_name }
     }
     struct_info = find_struct(checker, copied_type^.name)
     if struct_info == nil { return "" }
     for_each field_type in struct_info^.field_types {
-        found = handle_type_in_copied_type(checker, field_type, depth + 1)
+        found = handle_type_in_copied_type(checker, field_type, visited)
         if found != "" { return found }
     }
     return ""
@@ -5259,60 +5300,65 @@ fn handle_type_in_copied_type(checker ^TypeChecker, copied_type ^types.GrayType,
 // through struct fields, array elements, map values or enum payloads. A thread
 // given such a value would reach the spawner's memory, or `new()` memory
 // shared without synchronization.
-fn holds_pointer_or_function(checker ^TypeChecker, value_type ^types.GrayType, depth i64) -> bool {
-    if value_type == nil || depth > MAX_TYPE_DISPLAY_DEPTH { return false }
+fn holds_pointer_or_function(checker ^TypeChecker, value_type ^types.GrayType, visited [string]) -> bool {
+    if value_type == nil { return false }
     kind = value_type^.kind
     if kind == types.TypeKind.POINTER || kind == types.TypeKind.FUNCTION || kind == types.TypeKind.C_FUNCTION { return true }
     if kind == types.TypeKind.ARRAY && value_type^.element_type != "" {
-        return holds_pointer_or_function(checker, checker_type_from_name(checker, value_type^.element_type), depth + 1)
+        return holds_pointer_or_function(checker, checker_type_from_name(checker, value_type^.element_type), visited)
     }
     if kind == types.TypeKind.MAP && value_type^.value_type != "" {
-        return holds_pointer_or_function(checker, checker_type_from_name(checker, value_type^.value_type), depth + 1)
+        return holds_pointer_or_function(checker, checker_type_from_name(checker, value_type^.value_type), visited)
     }
-    if kind == types.TypeKind.ENUM && value_type^.name != "" {
+    if kind != types.TypeKind.STRUCT && kind != types.TypeKind.ENUM { return false }
+    if value_type^.name == "" || arrays.contains(visited, value_type^.name) { return false }
+    mut next_visited [string] = visited
+    arrays.append(next_visited, value_type^.name)
+    if kind == types.TypeKind.ENUM {
         enum_info = find_enum(checker, value_type^.name)
         if enum_info == nil || !enum_info^.is_tagged { return false }
         for_each payloads in enum_info^.variant_payload_types {
             for_each payload_type in payloads {
-                if holds_pointer_or_function(checker, checker_type_from_name(checker, payload_type), depth + 1) { return true }
+                if holds_pointer_or_function(checker, checker_type_from_name(checker, payload_type), next_visited) { return true }
             }
         }
         return false
     }
-    if kind != types.TypeKind.STRUCT || value_type^.name == "" { return false }
     struct_info = find_struct(checker, value_type^.name)
     if struct_info == nil { return false }
     for_each field_type in struct_info^.field_types {
-        if holds_pointer_or_function(checker, field_type, depth + 1) { return true }
+        if holds_pointer_or_function(checker, field_type, next_visited) { return true }
     }
     return false
 }
 
-// threads.spawn_arg(fn, argument): `fn` must be func(T) for the exact type T of
-// `argument` (E5026 otherwise, E3066 for any other function signature), and T
-// may not hold a pointer or function value (E5074).
+// Each parameter receives its own copy, including mutable parameters.
 fn check_spawn_arg_call(checker ^TypeChecker, node ^ast.AstNode, arg_types [^types.GrayType]) {
     arguments = node^.call^.args
-    function_type = arg_types[0]
-    value_type = arg_types[1]
-    if function_type^.kind == types.TypeKind.UNKNOWN || value_type^.kind == types.TypeKind.UNKNOWN { return }
-    value_node = arguments[1]
-    value_name = types.type_display_name(value_type)
-    shown_name = shown_type(checker, value_type)
-    if holds_pointer_or_function(checker, value_type, 0) {
-        add_diagnostic(checker, "E5074", error_registry.registry_message_formatted("E5074", {shown_name}), value_node^.tok.file, value_node^.tok.line, value_node^.tok.col)
-        return
-    }
-    // func(P) with P not the argument's type: the argument is what mismatches.
-    function_name = function_type^.name
-    if function_type^.kind == types.TypeKind.FUNCTION && strings.starts_with(function_name, "func(") && strings.ends_with(function_name, ")") && !strings.contains(function_name, "->") && !strings.contains(function_name, ",") {
-        parameter_name = strings.slice(function_name, 5, len(function_name) - 1)
-        if parameter_name != "" && parameter_name != value_name {
-            report_argument_type(checker, value_node, 2, "threads.spawn_arg", parameter_name, shown_name)
+    callback = arg_types[0]
+    if callback^.kind == types.TypeKind.UNKNOWN { return }
+    signature = callback^.func_sig
+    matches_shape = signature != nil && signature^.param_count == len(arguments) - 1 && signature^.return_count == 0
+    mut expected [string] = {}
+    for i in range(1, len(arguments)) {
+        value = arg_types[i]
+        if value^.kind == types.TypeKind.UNKNOWN { return }
+        argument = arguments[i]
+        mut visited [string] = {}
+        if holds_pointer_or_function(checker, value, visited) {
+            add_diagnostic(checker, "E5074", error_registry.registry_message_formatted("E5074", {shown_type(checker, value)}), argument^.tok.file, argument^.tok.line, argument^.tok.col)
+            return
+        }
+        if !matches_shape {
+            arrays.append(expected, types.type_display_name(value))
+        } or signature^.param_types[i - 1] != types.type_display_name(value) {
+            report_argument_type(checker, argument, i + 1, "threads.spawn_arg", signature^.param_types[i - 1], shown_type(checker, value))
             return
         }
     }
-    check_function_argument_signature(checker, arguments[0], function_type, "threads.spawn_arg", 1, "func(${value_name})")
+    if !matches_shape {
+        check_function_argument_signature(checker, arguments[0], callback, "threads.spawn_arg", 1, "func(${strings.join(expected, ",")})")
+    }
 }
 
 // error(code ErrorCode, message string = ""): the code is an ErrorCode or a
@@ -5404,10 +5450,11 @@ fn argument_kind_matches(kind string, actual ^types.GrayType) -> bool {
         is "SPINLOCK" { return actual^.kind == types.TypeKind.STRUCT && actual^.name == "SpinLock" }
         is "ARENA" { return actual^.kind == types.TypeKind.STRUCT && actual^.name == "Arena" }
         is "DATABASE" { return actual^.kind == types.TypeKind.STRUCT && actual^.name == "Database" }
+        is "HTTP_SERVER" { return actual^.kind == types.TypeKind.STRUCT && actual^.name == "HttpServer" }
         is "ROUTER" { return actual^.kind == types.TypeKind.STRUCT && actual^.name == "Router" }
         is "POINTER" { return actual^.kind == types.TypeKind.POINTER }
         is "U8_ARRAY" { return actual^.kind == types.TypeKind.ARRAY && actual^.element_type == "u8" }
-        is "STRING_MAP" { return actual^.kind == types.TypeKind.MAP && actual^.key_type == "string" && actual^.value_type == "string" }
+        is "HTTP_HEADERS" { return actual^.kind == types.TypeKind.MAP && actual^.key_type == "string" && actual^.value_type == "[string]" }
         is "STRING_ARRAY" { return actual^.kind == types.TypeKind.ARRAY && actual^.element_type == "string" }
         is "CHAR_ARRAY" { return actual^.kind == types.TypeKind.ARRAY && actual^.element_type == "char" }
         is "STRING_GRID" { return actual^.kind == types.TypeKind.ARRAY && actual^.element_type == "[string]" }
@@ -5435,7 +5482,7 @@ fn expected_kind_name(kind string) -> string {
         is "BUILDER" { return "Builder" }
         is "UUID" { return "UUID" }
         is "U8_ARRAY" { return "[u8]" }
-        is "STRING_MAP" { return "map[string:string]" }
+        is "HTTP_HEADERS" { return "map[string:[string]]" }
         is "STRING_ARRAY" { return "[string]" }
         is "CHAR_ARRAY" { return "[char]" }
         is "STRING_GRID" { return "[[string]]" }
@@ -5445,6 +5492,7 @@ fn expected_kind_name(kind string) -> string {
         is "SPINLOCK" { return "SpinLock" }
         is "ARENA" { return "Arena" }
         is "DATABASE" { return "Database" }
+        is "HTTP_SERVER" { return "HttpServer" }
         is "ROUTER" { return "Router" }
         is "POINTER" { return "a pointer" }
         is "I64_POINTER" { return "^i64" }
@@ -5518,14 +5566,17 @@ fn check_stdlib_arguments(checker ^TypeChecker, node ^ast.AstNode, signature ^st
         arrays.append(arg_types, checker^.pool^.type_unknown)
         arrays.append(is_resolved, false)
     }
-    if argument_count < signature^.min_args || argument_count > signature^.max_args {
+    if argument_count < signature^.min_args || (signature^.max_args >= 0 && argument_count > signature^.max_args) {
         mut expected_count = "${signature^.min_args}"
-        if signature^.min_args != signature^.max_args { expected_count = "${signature^.min_args} to ${signature^.max_args}" }
+        if signature^.max_args < 0 { expected_count = "at least ${signature^.min_args}" }
+        or signature^.min_args != signature^.max_args { expected_count = "${signature^.min_args} to ${signature^.max_args}" }
         // An extra argument that names a type is reported as a value before the count
-        for extra_index in range(signature^.max_args, argument_count) {
-            if argument_count > signature^.max_args && arguments[extra_index]^.kind == ast.NodeKind.LABEL && type_argument_names_a_type(checker, arguments[extra_index]^.label^.value) {
-                arg_types[extra_index] = resolve_expression(checker, arguments[extra_index])
-                is_resolved[extra_index] = true
+        if signature^.max_args >= 0 && argument_count > signature^.max_args {
+            for extra_index in range(signature^.max_args, argument_count) {
+                if arguments[extra_index]^.kind == ast.NodeKind.LABEL && type_argument_names_a_type(checker, arguments[extra_index]^.label^.value) {
+                    arg_types[extra_index] = resolve_expression(checker, arguments[extra_index])
+                    is_resolved[extra_index] = true
+                }
             }
         }
         add_diagnostic(checker, "E5008", error_registry.registry_message_formatted("E5008", {callee_name, expected_count, "${argument_count}"}), node^.tok.file, node^.tok.line, node^.tok.col)
@@ -5618,9 +5669,9 @@ fn check_stdlib_arguments(checker ^TypeChecker, node ^ast.AstNode, signature ^st
         } or kind == "STRING_ARRAY" && argument^.kind == ast.NodeKind.ARRAY_VALUE && len(argument^.array_value^.elements) == 0 {
             // an empty literal takes its element type from the parameter
             slot = types.type_array(checker^.pool, "string")
-        } or kind == "STRING_MAP" && argument^.kind == ast.NodeKind.MAP_VALUE && len(argument^.map_value^.keys) == 0 {
+        } or kind == "HTTP_HEADERS" && argument^.kind == ast.NodeKind.MAP_VALUE && len(argument^.map_value^.keys) == 0 {
             // an empty map literal takes its key and value types from the parameter
-            slot = types.type_map(checker^.pool, "string", "string")
+            slot = types.type_map(checker^.pool, "string", "[string]")
         } or kind_is_slot_of_first(kind) {
             first_type = checker^.pool^.type_unknown
             if argument_count > 0 {
@@ -5798,7 +5849,7 @@ fn check_stdlib_module_arguments(checker ^TypeChecker, node ^ast.AstNode, signat
     if signature^.module == "threads" {
         if signature^.name == "spawn" && argument_count >= 1 && len(arg_types) >= 1 {
             check_function_argument_signature(checker, arguments[0], arg_types[0], callee, 1, "func()")
-        } or signature^.name == "spawn_arg" && argument_count == 2 && len(arg_types) >= 2 {
+        } or signature^.name == "spawn_arg" && argument_count >= 2 && len(arg_types) == argument_count {
             check_spawn_arg_call(checker, node, arg_types)
         }
     } or signature^.module == "server" {
@@ -5807,7 +5858,22 @@ fn check_stdlib_module_arguments(checker ^TypeChecker, node ^ast.AstNode, signat
         } or signature^.name == "add_middleware" && argument_count == 2 && len(arg_types) >= 2 {
             check_function_argument_signature(checker, arguments[1], arg_types[1], callee, 2, "func(^HttpRequest,^HttpResponse)")
         }
+    } or signature^.module == "http" && (signature^.name == "read" || signature^.name == "close" || signature^.name == "request") && len(arg_types) > 0 {
+        mut expected = "HttpStream"
+        if signature^.name == "request" { expected = "HttpClient" }
+        if arg_types[0]^.kind != types.TypeKind.STRUCT || arg_types[0]^.name != expected {
+            report_argument_type(checker, arguments[0], 1, callee, expected, shown_type(checker, arg_types[0]))
+        }
     } or signature^.module == "net" {
+        listener_config = signature^.name == "listen_config" && argument_count == 1
+        if (listener_config || (signature^.name == "connect" && argument_count == 3) || (signature^.name == "accept" && argument_count == 2)) && len(arg_types) == argument_count {
+            config = arg_types[argument_count - 1]
+            mut expected = "SocketConfig"
+            if listener_config { expected = "ListenerConfig" }
+            if config^.kind != types.TypeKind.STRUCT || config^.name != expected {
+                report_argument_type(checker, arguments[argument_count - 1], argument_count, callee, expected, shown_type(checker, config))
+            }
+        }
         if (signature^.name == "send" || signature^.name == "receive" || signature^.name == "receive_line" || signature^.name == "close" || signature^.name == "set_timeout" || signature^.name == "accept") && argument_count >= 1 && len(arg_types) >= 1 {
             first_type = arg_types[0]
             if first_type^.kind != types.TypeKind.STRUCT {
@@ -6736,6 +6802,9 @@ fn check_stdlib_mutation(checker ^TypeChecker, node ^ast.AstNode, signature ^std
                 }
             }
         }
+    } or signature^.module == "http" && (name == "header_add" || name == "header_set") {
+        report_write_to_const_container(checker, node, first_argument, "map")
+        report_temporary_for_stdlib_mutable_parameter(checker, first_argument, "headers", "http", name)
     } or signature^.module == "maps" {
         if name == "clear" || name == "remove_key" || name == "get_or_insert" || name == "get_and_remove" {
             report_write_to_const_container(checker, node, first_argument, "map")
@@ -7597,8 +7666,10 @@ fn return_expression_mem_bits(checker ^TypeChecker, signature ^FuncSig, node ^as
     if node == nil || signature^.decl == nil { return 0, 0 }
     if node^.kind == ast.NodeKind.LABEL {
         initializer = local_initializer(signature^.decl^.body, node^.label^.value)
-        if initializer != nil && initializer != node {
+        if initializer != nil && !node^.label^.following_initializer {
+            node^.label^.following_initializer = true
             initializer_direct, initializer_field = return_expression_mem_bits(checker, signature, initializer)
+            node^.label^.following_initializer = false
             return initializer_direct, initializer_field
         }
         return 0, 0
@@ -10250,8 +10321,11 @@ fn return_expression_parameter_bits(checker ^TypeChecker, signature ^FuncSig, no
             index = parameter_index_of(signature, node^.label^.value)
             if index >= 0 && index < MAX_TRACKED_PARAMETERS { return 1 bit_shift_left index }
             initializer = local_initializer(signature^.decl^.body, node^.label^.value)
-            if initializer != nil && initializer != node { return return_expression_parameter_bits(checker, signature, initializer) }
-            return 0
+            if initializer == nil || node^.label^.following_initializer { return 0 }
+            node^.label^.following_initializer = true
+            result = return_expression_parameter_bits(checker, signature, initializer)
+            node^.label^.following_initializer = false
+            return result
         }
         is ast.NodeKind.MEMBER_EXPR {
             mut operand ^ast.AstNode = node^.member^.object
@@ -10355,7 +10429,11 @@ fn return_expression_points_to_const(checker ^TypeChecker, signature ^FuncSig, b
     if expression == nil { return false }
     if expression^.kind == ast.NodeKind.LABEL {
         initializer = local_initializer(body, expression^.label^.value)
-        return initializer != nil && initializer != expression && return_expression_points_to_const(checker, signature, body, initializer)
+        if initializer == nil || expression^.label^.following_initializer { return false }
+        expression^.label^.following_initializer = true
+        result = return_expression_points_to_const(checker, signature, body, initializer)
+        expression^.label^.following_initializer = false
+        return result
     }
     if expression^.kind == ast.NodeKind.STRUCT_VALUE {
         for_each field_value in expression^.struct_value^.field_values {
@@ -10491,6 +10569,7 @@ fn pointer_writer_parameter(checker ^TypeChecker, call ^ast.AstNode) -> (string,
     if module_name == "arrays" {
         if function_name == "append" || function_name == "insert_at" || function_name == "remove" || function_name == "remove_at" || function_name == "remove_last" || function_name == "remove_first" || function_name == "prepend" || function_name == "fill" || function_name == "swap" || function_name == "sort_asc" || function_name == "sort_desc" || function_name == "sort_by" || function_name == "clear" { return module_name, "arr", true }
     }
+    if module_name == "http" && (function_name == "header_add" || function_name == "header_set") { return module_name, "headers", true }
     if module_name == "maps" {
         if function_name == "clear" || function_name == "remove_key" || function_name == "get_or_insert" || function_name == "get_and_remove" { return module_name, "m", true }
     }
@@ -11327,7 +11406,7 @@ fn check_assign_statement(checker ^TypeChecker, node ^ast.AstNode) {
     // itself is not modified.
     // The chain stops at a dereference: the memory behind a pointer is not the constant
     mut const_root_name = assignment_target_root_name(target)
-    if !report_builder_value_write(checker, node, target) && report_write_to_handle_member(checker, node, target) { const_root_name = "" }
+    if !was_module_write_reported && !report_builder_value_write(checker, node, target) && report_write_to_handle_member(checker, node, target) { const_root_name = "" }
     if const_root_name != "" {
         symbol = scope.scope_lookup(checker^.current_scope, const_root_name)
         if symbol != nil && symbol_is_const_write_target(symbol) {
@@ -12750,7 +12829,9 @@ fn stdlib_opaque_modules(name string) -> [string] {
         is "Socket", "Listener" { return {"net"} }
         is "Database" { return {"sqlite"} }
         is "Router" { return {"server"} }
-        is "HttpRequest" { return {"server"} }
+        is "HttpRequest", "HttpServer" { return {"server"} }
+        is "SocketConfig", "ListenerConfig" { return {"net"} }
+        is "HttpClient", "HttpStream" { return {"http"} }
         is "HttpResponse" { return {"http", "server"} }
         is "ExecResult" { return {"os"} }
         is "FileInfo" { return {"io"} }
@@ -13166,12 +13247,21 @@ fn program_imports_module(checker ^TypeChecker, name string) -> bool {
 fn register_stdlib_structs(checker ^TypeChecker) {
     pool = checker^.pool
     register_struct(checker, "SourceLocation", "SourceLocation", {"file", "line", "column"}, {pool^.type_string, pool^.type_i64, pool^.type_i64})
-    headers = types.type_from_name(pool, "map[string:string]")
+    headers = types.type_from_name(pool, "map[string:[string]]")
+    if program_imports_module(checker, "net") {
+        register_struct(checker, "ListenerConfig", "ListenerConfig", {"host", "port", "backlog", "reuse_address", "dual_stack"}, {pool^.type_string, pool^.type_i64, pool^.type_i64, pool^.type_bool, pool^.type_bool})
+        register_struct(checker, "SocketConfig", "SocketConfig", {"connect_timeout_ms", "read_timeout_ms", "write_timeout_ms", "keep_alive", "no_delay"}, {pool^.type_i64, pool^.type_i64, pool^.type_i64, pool^.type_bool, pool^.type_bool})
+    }
+    if program_imports_module(checker, "http") {
+        register_struct(checker, "HttpClient", "HttpClient", {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"}, {pool^.type_i64, pool^.type_i64, pool^.type_bool, pool^.type_i64, headers})
+        register_struct(checker, "HttpStream", "HttpStream", {"status", "headers", "is_open"}, {pool^.type_i64, headers, pool^.type_bool})
+    }
     if program_imports_module(checker, "server") || program_imports_module(checker, "http") {
         register_struct(checker, "HttpResponse", "HttpResponse", {"status", "body", "headers"}, {pool^.type_i64, pool^.type_string, headers})
     }
     if program_imports_module(checker, "server") {
-        register_struct(checker, "HttpRequest", "HttpRequest", {"method", "path", "body", "query", "headers", "params"}, {pool^.type_string, pool^.type_string, pool^.type_string, headers, headers, headers})
+        register_struct(checker, "HttpServer", "HttpServer", {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes", "dual_stack"}, {pool^.type_string, pool^.type_i64, pool^.type_i64, pool^.type_i64, pool^.type_i64, pool^.type_i64, pool^.type_bool})
+        register_struct(checker, "HttpRequest", "HttpRequest", {"method", "path", "body", "query", "headers", "params"}, {pool^.type_string, pool^.type_string, pool^.type_string, types.type_from_name(pool, "map[string:string]"), headers, types.type_from_name(pool, "map[string:string]")})
     }
     if program_imports_module(checker, "uuid") {
         register_struct(checker, "UUID", "UUID", {"value"}, {pool^.type_string})
@@ -13872,7 +13962,11 @@ fn expression_is_plain_scalar(checker ^TypeChecker, signature ^FuncSig, node ^as
     if node == nil || signature^.decl == nil { return false }
     if node^.kind == ast.NodeKind.LABEL {
         initializer = local_initializer(signature^.decl^.body, node^.label^.value)
-        return initializer != nil && initializer != node && expression_is_plain_scalar(checker, signature, initializer)
+        if initializer == nil || node^.label^.following_initializer { return false }
+        node^.label^.following_initializer = true
+        result = expression_is_plain_scalar(checker, signature, initializer)
+        node^.label^.following_initializer = false
+        return result
     }
     if node^.kind != ast.NodeKind.MEMBER_EXPR { return false }
     mut object_node ^ast.AstNode = node^.member^.object

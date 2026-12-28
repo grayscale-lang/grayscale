@@ -57,6 +57,9 @@
     X(GRAY_FALLBACK_ATOMIC_UPDATE) \
     X(GRAY_FMT_H) \
     X(GRAY_GENERATED_C) \
+    X(GRAY_HTTP_DEFAULT_REDIRECTS) \
+    X(GRAY_HTTP_DEFAULT_RESPONSE_BYTES) \
+    X(GRAY_HTTP_DEFAULT_TIMEOUT_MS) \
     X(GRAY_HTTP_H) \
     X(GRAY_I128_ZERO) \
     X(GRAY_I256_ZERO) \
@@ -74,6 +77,8 @@
     X(GRAY_MEM_H) \
     X(GRAY_MIN_ARENA_SIZE) \
     X(GRAY_NET_H) \
+    X(GRAY_NET_HOST_BUFFER_SIZE) \
+    X(GRAY_NET_LISTEN_BACKLOG) \
     X(GRAY_NET_RT_H) \
     X(GRAY_OS_H) \
     X(GRAY_PATH_H) \
@@ -97,6 +102,12 @@
     X(GRAY_RUNTIME_MOD_H) \
     X(GRAY_RUNTIME_WINDOWS) \
     X(GRAY_SEND_FLAGS) \
+    X(GRAY_SERVER_DEFAULT_CONNECTIONS) \
+    X(GRAY_SERVER_DEFAULT_HOST) \
+    X(GRAY_SERVER_DEFAULT_PORT) \
+    X(GRAY_SERVER_DEFAULT_READ_MS) \
+    X(GRAY_SERVER_DEFAULT_REQUEST_BYTES) \
+    X(GRAY_SERVER_DEFAULT_WRITE_MS) \
     X(GRAY_SERVER_H) \
     X(GRAY_SHUTDOWN_WRITE) \
     X(GRAY_SOCK_TIMEOUT_TYPE) \
@@ -124,11 +135,16 @@
     X(GrayChannelInternal) \
     X(GrayChannelTryRecv) \
     X(GrayElemKind) \
+    X(GrayElementEqual) \
     X(GrayError) \
     X(GrayFmtOut) \
     X(GrayFunctionSignatureEntry) \
+    X(GrayHttpClient) \
     X(GrayHttpResponse) \
+    X(GrayHttpServer) \
+    X(GrayHttpStream) \
     X(GrayIoFileInfo) \
+    X(GrayListenerConfig) \
     X(GrayMap) \
     X(GrayMapGuard) \
     X(GrayMap_tag) \
@@ -163,6 +179,7 @@
     X(GrayResult_bool) \
     X(GrayResult_f64) \
     X(GrayResult_http) \
+    X(GrayResult_http_stream) \
     X(GrayResult_i64) \
     X(GrayResult_io_stat) \
     X(GrayResult_map) \
@@ -177,6 +194,7 @@
     X(GrayRouter) \
     X(GrayScopeMark) \
     X(GraySocket) \
+    X(GraySocketConfig) \
     X(GraySpinLock) \
     X(GraySqlite) \
     X(GrayString) \
@@ -251,6 +269,7 @@
     X(gray_arrays_counts) \
     X(gray_arrays_counts_enum) \
     X(gray_arrays_deduplicate) \
+    X(gray_arrays_equal_by) \
     X(gray_arrays_fill) \
     X(gray_arrays_first_ptr) \
     X(gray_arrays_flatten) \
@@ -263,6 +282,7 @@
     X(gray_arrays_is_equal) \
     X(gray_arrays_is_sorted) \
     X(gray_arrays_last_ptr) \
+    X(gray_arrays_match) \
     X(gray_arrays_max_index) \
     X(gray_arrays_min_index) \
     X(gray_arrays_pair) \
@@ -563,18 +583,30 @@
     X(gray_function_signatures) \
     X(gray_heap_arena) \
     X(gray_hex_digit_value) \
+    X(gray_http_close) \
     X(gray_http_delete) \
     X(gray_http_delete_result) \
     X(gray_http_get) \
     X(gray_http_get_result) \
+    X(gray_http_get_stream_result) \
     X(gray_http_head) \
     X(gray_http_head_result) \
+    X(gray_http_header_add) \
+    X(gray_http_header_get) \
+    X(gray_http_header_set) \
+    X(gray_http_header_values) \
+    X(gray_http_headers_copy) \
     X(gray_http_patch) \
     X(gray_http_patch_result) \
     X(gray_http_post) \
     X(gray_http_post_result) \
     X(gray_http_put) \
     X(gray_http_put_result) \
+    X(gray_http_read_result) \
+    X(gray_http_record_header) \
+    X(gray_http_request_result) \
+    X(gray_http_stream_headers_copy) \
+    X(gray_http_valid_header) \
     X(gray_i128) \
     X(gray_i128_abs_checked) \
     X(gray_i128_add) \
@@ -805,6 +837,9 @@
     X(gray_member_Channel_is_closed) \
     X(gray_member_Database_is_open) \
     X(gray_member_Database_path) \
+    X(gray_member_HttpStream_headers) \
+    X(gray_member_HttpStream_is_open) \
+    X(gray_member_HttpStream_status) \
     X(gray_member_Listener_host) \
     X(gray_member_Listener_is_open) \
     X(gray_member_Listener_port) \
@@ -822,23 +857,31 @@
     X(gray_mul_overflows_u64) \
     X(gray_neg_check) \
     X(gray_net_accept) \
+    X(gray_net_accept_config_result) \
     X(gray_net_accept_result) \
     X(gray_net_close) \
     X(gray_net_detach) \
     X(gray_net_dial) \
+    X(gray_net_dial_config_result) \
     X(gray_net_dial_result) \
+    X(gray_net_dial_until) \
     X(gray_net_listen) \
+    X(gray_net_listen_config_result) \
     X(gray_net_listen_result) \
     X(gray_net_receive_line_result) \
     X(gray_net_recv) \
     X(gray_net_recv_result) \
     X(gray_net_recv_status) \
+    X(gray_net_recv_until) \
     X(gray_net_resolve) \
+    X(gray_net_resolve_all_result) \
     X(gray_net_resolve_result) \
     X(gray_net_send) \
     X(gray_net_send_result) \
+    X(gray_net_send_until) \
     X(gray_net_set_timeout) \
     X(gray_net_startup) \
+    X(gray_net_wait_until) \
     X(gray_os_arch) \
     X(gray_os_args) \
     X(gray_os_cpu_count) \
@@ -862,11 +905,13 @@
     X(gray_os_set_env) \
     X(gray_os_unset_env) \
     X(gray_out_printf) \
+    X(gray_out_string) \
     X(gray_out_write) \
     X(gray_panic_call_file) \
     X(gray_panic_call_line) \
     X(gray_panic_code) \
     X(gray_panic_code_at) \
+    X(gray_panic_string_at) \
     X(gray_path_absolute_path) \
     X(gray_path_file_extension) \
     X(gray_path_is_absolute) \
@@ -956,6 +1001,7 @@
     X(gray_server_redirect) \
     X(gray_server_route) \
     X(gray_server_router) \
+    X(gray_server_serve) \
     X(gray_server_text) \
     X(gray_set_panic_call) \
     X(gray_sized_add_check) \
@@ -963,11 +1009,18 @@
     X(gray_sized_neg_check) \
     X(gray_sized_sub_check) \
     X(gray_sock_close) \
+    X(gray_sock_connect_error) \
     X(gray_sock_interrupt) \
+    X(gray_sock_io_error) \
+    X(gray_sock_ipv6_mode) \
+    X(gray_sock_nonblocking) \
+    X(gray_sock_prepare_listener) \
     X(gray_sock_set_errno) \
+    X(gray_sock_set_nonblocking) \
     X(gray_sock_suppress_sigpipe) \
     X(gray_sock_timeout_arg) \
     X(gray_sock_timeout_value) \
+    X(gray_sock_wait) \
     X(gray_socklen_t) \
     X(gray_spin_lock) \
     X(gray_spin_trylock) \

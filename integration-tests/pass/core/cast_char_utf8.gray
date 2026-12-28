@@ -1,0 +1,38 @@
+alias Text = string
+
+const Glyph struct {
+    value char
+}
+
+mut passed i64 = 0
+mut failed i64 = 0
+
+fn check(actual string, expected string, c char) {
+    if actual == expected && actual == string(c) && len(actual) == len(expected) &&
+       char_count(actual) == 1 && to_char(actual, 0) == c {
+        passed += 1
+    } otherwise {
+        println("Failed codepoint ${cast(c, i64)}, got ${len(actual)} bytes")
+        failed += 1
+    }
+}
+
+fn main() {
+    mut c char = 'é'
+    mut glyph = Glyph{value: '日'}
+    mut letters [char] = {'🙂'}
+    mut lookup map[string:char] = {"key": 'é'}
+    check(cast('A', string), "A", 'A')
+    check(cast('\0', string), "\0", '\0')
+    check(cast('🙂', string), "🙂", '🙂')
+    check(cast(c, string), "é", c)
+    check(cast(glyph.value, string), "日", '日')
+    check(cast(letters[0], string), "🙂", '🙂')
+    check(cast(lookup["key"], string), "é", 'é')
+    check(cast(to_char("日", 0), string), "日", '日')
+    check(cast(char(128578), string), "🙂", '🙂')
+    check(cast(cast(26085, char), string), "日", '日')
+    check(cast(c, Text), "é", c)
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

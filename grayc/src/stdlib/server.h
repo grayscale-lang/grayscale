@@ -15,6 +15,39 @@
 #include "../runtime/map.h"
 #include "http.h"
 
+#define GRAY_SERVER_DEFAULT_HOST "0.0.0.0"
+#define GRAY_SERVER_DEFAULT_PORT 8080
+#define GRAY_SERVER_DEFAULT_READ_MS 30000
+#define GRAY_SERVER_DEFAULT_WRITE_MS 30000
+#define GRAY_SERVER_DEFAULT_CONNECTIONS 1024
+#define GRAY_SERVER_DEFAULT_REQUEST_BYTES 1048576
+
+/*@man HttpServer
+ *@module server
+ *@group Types
+ *@kind type
+ *@field host string
+ *@field port i64
+ *@field read_timeout_ms i64
+ *@field write_timeout_ms i64
+ *@field max_connections i64
+ *@field max_request_bytes i64
+ *@field dual_stack bool
+ *@desc IPv6 listeners default to IPv6 only. Set dual_stack to true with host "::" to accept IPv4 too. HttpServer{} listens on 0.0.0.0 port 8080 with separate 30000 ms read and write deadlines, 1024 simultaneous connections and a 1048576 byte request limit including headers. Override any subset of these fields.
+ *@example
+ *   app = HttpServer{host: "127.0.0.1", port: 8080, max_connections: 500}
+ *@end
+ */
+typedef struct {
+    GrayString host;
+    int64_t port;
+    int64_t read_timeout_ms;
+    int64_t write_timeout_ms;
+    int64_t max_connections;
+    int64_t max_request_bytes;
+    bool dual_stack;
+} GrayHttpServer;
+
 /*@man HttpRequest
  *@module server
  *@group Types
@@ -23,7 +56,7 @@
  *@field path string
  *@field body string
  *@field query map[string:string]
- *@field headers map[string:string]
+ *@field headers map[string:[string]]
  *@field params map[string:string]
  *@desc The request object passed to every handler function. path, query and params are percent-decoded.
  *@example
@@ -42,7 +75,7 @@ typedef struct {
     GrayString path;
     GrayString body;
     GrayMap query;       /* map[string:string] */
-    GrayMap headers;     /* map[string:string] */
+    GrayMap headers;     /* map[string:[string]] */
     GrayMap params;      /* map[string:string] — path params from :id patterns */
 } GrayRequest;
 
@@ -52,8 +85,8 @@ typedef struct {
  *@kind type
  *@field status i64
  *@field body string
- *@field headers map[string:string]
- *@desc The response object returned by handler functions. It is the same type the http module returns, so a handler can return an http.get() response unchanged. Build one with server.text(), server.json(), server.html(), or server.redirect(); the content type is the "Content-Type" entry in headers. Every header is sent with the response.
+ *@field headers map[string:[string]]
+ *@desc The response object returned by handler functions. It is the same type the http module returns, so a handler can return an http.get() response unchanged. Build one with server.text(), server.json(), server.html(), or server.redirect(); the content type is the "Content-Type" entry in headers. Each value is sent on its own line. The server supplies framing headers.
  *@example
  *   import @server
  *   do handler(req HttpRequest) -> HttpResponse {
@@ -129,11 +162,34 @@ GrayRouter gray_server_router(void);
 void gray_server_route(GrayRouter *router, GrayString method, GrayString pattern,
                      GrayHttpResponse (*handler)(GrayRequest));
 
+/*@man serve
+ *@module server
+ *@group Routing
+ *@sig serve(app HttpServer, router Router) -> Error
+ *@desc Serve the router until the process exits. Invalid settings return InvalidInput and binding failures return a system error. Use a nonempty host, port 1 through 65535, and positive timeouts and limits. A timed-out connection closes. Oversized requests receive 413 and excess connections receive 503.
+ *@example
+ *   import @server
+ *
+ *   fn home(req HttpRequest) -> HttpResponse {
+ *       return server.text(200, "Hello, World!")
+ *   }
+ *
+ *   fn main() {
+ *       app = HttpServer{host: "127.0.0.1", port: 8080, max_connections: 500}
+ *       mut router = server.add_router()
+ *       server.add_route(router, "GET", "/", ()home)
+ *       err = server.serve(app, router)
+ *       if err != nil { println(err) }
+ *   }
+ *@end
+ */
+GrayError *gray_server_serve(GrayArena *arena, GrayHttpServer app, GrayRouter *router);
+
 /*@man listen
  *@module server
  *@group Routing
  *@sig listen(router Router, port i64, host string = "0.0.0.0")
- *@desc Starts the HTTP server on the given port (0 to 65535), bound to host. Panics if it cannot listen. host is an IPv4 address or a hostname, which binds its first IPv4 address; it defaults to "0.0.0.0" (all interfaces). Blocks until the process is killed.
+ *@desc Starts the HTTP server on the given port (0 to 65535), bound to host. Panics if it cannot listen. host is an IPv4 address, an unbracketed IPv6 address or a hostname, which binds its first supported address; it defaults to "0.0.0.0" (all IPv4 interfaces). Blocks until the process is killed.
  *@example
  *   import @server
  *   mut r = server.add_router()
@@ -182,7 +238,7 @@ GrayString gray_member_Router_cors_origin(GrayRouter router);
  *@module server
  *@group Response Builders
  *@sig text(status i64, body string) -> HttpResponse
- *@desc Returns an HttpResponse with the given status code and body, and headers["Content-Type"] set to "text/plain".
+ *@desc Returns an HttpResponse with the given status code and body, and headers["Content-Type"][0] set to "text/plain".
  *@example
  *   import @server
  *   do handler(req HttpRequest) -> HttpResponse {
@@ -197,7 +253,7 @@ GrayHttpResponse gray_server_text(GrayArena *arena, int64_t status, GrayString b
  *@module server
  *@group Response Builders
  *@sig json(status i64, body string) -> HttpResponse
- *@desc Returns an HttpResponse with the given status code and body, and headers["Content-Type"] set to "application/json".
+ *@desc Returns an HttpResponse with the given status code and body, and headers["Content-Type"][0] set to "application/json".
  *@example
  *   import @server
  *   do handler(req HttpRequest) -> HttpResponse {
@@ -211,7 +267,7 @@ GrayHttpResponse gray_server_json(GrayArena *arena, int64_t status, GrayString b
  *@module server
  *@group Response Builders
  *@sig html(status i64, body string) -> HttpResponse
- *@desc Returns an HttpResponse with the given status code and body, and headers["Content-Type"] set to "text/html".
+ *@desc Returns an HttpResponse with the given status code and body, and headers["Content-Type"][0] set to "text/html".
  *@example
  *   import @server
  *   do handler(req HttpRequest) -> HttpResponse {
@@ -225,7 +281,7 @@ GrayHttpResponse gray_server_html(GrayArena *arena, int64_t status, GrayString b
  *@module server
  *@group Response Builders
  *@sig redirect(status i64, url string) -> HttpResponse
- *@desc Returns an HttpResponse that redirects to url: an empty body and headers["Location"] set to url. Use 301 for permanent or 302 for temporary redirects.
+ *@desc Returns an HttpResponse that redirects to url: an empty body and headers["Location"][0] set to url. Use 301 for permanent or 302 for temporary redirects.
  *@example
  *   import @server
  *   do handler(req HttpRequest) -> HttpResponse {

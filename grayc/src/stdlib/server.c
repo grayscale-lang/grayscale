@@ -27,11 +27,8 @@
 #define GRAY_ROUTER_INITIAL_CAPACITY       16
 #define GRAY_HTTP_METHOD_BUFFER_SIZE          16
 #define GRAY_HTTP_PATH_BUFFER_SIZE_SERVER     2048
-#define GRAY_SERVER_MAX_CONNECTIONS   1024
-#define GRAY_SERVER_READ_TIMEOUT_MILLISECONDS   30000
 #define GRAY_SERVER_DRAIN_TIMEOUT_MILLISECONDS 1000
-
-static int32_t active_connections = 0;
+#define GRAY_SERVER_READ_BLOCK 8192
 
 static const char *http_reason_phrase(int status) {
     switch (status) {
@@ -321,15 +318,16 @@ static bool parse_request(GrayArena *arena, const char *data, int data_length,
         if (!end_of_line) break;
 
         const char *colon = memchr(header_start, ':', end_of_line - header_start);
-        if (colon) {
+        if (!colon) return false;
+        {
             int32_t key_length = (int32_t)(colon - header_start);
             const char *value_start = colon + 1;
-            while (*value_start == ' ') value_start++;
+            while (*value_start == ' ' || *value_start == '\t') value_start++;
             int32_t value_length = (int32_t)(end_of_line - value_start);
 
             GrayString key = gray_string_new(arena, header_start, key_length);
             GrayString value = gray_string_new(arena, value_start, value_length);
-            GRAY_MAP_SET(arena, &request->headers, &key, &value);
+            if (!gray_http_record_header(arena, &request->headers, key, value)) return false;
         }
         header_start = end_of_line + 2;
     }
@@ -351,16 +349,33 @@ typedef struct {
     int client_descriptor;
     GrayRouter *router;
     GrayArena *arena; /* the request's arena */
+    const GrayHttpServer *app;
+    int64_t *active;
+    int64_t read_deadline;
+    int64_t write_deadline;
+    char *buffer;
 } ConnCtx;
 
-/* Sends the whole buffer, looping over partial sends. Returns false on error,
- * including a peer that has gone: every write to a client goes through here so
- * that none can raise SIGPIPE. */
-static bool send_all(int descriptor, const char *data, size_t length) {
-    gray_sock_suppress_sigpipe(descriptor);
+static int64_t deadline_after(int64_t duration) {
+    int64_t now = (int64_t)(gray_runtime_uptime() * 1000);
+    return duration > INT64_MAX - now ? INT64_MAX : now + duration;
+}
+
+/* Start one write budget on the first send, after the handler returns.
+ * The legacy listener has no write timeout. */
+static bool send_all(ConnCtx *ctx, const char *data, size_t length) {
+    int fd = ctx->client_descriptor;
+    if (!ctx->write_deadline && ctx->app->write_timeout_ms)
+        ctx->write_deadline = deadline_after(ctx->app->write_timeout_ms);
+    gray_sock_suppress_sigpipe(fd);
     size_t sent = 0;
     while (sent < length) {
-        int written = (int)send(descriptor, data + sent, length - sent, GRAY_SEND_FLAGS);
+        if (ctx->write_deadline && gray_net_wait_until(fd, true, ctx->write_deadline)) return false;
+        int written = (int)send(fd, data + sent, (int)(length - sent), GRAY_SEND_FLAGS);
+        if (written < 0 && ctx->write_deadline) {
+            int error = gray_sock_io_error();
+            if (error == EINTR || error == EAGAIN || error == EWOULDBLOCK) continue;
+        }
         if (written <= 0) return false;
         sent += (size_t)written;
     }
@@ -374,10 +389,11 @@ static void cleanup_connection(ConnCtx *connection_context) {
     free(gray_heap_arena);
     gray_heap_arena = NULL;
     gray_sock_close(connection_context->client_descriptor);
+    free(connection_context->buffer);
+    gray_atomic_sub(connection_context->active, 1);
     free(connection_context);
     gray_arena_destroy(arena, __FILE__, __LINE__);
     free(arena);
-    gray_atomic_sub32(&active_connections, 1);
 }
 
 /* A panic while serving a request ends its thread, as does a failure under
@@ -387,7 +403,7 @@ static void abandon_connection(void *argument) {
     ConnCtx *connection_context = (ConnCtx *)argument;
     gray_recoverable_thread_release();
     const char *error_text = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-    send_all(connection_context->client_descriptor, error_text, strlen(error_text));
+    send_all(connection_context, error_text, strlen(error_text));
     cleanup_connection(connection_context);
 }
 
@@ -407,34 +423,38 @@ static bool contains_line_break(GrayString text) {
     return memchr(text.data, '\r', (size_t)text.len) || memchr(text.data, '\n', (size_t)text.len);
 }
 
-/* Write each "Key: Value\r\n" line of `headers` into `buffer`, in insertion
- * order. A key or value holding CR or LF would start a header of its own. */
-static void format_response_headers(GrayMap *headers, char *buffer, size_t buffer_size) {
+/* Validate before sending any bytes. Each value gets its own field line. */
+static bool format_response_headers(GrayArena *arena, GrayMap *headers, char *buffer, size_t buffer_size) {
+    GrayMap normalized = gray_http_headers_copy(arena, headers);
     size_t used = 0;
     buffer[0] = '\0';
-    for (int32_t i = 0; i < headers->order_len; i++) {
-        int32_t slot = headers->order[i];
-        if (slot < 0) continue;
-        GrayString key = *(GrayString *)gray_map_key_at(headers, slot);
-        GrayString value = *(GrayString *)gray_map_value_at(headers, slot);
-        if (contains_line_break(key) || contains_line_break(value)) {
-            gray_panic_code("P0132", "server: response header contains CR or LF — HTTP header injection is not allowed");
+    for (int32_t i = 0; i < normalized.order_len; i++) {
+        int32_t slot = normalized.order[i];
+        GrayString key = *(GrayString *)gray_map_key_at(&normalized, slot);
+        GrayArray *values = gray_map_value_at(&normalized, slot);
+        if (!gray_http_valid_header(key, *values)) {
+            for (int32_t j = 0; j < values->len; j++) {
+                if (contains_line_break(key) || contains_line_break(((GrayString *)values->data)[j]))
+                    gray_panic_code("P0132", "server: response header contains CR or LF — HTTP header injection is not allowed");
+            }
+            return false;
         }
         if (is_framing_header(key)) continue;
-        int written = snprintf(buffer + used, buffer_size - used, "%.*s: %.*s\r\n",
-            (int)key.len, key.data, (int)value.len, value.data);
-        if (written < 0 || (size_t)written >= buffer_size - used) {
-            buffer[used] = '\0';
-            return;
+        for (int32_t j = 0; j < values->len; j++) {
+            GrayString value = ((GrayString *)values->data)[j];
+            int written = snprintf(buffer + used, buffer_size - used, "%.*s: %.*s\r\n",
+                (int)key.len, key.data, (int)value.len, value.data);
+            if (written < 0 || (size_t)written >= buffer_size - used) return false;
+            used += (size_t)written;
         }
-        used += (size_t)written;
     }
+    return true;
 }
 
 /* Offset of the blank line that ends the header block, or -1 if it has not
  * arrived yet. */
 static int find_header_end(const char *data, int data_length) {
-    for (int i = 0; i + 3 < data_length; i++) {
+    for (int i = 0; i <= data_length - 4; i++) {
         if (data[i] == '\r' && data[i + 1] == '\n' && data[i + 2] == '\r' && data[i + 3] == '\n') return i;
     }
     return -1;
@@ -443,17 +463,32 @@ static int find_header_end(const char *data, int data_length) {
 /* The declared Content-Length of the request whose headers fill
  * data[0..header_end), or 0 when it declares none. */
 static int64_t declared_content_length(const char *data, int header_end) {
-    static const char name[] = "content-length:";
-    const size_t name_length = sizeof(name) - 1;
-    const char *line = memchr(data, '\n', header_end);
-    while (line && line + 1 < data + header_end) {
-        line++;
-        if ((size_t)(data + header_end - line) > name_length && strncasecmp(line, name, name_length) == 0) {
-            return strtoll(line + name_length, NULL, 10);
+    const char *end = data + header_end + 2;
+    if (memchr(data, 0, header_end)) return -1;
+    const char *line = memchr(data, '\n', end - data);
+    bool seen = false;
+    int64_t length = 0;
+    while (line && line + 1 < end) {
+        const char *start = line + 1;
+        line = memchr(start, '\n', end - start);
+        if (!line) return -1;
+        /* No request transfer decoder. Reject ambiguous framing before waiting for a body. */
+        if (line - start >= 18 && !strncasecmp(start, "Transfer-Encoding:", 18)) return -1;
+        if (line - start < 15 || strncasecmp(start, "Content-Length:", 15)) continue;
+        if (seen) return -1;
+        seen = true;
+        const char *p = start + 15;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p < '0' || *p > '9') return -1;
+        while (*p >= '0' && *p <= '9') {
+            int digit = *p++ - '0';
+            if (length > (INT64_MAX - digit) / 10) return -1;
+            length = length * 10 + digit;
         }
-        line = memchr(line, '\n', data + header_end - line);
+        while (*p == ' ' || *p == '\t') p++;
+        if (p != line - 1 || *p != '\r') return -1;
     }
-    return 0;
+    return length;
 }
 
 static int64_t monotonic_milliseconds(void) {
@@ -476,51 +511,48 @@ static void drain_connection(int client_descriptor, char *buffer, int capacity) 
     }
 }
 
-/* Reads one request into `buffer`: until the headers are complete and the
- * Content-Length bytes of body after them have arrived, the buffer is full,
- * or the peer stops sending. Returns the bytes read; the buffer is
- * NUL-terminated. The whole request has GRAY_SERVER_READ_TIMEOUT_MILLISECONDS
- * to arrive: a socket timeout alone restarts with every byte, so a client
- * sending one byte at a time could hold the connection forever. A request
- * not complete by then returns 0, so the caller drops it, and so does one whose
- * headers are cut short by the peer closing. A request whose body is cut short
- * that way returns RECEIVE_INCOMPLETE, and one whose headers or declared body
- * cannot fit in the buffer returns RECEIVE_TOO_LARGE. */
+/* Keep offsets across reallocations. Only the final three bytes of a
+ * previous read can start a header delimiter in the next fragment. */
 #define RECEIVE_INCOMPLETE (-1)
 #define RECEIVE_TOO_LARGE  (-2)
 
-static int64_t receive_request(int client_descriptor, char *buffer, int capacity) {
-    int64_t total = 0;
-    int64_t needed = -1;
-    int64_t deadline = monotonic_milliseconds() + GRAY_SERVER_READ_TIMEOUT_MILLISECONDS;
-    while (total < capacity - 1) {
-        int64_t remaining = deadline - monotonic_milliseconds();
-        if (remaining <= 0) { buffer[0] = '\0'; return 0; }
-        GRAY_SOCK_TIMEOUT_TYPE timeout_value;
-        gray_sock_timeout_value((int)remaining, &timeout_value);
-        setsockopt(client_descriptor, SOL_SOCKET, SO_RCVTIMEO, gray_sock_timeout_arg(timeout_value), sizeof(timeout_value));
-        int64_t received = (int64_t)recv(client_descriptor, buffer + total, (int)(capacity - 1 - total), 0);
-        if (received < 0) { buffer[0] = '\0'; return 0; }  /* timed out or failed: drop it */
-        if (received == 0) break;
-        total += received;
-        if (needed < 0) {
-            int header_end = find_header_end(buffer, (int)total);
-            if (header_end < 0) continue;
-            int64_t content_length = declared_content_length(buffer, header_end);
-            needed = header_end + 4 + (content_length > 0 ? content_length : 0);
-            if (needed > capacity - 1) return RECEIVE_TOO_LARGE;
+static int64_t receive_request(ConnCtx *ctx) {
+    int fd = ctx->client_descriptor;
+    int64_t limit = ctx->app->max_request_bytes;
+    if (limit > INT32_MAX) limit = INT32_MAX;
+    int64_t total = 0, capacity = 0, needed = -1;
+    while (total < limit) {
+        if (total == capacity) {
+            capacity = capacity ? capacity * 2 : GRAY_SERVER_READ_BLOCK;
+            if (capacity > limit) capacity = limit;
+            char *grown = realloc(ctx->buffer, (size_t)capacity + 1);
+            if (!grown) return 0;
+            ctx->buffer = grown;
         }
-        if (total >= needed) break;
+        if (gray_net_wait_until(fd, false, ctx->read_deadline)) return 0;
+        int count = (int)recv(fd, ctx->buffer + total, (int)(capacity - total), 0);
+        if (count < 0) {
+            int error = gray_sock_io_error();
+            if (error == EINTR || error == EAGAIN || error == EWOULDBLOCK) continue;
+            return 0;
+        }
+        if (!count) return needed < 0 ? 0 : RECEIVE_INCOMPLETE;
+        int scanned = total > 3 ? (int)total - 3 : 0;
+        total += count;
+        ctx->buffer[total] = 0;
+        if (needed < 0) {
+            int end = find_header_end(ctx->buffer + scanned, (int)total - scanned);
+            if (end < 0) continue;
+            end += scanned;
+            int64_t body = declared_content_length(ctx->buffer, end);
+            int64_t headers = (int64_t)end + 4;
+            if (body < 0) return RECEIVE_INCOMPLETE;
+            if (body > limit - headers) return RECEIVE_TOO_LARGE;
+            needed = headers + (body > 0 ? body : 0);
+        }
+        if (total >= needed) return total;
     }
-    /* The headers never ended: either they filled the buffer or the peer
-     * stopped sending them. */
-    if (needed < 0) {
-        buffer[0] = '\0';
-        return total >= capacity - 1 ? RECEIVE_TOO_LARGE : 0;
-    }
-    if (total < needed) return RECEIVE_INCOMPLETE;
-    buffer[total] = '\0';
-    return total;
+    return RECEIVE_TOO_LARGE;
 }
 
 /* Reads one request from the connection, runs it and sends the response. */
@@ -528,14 +560,16 @@ static void serve_request(ConnCtx *connection_context) {
     GrayArena *arena = connection_context->arena;
 
     /* Receive request data */
-    char buffer[GRAY_SERVER_BUFFER_SIZE];
-    int64_t bytes_received = receive_request(connection_context->client_descriptor, buffer, (int)sizeof(buffer));
+    int64_t bytes_received = receive_request(connection_context);
+    char *buffer = connection_context->buffer;
     if (bytes_received == RECEIVE_INCOMPLETE || bytes_received == RECEIVE_TOO_LARGE) {
         const char *error_text = bytes_received == RECEIVE_INCOMPLETE
             ? "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             : "HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-        send_all(connection_context->client_descriptor, error_text, strlen(error_text));
-        drain_connection(connection_context->client_descriptor, buffer, (int)sizeof(buffer));
+        send_all(connection_context, error_text, strlen(error_text));
+        int capacity = connection_context->app->max_request_bytes < GRAY_SERVER_READ_BLOCK
+            ? (int)connection_context->app->max_request_bytes : GRAY_SERVER_READ_BLOCK;
+        drain_connection(connection_context->client_descriptor, buffer, capacity);
         return;
     }
     if (bytes_received <= 0) return;
@@ -544,7 +578,7 @@ static void serve_request(ConnCtx *connection_context) {
     GrayRequest request;
     request.body = (GrayString){"", 0};
     request.query = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 8, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
-    request.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 16, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
+    request.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayArray), 16, GRAY_ELEM_STRING, GRAY_ELEM_ARRAY);
     request.params = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 8, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
 
     GrayHttpResponse resp = gray_server_text(arena, 404, gray_string_lit("Not Found"));
@@ -562,7 +596,7 @@ static void serve_request(ConnCtx *connection_context) {
             !percent_decode(arena, encoded_path.data, encoded_path.len, false, &request.path) ||
             memchr(request.path.data, '\0', request.path.len)) {
             const char *error_text = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            send_all(connection_context->client_descriptor, error_text, strlen(error_text));
+            send_all(connection_context, error_text, strlen(error_text));
             return;
         }
 
@@ -590,7 +624,7 @@ static void serve_request(ConnCtx *connection_context) {
                 resp = gray_server_text(arena, 405, gray_string_lit("Method Not Allowed"));
                 GrayString key = gray_string_lit("Allow");
                 GrayString value = gray_string_new(arena, allowed, (int32_t)strlen(allowed));
-                GRAY_MAP_SET(arena, &resp.headers, &key, &value);
+                gray_http_header_set(arena, &resp.headers, key, value);
             }
         }
 
@@ -598,6 +632,10 @@ static void serve_request(ConnCtx *connection_context) {
         for (int i = 0; i < connection_context->router->middleware_count; i++) {
             connection_context->router->middlewares[i](&request, &resp);
         }
+    } else {
+        const char *error = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send_all(connection_context, error, strlen(error));
+        return;
     }
 
     /* Build HTTP response with optional CORS headers */
@@ -612,7 +650,11 @@ static void serve_request(ConnCtx *connection_context) {
     }
 
     char response_headers[GRAY_SERVER_BUFFER_SIZE];
-    format_response_headers(&resp.headers, response_headers, sizeof(response_headers));
+    if (!format_response_headers(arena, &resp.headers, response_headers, sizeof(response_headers))) {
+        const char *error = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send_all(connection_context, error, strlen(error));
+        return;
+    }
 
     char response_head[GRAY_SERVER_BUFFER_SIZE + GRAY_SERVER_CORS_BUFFER_SIZE + 256];
     int status = (int)resp.status;
@@ -633,9 +675,9 @@ static void serve_request(ConnCtx *connection_context) {
         cors_hdrs);
 
     /* A HEAD response is the headers alone, whatever the body holds. */
-    if (send_all(connection_context->client_descriptor, response_head, (size_t)head_length) &&
+    if (send_all(connection_context, response_head, (size_t)head_length) &&
         !is_head && status != 204) {
-        send_all(connection_context->client_descriptor, resp.body.data, (size_t)resp.body.len);
+        send_all(connection_context, resp.body.data, (size_t)resp.body.len);
     }
 }
 
@@ -659,51 +701,70 @@ static void *handle_connection(void *argument) {
     return NULL;
 }
 
+/* Once bound this loop never returns, so workers can share the immutable
+ * configuration and counter without sharing capacity with other servers. */
+static void serve_connections(GraySocket listener, GrayHttpServer app, GrayRouter *router) {
+    int64_t active = 0;
+    bool ipv6 = memchr(app.host.data, ':', app.host.len) != NULL;
+    printf("Grayscale server listening on %s%.*s%s:%d\n", ipv6 ? "[" : "", app.host.len, app.host.data,
+           ipv6 ? "]" : "", (int)gray_member_Listener_port(listener));
+    fflush(stdout);
+    for (;;) {
+        int fd = gray_net_detach(gray_net_accept(gray_default_arena, listener));
+        if (fd < 0) continue;
+        ConnCtx accepted = {.client_descriptor = fd, .router = router, .app = &app, .active = &active,
+                            .read_deadline = deadline_after(app.read_timeout_ms)};
+        if (app.write_timeout_ms && !gray_sock_nonblocking(fd)) {
+            gray_sock_close(fd);
+            continue;
+        }
+        if (gray_atomic_add(&active, 1) >= app.max_connections) {
+            gray_atomic_sub(&active, 1);
+            const char *busy = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            send_all(&accepted, busy, strlen(busy));
+            gray_sock_close(fd);
+            continue;
+        }
+        ConnCtx *ctx = malloc(sizeof(*ctx));
+        if (ctx) {
+            *ctx = accepted;
+            pthread_t thread;
+            if (pthread_create(&thread, NULL, handle_connection, ctx) == 0) {
+                pthread_detach(thread);
+                continue;
+            }
+            free(ctx);
+        }
+        gray_atomic_sub(&active, 1);
+        gray_sock_close(fd);
+    }
+}
+
+GrayError *gray_server_serve(GrayArena *arena, GrayHttpServer app, GrayRouter *router) {
+    if (app.host.len <= 0 || app.host.len >= GRAY_NET_HOST_BUFFER_SIZE ||
+        memchr(app.host.data, 0, (size_t)app.host.len) || app.port < 1 || app.port > 65535 ||
+        app.read_timeout_ms <= 0 || app.write_timeout_ms <= 0 ||
+        app.max_connections <= 0 || app.max_request_bytes <= 0)
+        return gray_error_new(arena, GRAY_ERR_InvalidInput, gray_string_lit("invalid HTTP server configuration"));
+    GrayListenerConfig config = {.host = app.host, .port = app.port, .backlog = GRAY_NET_LISTEN_BACKLOG,
+                                 .reuse_address = true, .dual_stack = app.dual_stack};
+    GrayResult_socket bound = gray_net_listen_config_result(arena, config);
+    if (bound.v1) return bound.v1;
+    serve_connections(bound.v0, app, router);
+    return NULL;
+}
+
 void gray_server_listen_host(int64_t port, GrayString host, GrayRouter *router) {
-    GrayArena *arena = get_server_arena();
-    GraySocket listener = gray_net_listen(arena, port, host);
+    GraySocket listener = gray_net_listen(get_server_arena(), port, host);
     if (listener.id == 0) {
         gray_panic_code("P0183", "server.listen: cannot listen on %.*s:%lld: %s",
             (int)host.len, host.data, (long long)port,
             errno == ENOENT ? "the host did not resolve" : strerror(errno));
     }
-
-    printf("Grayscale server listening on %.*s:%d\n", host.len, host.data, (int)port);
-    fflush(stdout);
-
-    while (1) {
-        /* The connection's thread owns the descriptor from here on. */
-        int client_descriptor = gray_net_detach(gray_net_accept(arena, listener));
-        if (client_descriptor < 0) continue;
-
-        int32_t previous_value = gray_atomic_add32(&active_connections, 1);
-        if (previous_value >= GRAY_SERVER_MAX_CONNECTIONS) {
-            gray_atomic_sub32(&active_connections, 1);
-            const char *service_unavailable_response = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            send_all(client_descriptor, service_unavailable_response, strlen(service_unavailable_response));
-            gray_sock_close(client_descriptor);
-            continue;
-        }
-
-        ConnCtx *connection_context = malloc(sizeof(ConnCtx));
-        if (!connection_context) {
-            gray_atomic_sub32(&active_connections, 1);
-            gray_sock_close(client_descriptor);
-            continue;
-        }
-        connection_context->client_descriptor = client_descriptor;
-        connection_context->router = router;
-
-        pthread_t thread;
-        if (pthread_create(&thread, NULL, handle_connection, connection_context) != 0) {
-            gray_atomic_sub32(&active_connections, 1);
-            fprintf(stderr, "server: failed to create thread\n");
-            free(connection_context);
-            gray_sock_close(client_descriptor);
-            continue;
-        }
-        pthread_detach(thread);
-    }
+    GrayHttpServer legacy = {.host = host, .port = port, .read_timeout_ms = GRAY_SERVER_DEFAULT_READ_MS,
+                             .max_connections = GRAY_SERVER_DEFAULT_CONNECTIONS,
+                             .max_request_bytes = GRAY_SERVER_BUFFER_SIZE - 1};
+    serve_connections(listener, legacy, router);
 }
 
 void gray_server_listen(int64_t port, GrayRouter *router) {
@@ -717,9 +778,9 @@ static GrayHttpResponse response_with_header(GrayArena *arena, int64_t status, G
     GrayHttpResponse response;
     response.status = status;
     response.body = body;
-    response.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 8, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
+    response.headers = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayArray), 8, GRAY_ELEM_STRING, GRAY_ELEM_ARRAY);
     GrayString key = gray_string_new(arena, header_name, (int32_t)strlen(header_name));
-    GRAY_MAP_SET(arena, &response.headers, &key, &header_value);
+    gray_http_header_set(arena, &response.headers, key, header_value);
     return response;
 }
 

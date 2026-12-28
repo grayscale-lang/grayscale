@@ -1,0 +1,51 @@
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+
+    mut values_i128 [i128] = {0, 1, 18446744073709551616, -1, -18446744073709551616}
+    for_each index, value in values_i128 {
+        expected = index != 0
+        if bool(value) == expected && cast(value, bool) == expected {
+            passed += 1
+        } otherwise {
+            failed += 1
+        }
+    }
+
+    mut values_u128 [u128] = {0, 1, 18446744073709551616}
+    for_each index, value in values_u128 {
+        expected = index != 0
+        if bool(value) == expected && cast(value, bool) == expected {
+            passed += 1
+        } otherwise {
+            failed += 1
+        }
+    }
+
+    mut values_i256 [i256] = {0, 1, 6277101735386680763835789423207666416102355444464034512896, -1, -6277101735386680763835789423207666416102355444464034512896}
+    for_each index, value in values_i256 {
+        expected = index != 0
+        if bool(value) == expected && cast(value, bool) == expected {
+            passed += 1
+        } otherwise {
+            failed += 1
+        }
+    }
+
+    mut values_u256 [u256] = {0, 1, 6277101735386680763835789423207666416102355444464034512896}
+    for_each index, value in values_u256 {
+        expected = index != 0
+        if bool(value) == expected && cast(value, bool) == expected {
+            passed += 1
+        } otherwise {
+            failed += 1
+        }
+    }
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

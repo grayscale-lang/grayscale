@@ -1,0 +1,59 @@
+// Count wire bytes, including the status line, headers, chunks and trailers.
+import @net, @http, @strings, @threads
+
+const URL string = "http://127.0.0.1:47361/"
+const STATUS string = "HTTP/1.1 200 OK\r\n"
+
+fn serve(listener Listener, canned string) {
+    mut conn, _ = net.accept(listener)
+    mut _, _ = net.receive(conn, 65536)
+    mut _, _ = net.send(conn, canned)
+    net.close(conn)
+}
+
+unsafe fn fetch(listener Listener, wire string, limit i64, expected string, too_large bool) {
+    mut worker = threads.spawn_arg(()serve, listener, wire)
+    mut resp, err = http.get(URL, {:}, limit)
+    threads.join(worker)
+    if too_large {
+        assert(err != nil && err.code == .OutOfRange && resp.status == 0, "expected OutOfRange")
+    } otherwise {
+        assert(err == nil && resp.body == expected, "expected the complete body")
+    }
+}
+
+unsafe fn main() {
+    mut _, a = http.get(URL, {:}, -1)
+    mut _, b = http.post(URL, "", {:}, -1)
+    mut _, c = http.put(URL, "", {:}, -1)
+    mut _, d = http.patch(URL, "", {:}, -1)
+    mut _, e = http.delete(URL, {:}, -1)
+    mut _, f = http.head(URL, {:}, -1)
+    assert(a.code == .InvalidInput && b.code == .InvalidInput && c.code == .InvalidInput)
+    assert(d.code == .InvalidInput && e.code == .InvalidInput && f.code == .InvalidInput)
+
+    mut listener, bind_err = net.listen(47361, "127.0.0.1")
+    assert(bind_err == nil, "loopback listener failed")
+    body = strings.repeat("x", 1048576)
+    wire = STATUS + "Content-Length: 1048576\r\n\r\n" + body
+    mut worker = threads.spawn_arg(()serve, listener, wire)
+    mut _, default_err = http.get(URL)
+    threads.join(worker)
+    assert(default_err != nil && default_err.code == .OutOfRange)
+    fetch(listener, wire, len(wire), body, false)
+    fetch(listener, wire, len(wire) - 1, body, true)
+    fetch(listener, wire, 0, body, false)
+
+    chunked = STATUS + "Transfer-Encoding: chunked\r\n\r\n100000\r\n" + body + "\r\n0\r\nX-T: ok\r\n\r\n"
+    fetch(listener, chunked, len(chunked), body, false)
+    fetch(listener, chunked, len(chunked) - 1, body, true)
+    fetch(listener, chunked, 0, body, false)
+
+    closed = STATUS + "X-Pad: " + strings.repeat("a", 9000) + "\r\n\r\nhello"
+    fetch(listener, closed, len(closed), "hello", false)
+    fetch(listener, closed, len(closed) - 1, "hello", true)
+    fetch(listener, closed, 16, "hello", true)
+    fetch(listener, closed, 9223372036854775807, "hello", false)
+    net.close(listener)
+    println("[PASS] configurable HTTP response limits")
+}

@@ -7,7 +7,7 @@ import @http
 
 do main() {
     // Use a URL that will fail to connect (invalid port on localhost)
-    mut headers map[string:string] = {:}
+    mut headers map[string:[string]] = {:}
     mut response, err = http.get("http://127.0.0.1:1", headers)
     if err != nil {
         panic("${err}")

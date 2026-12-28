@@ -25,6 +25,7 @@
 #include "../src/stdlib/regex.h"
 #include "../src/stdlib/builtins.h"
 #include "../src/stdlib/net.h"
+#include "../src/runtime/net_rt.h"
 #include "../src/stdlib/csv.h"
 #include "../src/stdlib/crypto.h"
 #include "../src/stdlib/uuid.h"
@@ -567,7 +568,7 @@ static void test_arrays_flatten(void) {
     GrayArray outer = gray_array_new(arena, sizeof(GrayArray), 2, GRAY_ELEM_ARRAY);
     GRAY_ARRAY_PUSH(arena, &outer, &inner1);
     GRAY_ARRAY_PUSH(arena, &outer, &inner2);
-    GrayArray flat = gray_arrays_flatten(arena, &outer);
+    GrayArray flat = gray_arrays_flatten(arena, &outer, sizeof(int64_t), GRAY_ELEM_I64);
     ASSERT_EQ(flat.len, 4);
     ASSERT_EQ(GRAY_ARRAY_GET(flat, int64_t, 0), 1);
     ASSERT_EQ(GRAY_ARRAY_GET(flat, int64_t, 3), 4);
@@ -2497,16 +2498,6 @@ static void test_builtin_utf8_next_stray_continuation_byte_is_replacement(void) 
     ASSERT_EQ(codepoint, 0xFFFD);
 }
 
-static void test_builtin_array_to_string_integers(void) {
-    GrayArray values = GRAY_ARRAY_FROM_I64(arena, 1, 2, 3);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &values, 0), "{1, 2, 3}");
-}
-
-static void test_builtin_array_to_string_empty(void) {
-    GrayArray values = GRAY_ARRAY_NEW_OF(arena, int64_t, 0);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &values, 0), "{}");
-}
-
 /* ===== atomic module ===== */
 
 static void test_atomic_mod_load_store(void) {
@@ -3966,80 +3957,6 @@ static void test_builtin_assert_true_is_a_no_op(void) {
     gray_builtin_assert(true, gray_string_lit(""), __FILE__, __LINE__);
 }
 
-static void test_builtin_map_to_string_string_keys_and_integer_values(void) {
-    GrayMap map = gray_map_new_kind(arena, sizeof(GrayString), sizeof(int64_t), 0, GRAY_ELEM_STRING, GRAY_ELEM_I64);
-    GrayString first_key = gray_string_lit("a");
-    GrayString second_key = gray_string_lit("b");
-    int64_t one = 1, two = 2;
-    gray_map_set(arena, &map, &first_key, &one, __FILE__, __LINE__);
-    gray_map_set(arena, &map, &second_key, &two, __FILE__, __LINE__);
-    ASSERT_GRAY_STR(gray_builtin_map_to_string(arena, &map, 0), "{\"a\": 1, \"b\": 2}");
-}
-
-static void test_builtin_map_to_string_empty_map(void) {
-    GrayMap map = gray_map_new_kind(arena, sizeof(GrayString), sizeof(int64_t), 0, GRAY_ELEM_STRING, GRAY_ELEM_I64);
-    ASSERT_GRAY_STR(gray_builtin_map_to_string(arena, &map, 0), "{:}");
-}
-
-static void test_builtin_map_to_string_string_values_are_quoted(void) {
-    GrayMap map = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 0, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
-    GrayString key = gray_string_lit("k");
-    GrayString value = gray_string_lit("v");
-    gray_map_set(arena, &map, &key, &value, __FILE__, __LINE__);
-    ASSERT_GRAY_STR(gray_builtin_map_to_string(arena, &map, 2), "{\"k\": \"v\"}");
-}
-
-static void test_builtin_map_to_string_bool_and_float_values(void) {
-    GrayMap flags = gray_map_new_kind(arena, sizeof(GrayString), sizeof(bool), 0, GRAY_ELEM_STRING, GRAY_ELEM_BOOL);
-    GrayString key = gray_string_lit("on");
-    bool yes = true;
-    gray_map_set(arena, &flags, &key, &yes, __FILE__, __LINE__);
-    ASSERT_GRAY_STR(gray_builtin_map_to_string(arena, &flags, 3), "{\"on\": true}");
-    GrayMap ratios = gray_map_new_kind(arena, sizeof(GrayString), sizeof(double), 0, GRAY_ELEM_STRING, GRAY_ELEM_F64);
-    GrayString ratio_key = gray_string_lit("half");
-    double half = 0.5;
-    gray_map_set(arena, &ratios, &ratio_key, &half, __FILE__, __LINE__);
-    ASSERT_GRAY_STR(gray_builtin_map_to_string(arena, &ratios, 1), "{\"half\": 0.5}");
-}
-
-static void test_builtin_map_to_string_skips_removed_entries(void) {
-    GrayMap map = gray_map_new_kind(arena, sizeof(GrayString), sizeof(int64_t), 0, GRAY_ELEM_STRING, GRAY_ELEM_I64);
-    GrayString first_key = gray_string_lit("a");
-    GrayString second_key = gray_string_lit("b");
-    int64_t one = 1, two = 2;
-    gray_map_set(arena, &map, &first_key, &one, __FILE__, __LINE__);
-    gray_map_set(arena, &map, &second_key, &two, __FILE__, __LINE__);
-    gray_map_remove(&map, &first_key, __FILE__, __LINE__);
-    ASSERT_GRAY_STR(gray_builtin_map_to_string(arena, &map, 0), "{\"b\": 2}");
-}
-
-static void test_builtin_array_to_string_strings_bools_floats_and_chars(void) {
-    GrayString texts[2] = {gray_string_lit("x"), gray_string_lit("y")};
-    GrayArray strings = GRAY_ARRAY_FROM_OF(arena, GrayString, texts, 2);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &strings, 2), "{\"x\", \"y\"}");
-    bool flags[2] = {true, false};
-    GrayArray bools = GRAY_ARRAY_FROM_OF(arena, bool, flags, 2);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &bools, 3), "{true, false}");
-    double numbers[2] = {1.5, 2.0};
-    GrayArray floats = GRAY_ARRAY_FROM_OF(arena, double, numbers, 2);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &floats, 1), "{1.5, 2.0}");
-    int32_t letters[2] = {'a', 0xE9};
-    GrayArray chars = gray_array_from(arena, letters, sizeof(int32_t), 2, GRAY_ELEM_CHAR);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &chars, 6), "{'a', 'é'}");
-}
-
-static void test_builtin_array_to_string_unsigned_and_wide_integers(void) {
-    uint64_t big[2] = {UINT64_MAX, 0};
-    GrayArray unsigned_array = GRAY_ARRAY_FROM_OF(arena, uint64_t, big, 2);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &unsigned_array, 0), "{18446744073709551615, 0}");
-    gray_i128 wide[1] = {{UINT64_MAX, -1}};
-    GrayArray wide_array = GRAY_ARRAY_FROM_OF(arena, gray_i128, wide, 1);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &wide_array, 0), "{-1}");
-    int8_t small[2] = {-5, 7};
-    GrayArray small_array = GRAY_ARRAY_FROM_OF(arena, int8_t, small, 2);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &small_array, 0), "{-5, 7}");
-}
-
 static void test_builtin_string_to_wide_integers_reject_nothing_valid(void) {
     gray_i128 negative = gray_builtin_string_to_i128(gray_string_lit("-170141183460469231731687303715884105728"), __FILE__, __LINE__);
     ASSERT(negative.low == 0 && negative.high == INT64_MIN);
@@ -4715,6 +4632,49 @@ static void test_net_listen_result_dial_result_and_accept_result(void) {
     gray_net_close(client.v0);
     gray_net_close(server.v0);
     gray_net_close(listener.v0);
+}
+
+static void test_net_socket_config(void) {
+    GrayString host = gray_string_lit("127.0.0.1");
+    GrayResult_socket listener = gray_net_listen_result(arena, 0, host);
+    ASSERT(listener.v1 == NULL);
+    int64_t port = gray_member_Listener_port(listener.v0);
+
+    /* An already elapsed deadline exercises expiry without a slow external host. */
+    GraySocket expired = gray_net_dial_until(host, port, 0);
+    ASSERT(expired.id == 0 && errno == ETIMEDOUT);
+    ASSERT_EQ(gray_errno_code(errno), GRAY_ERR_Timeout);
+
+    GraySocketConfig config = {.connect_timeout_ms = 3000, .read_timeout_ms = 1000,
+                               .write_timeout_ms = 2000, .keep_alive = true, .no_delay = true};
+    GrayResult_socket client = gray_net_dial_config_result(arena, host, port, config);
+    ASSERT(client.v1 == NULL);
+    GrayResult_socket peer = gray_net_accept_config_result(arena, listener.v0, config);
+    ASSERT(peer.v1 == NULL);
+    gray_net_close(listener.v0);
+    gray_net_set_timeout(peer.v0, 3000);
+    int descriptors[] = {gray_net_detach(client.v0), gray_net_detach(peer.v0)};
+    for (int i = 0; i < 2; i++) {
+        int fd = descriptors[i];
+        ASSERT(fd >= 0);
+        int keep_alive = 0, no_delay = 0;
+        gray_socklen_t size = sizeof(int);
+        ASSERT(getsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, (char *)&keep_alive, &size) == 0 && keep_alive);
+        ASSERT(getsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (char *)&no_delay, &size) == 0 && no_delay);
+        GRAY_SOCK_TIMEOUT_TYPE read_timeout, write_timeout;
+        size = sizeof(read_timeout);
+        ASSERT(getsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (char *)&read_timeout, &size) == 0);
+        ASSERT(getsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, (char *)&write_timeout, &size) == 0);
+#if GRAY_RUNTIME_WINDOWS
+        ASSERT_EQ(read_timeout, i ? 3000 : 1000);
+        ASSERT_EQ(write_timeout, i ? 3000 : 2000);
+#else
+        ASSERT_EQ(read_timeout.tv_sec, i ? 3 : 1);
+        ASSERT_EQ(write_timeout.tv_sec, i ? 3 : 2);
+        ASSERT((fcntl(fd, F_GETFL, 0) & O_NONBLOCK) == 0);
+#endif
+        gray_sock_close(fd);
+    }
 }
 
 static void test_net_dial_result_refused_connection_is_an_error(void) {
@@ -5758,8 +5718,6 @@ int main(void) {
     RUN_TEST(test_builtin_char_to_utf8_invalid_scalar_is_replacement);
     RUN_TEST(test_builtin_utf8_next_reports_width);
     RUN_TEST(test_builtin_utf8_next_stray_continuation_byte_is_replacement);
-    RUN_TEST(test_builtin_array_to_string_integers);
-    RUN_TEST(test_builtin_array_to_string_empty);
 
     printf("--- atomic ---\n");
     RUN_TEST(test_atomic_mod_load_store);
@@ -5978,13 +5936,6 @@ int main(void) {
     RUN_TEST(test_builtin_system_returns_the_exit_status);
     RUN_TEST(test_builtin_system_runs_the_command);
     RUN_TEST(test_builtin_assert_true_is_a_no_op);
-    RUN_TEST(test_builtin_map_to_string_string_keys_and_integer_values);
-    RUN_TEST(test_builtin_map_to_string_empty_map);
-    RUN_TEST(test_builtin_map_to_string_string_values_are_quoted);
-    RUN_TEST(test_builtin_map_to_string_bool_and_float_values);
-    RUN_TEST(test_builtin_map_to_string_skips_removed_entries);
-    RUN_TEST(test_builtin_array_to_string_strings_bools_floats_and_chars);
-    RUN_TEST(test_builtin_array_to_string_unsigned_and_wide_integers);
     RUN_TEST(test_builtin_string_to_wide_integers_reject_nothing_valid);
 
     printf("--- math and arrays (remaining) ---\n");
@@ -6069,6 +6020,7 @@ int main(void) {
 
     printf("--- net (results, receive_line, resolve) ---\n");
     RUN_TEST(test_net_listen_result_dial_result_and_accept_result);
+    RUN_TEST(test_net_socket_config);
     RUN_TEST(test_net_dial_result_refused_connection_is_an_error);
     RUN_TEST(test_net_dial_result_unresolvable_host_is_an_error);
     RUN_TEST(test_net_listen_result_port_in_use_is_an_error);

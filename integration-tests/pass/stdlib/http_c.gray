@@ -8,7 +8,7 @@ import @http
 do main() {
     mut pass i64 = 0
     mut fail i64 = 0
-    mut headers map[string:string] = {:}
+    mut headers map[string:[string]] = {:}
 
     // GET
     mut resp, _ = http.get("http://httpbin.org/get", headers)

@@ -1,0 +1,7 @@
+// expect-contains: is a surrogate
+alias Target = char
+
+fn main() {
+    mut xs [i64] = {1, 55296}
+    println(cast(xs, [Target]))
+}

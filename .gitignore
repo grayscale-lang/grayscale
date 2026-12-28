@@ -110,6 +110,7 @@ tmp/
 !/grayc/src/**/*.h
 
 # Project specific
+/.agents/
 context/
 *.txt
 

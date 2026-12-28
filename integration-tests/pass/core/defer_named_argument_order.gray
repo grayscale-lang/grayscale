@@ -1,0 +1,43 @@
+mut n i64 = 0
+mut log string = ""
+
+fn next() -> i64 {
+    n += 1
+    return n
+}
+
+fn show(a i64, b i64) { log = "${log}${a},${b}|" }
+fn three(a i64, b i64 = 0, c i64 = 0) { log = "${log}${a},${b},${c}|" }
+
+const Box struct {
+    id i64
+    fn write(self Box, a i64, b i64) { log = "${log}${self.id}:${a},${b}|" }
+    fn pair(a i64, b i64) { show(a, b) }
+}
+
+fn capture() {
+    mut box = Box{id: 7}
+    show(b: next(), a: next())
+    defer show(b: next(), a: next())
+    defer three(next(), c: next(), b: next())
+    defer three(c: next(), a: next())
+    defer box.write(b: next(), a: next())
+    defer Box.pair(b: next(), a: next())
+    defer show(a: next(), b: next())
+    defer show(next(), next())
+    log = "${log}body=${n}|"
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    capture()
+    if log == "2,1|body=17|16,17|14,15|13,12|7:11,10|9,0,8|5,7,6|4,3|" {
+        passed += 1
+    } otherwise {
+        println(log)
+        failed += 1
+    }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

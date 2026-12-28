@@ -1,0 +1,6 @@
+// expect-error: E5026
+import @net
+
+do main() {
+    mut _, _ = net.listen_config(SocketConfig{})
+}

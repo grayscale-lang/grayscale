@@ -1,0 +1,74 @@
+import @arrays
+
+const Entry struct {
+    ids [i64]
+}
+
+const Contact struct {
+    name string
+    friends [Contact]
+    scores [[i64]]
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut records [Entry] = {}
+    item = Entry{ids: {7}}
+    arrays.append(records, item)
+    if item in records && !(item !in records) {
+        passed += 1
+    } otherwise {
+        println("[FAIL] membership after append")
+        failed += 1
+    }
+
+    arrays.remove(records, item)
+    if len(records) == 0 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] removal after append")
+        failed += 1
+    }
+
+    mut entries [Entry] = {}
+    other = Entry{ids: {8}}
+    arrays.prepend(entries, other)
+    arrays.insert_at(entries, 0, item)
+    arrays.append(entries, item)
+    arrays.remove(entries, Entry{ids: {7}})
+    if len(entries) == 2 && entries[0].ids[0] == 8 && entries[1].ids[0] == 7 {
+        passed += 1
+    } otherwise {
+        println("[FAIL] remove only the first equivalent entry")
+        failed += 1
+    }
+
+    entries[0].ids[0] = 3
+    longer = Entry{ids: {7, 8}}
+    if other !in entries && longer !in entries {
+        passed += 1
+    } otherwise {
+        println("[FAIL] different contents or lengths matched")
+        failed += 1
+    }
+
+    mut contacts [Contact] = {}
+    contact = Contact{name: "local", friends: {Contact{name: "remote"}}, scores: {{3, 6}}}
+    arrays.append(contacts, contact)
+    matched = contact in contacts
+    contacts[0].friends[0].name = "new"
+    changed_friend = contact !in contacts
+    contacts[0].friends[0].name = "remote"
+    contacts[0].scores[0][1] = 8
+    if matched && changed_friend && contact !in contacts {
+        passed += 1
+    } otherwise {
+        println("[FAIL] recursive struct and nested array fields")
+        failed += 1
+    }
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { panic("Struct membership tests failed") }
+    println("ALL TESTS PASSED")
+}

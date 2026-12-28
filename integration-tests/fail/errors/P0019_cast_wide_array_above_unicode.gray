@@ -1,0 +1,5 @@
+// expect-contains: 1114112
+fn main() {
+    mut codes [u256] = {65, 1114112}
+    println(cast(codes, [char]))
+}

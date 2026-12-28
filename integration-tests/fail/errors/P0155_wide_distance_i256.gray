@@ -1,0 +1,5 @@
+// expect-contains: .gray:
+fn main() {
+    mut step i256 = 28948022309329048855892746252171976963317496166410141009864396001978282409985
+    println(len(range(step, -step, -1)))
+}

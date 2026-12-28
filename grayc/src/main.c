@@ -2570,6 +2570,8 @@ int main(int argc, char **argv) {
     /* Generate C code */
     CodeGen codegen = codegen_create(options.input_file);
     codegen.type_table = typechecker_get_table(checker);
+    codegen.registered_structs = checker->structs;
+    codegen.registered_struct_count = checker->struct_count;
     codegen.modules = typechecker_get_modules(checker);
     codegen.arena_limit = options.arena_limit;
     codegen.is_test_mode = options.is_test_mode;

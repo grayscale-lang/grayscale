@@ -9,6 +9,7 @@
  */
 
 #include "net.h"
+#include <time.h>
 #include <string.h>
 #include <stdio.h>
 #include "../runtime/net_rt.h"
@@ -16,10 +17,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 
-#define GRAY_NET_HOST_BUFFER_SIZE         256
-#define GRAY_NET_PORT_BUFFER_SIZE         16
 #define GRAY_NET_MAX_RECEIVE_BUFFER_SIZE     1048576
-#define GRAY_NET_LISTEN_BACKLOG   128
 #define GRAY_NET_LINE_READ_SIZE   4096
 #define GRAY_NET_MAX_PORT         65535
 /* In place of a system error number: the handle is closed. */
@@ -201,50 +199,216 @@ static void net_host_cstring(GrayString host, char *buffer, size_t buffer_size) 
     gray_cstr(host, buffer, buffer_size);
 }
 
-GraySocket gray_net_dial(GrayArena *arena, GrayString host, int64_t port) {
-    (void)arena;
+int gray_net_wait_until(int fd, bool writing, int64_t deadline) {
+    for (;;) {
+        int64_t left = deadline - (int64_t)(gray_runtime_uptime() * 1000);
+        if (left <= 0) return ETIMEDOUT;
+        int ready = gray_sock_wait(fd, writing, left > INT32_MAX ? INT32_MAX : (int)left);
+        if (ready > 0) return 0;
+        if (ready < 0 && errno != EINTR) return errno;
+    }
+}
+
+typedef union {
+    struct sockaddr any;
+    struct sockaddr_in v4;
+    struct sockaddr_in6 v6;
+} NetAddress;
+
+static gray_socklen_t address_size(int family) {
+    return family == AF_INET6 ? sizeof(struct sockaddr_in6) : sizeof(struct sockaddr_in);
+}
+
+static void address_set_port(NetAddress *address, int64_t port) {
+    if (address->any.sa_family == AF_INET6) address->v6.sin6_port = htons((uint16_t)port);
+    else address->v4.sin_port = htons((uint16_t)port);
+}
+
+static bool same_address(const NetAddress *a, const NetAddress *b) {
+    if (a->any.sa_family != b->any.sa_family) return false;
+    if (a->any.sa_family == AF_INET6)
+        return a->v6.sin6_scope_id == b->v6.sin6_scope_id &&
+               !memcmp(&a->v6.sin6_addr, &b->v6.sin6_addr, sizeof(a->v6.sin6_addr));
+    return a->v4.sin_addr.s_addr == b->v4.sin_addr.s_addr;
+}
+
+static GrayString address_text(GrayArena *arena, const NetAddress *address) {
+    char text[INET6_ADDRSTRLEN];
+    int family = address->any.sa_family;
+    const void *ip = family == AF_INET6 ? (const void *)&address->v6.sin6_addr : (const void *)&address->v4.sin_addr;
+    if (!inet_ntop(family, ip, text, sizeof(text))) return gray_string_lit("");
+    return gray_string_new(arena, text, (int32_t)strlen(text));
+}
+
+/* Keep one owned list in resolver order for both lookups and dialing. */
+typedef struct {
+    NetAddress *items;
+    size_t count;
+} NetAddresses;
+
+static int lookup_addresses(const char *name, NetAddresses *out) {
+    struct addrinfo hints = {0}, *results = NULL;
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(name, NULL, &hints, &results) != 0 || !results) return ENOENT;
+
+    size_t count = 0;
+    for (struct addrinfo *it = results; it; it = it->ai_next) count++;
+    out->items = calloc(count, sizeof(*out->items));
+    if (!out->items) { freeaddrinfo(results); return ENOMEM; }
+    for (struct addrinfo *it = results; it; it = it->ai_next) {
+        if ((it->ai_family != AF_INET && it->ai_family != AF_INET6) || !it->ai_addr ||
+            it->ai_addrlen < address_size(it->ai_family)) continue;
+        NetAddress entry = {0};
+        memcpy(&entry, it->ai_addr, address_size(it->ai_family));
+        size_t i = 0;
+        while (i < out->count && !same_address(&out->items[i], &entry)) i++;
+        if (i == out->count) out->items[out->count++] = entry;
+    }
+    freeaddrinfo(results);
+    return out->count ? 0 : ENOENT;
+}
+
+/* getaddrinfo has no portable timeout. A late lookup owns its input and
+ * frees its own result. It never opens a socket or touches caller memory. */
+typedef struct {
+    pthread_mutex_t lock;
+    pthread_cond_t ready;
+    bool done, abandoned;
+    char host[GRAY_NET_HOST_BUFFER_SIZE];
+    NetAddresses addresses;
+    int error;
+} TimedLookup;
+
+static void lookup_free(TimedLookup *job) {
+    free(job->addresses.items);
+    pthread_cond_destroy(&job->ready);
+    pthread_mutex_destroy(&job->lock);
+    free(job);
+}
+
+static void *lookup_host(void *context) {
+    TimedLookup *job = context;
+    job->error = lookup_addresses(job->host, &job->addresses);
+    pthread_mutex_lock(&job->lock);
+    bool abandoned = job->abandoned;
+    job->done = true;
+    pthread_cond_signal(&job->ready);
+    pthread_mutex_unlock(&job->lock);
+    if (abandoned) lookup_free(job);
+    return NULL;
+}
+
+static int resolve_until(GrayString host, int64_t deadline, NetAddresses *addresses) {
+    char name[GRAY_NET_HOST_BUFFER_SIZE];
+    net_host_cstring(host, name, sizeof(name));
+    if (!name[0]) return ENOENT;
+    NetAddress literal = {0};
+    if (inet_pton(AF_INET, name, &literal.v4.sin_addr) == 1) literal.v4.sin_family = AF_INET;
+    else if (inet_pton(AF_INET6, name, &literal.v6.sin6_addr) == 1) literal.v6.sin6_family = AF_INET6;
+    else if (strpbrk(name, ":[]")) return EINVAL;
+    if (literal.any.sa_family) {
+        addresses->items = malloc(sizeof(literal));
+        if (!addresses->items) return ENOMEM;
+        addresses->items[0] = literal;
+        addresses->count = 1;
+        return 0;
+    }
+    if (!deadline) return lookup_addresses(name, addresses);
+    TimedLookup *job = calloc(1, sizeof(*job));
+    if (!job) return ENOMEM;
+    strcpy(job->host, name);
+    int error = pthread_mutex_init(&job->lock, NULL);
+    if (error) { free(job); return error; }
+    error = pthread_cond_init(&job->ready, NULL);
+    if (error) { pthread_mutex_destroy(&job->lock); free(job); return error; }
+    pthread_t worker;
+    error = pthread_create(&worker, NULL, lookup_host, job);
+    if (error) { lookup_free(job); return error; }
+    pthread_detach(worker);
+    pthread_mutex_lock(&job->lock);
+    while (!job->done) {
+        int64_t left = deadline - (int64_t)(gray_runtime_uptime() * 1000);
+        if (left <= 0) { error = ETIMEDOUT; break; }
+        if (left > 1000) left = 1000;
+        /* pthread_cond_timedwait uses an absolute wall-clock time. Keep
+         * the budget on the monotonic runtime clock across wakeups. */
+        struct timespec wake;
+        clock_gettime(CLOCK_REALTIME, &wake);
+        wake.tv_nsec += (long)left * 1000000;
+        wake.tv_sec += wake.tv_nsec / 1000000000;
+        wake.tv_nsec %= 1000000000;
+        error = pthread_cond_timedwait(&job->ready, &job->lock, &wake);
+        if (error && error != ETIMEDOUT) break;
+    }
+    bool done = job->done;
+    if (done) {
+        *addresses = job->addresses;
+        job->addresses.items = NULL;
+        error = job->error;
+    } else job->abandoned = true;
+    pthread_mutex_unlock(&job->lock);
+    if (done) lookup_free(job);
+    return error;
+}
+
+static int connect_address(NetAddress address, int64_t deadline, GraySocket *sock) {
+    int fd = socket(address.any.sa_family, SOCK_STREAM, 0);
+    if (fd < 0) return gray_sock_io_error();
+    int error = 0;
+    if (deadline && !gray_sock_nonblocking(fd)) error = gray_sock_io_error();
+    else if (connect(fd, &address.any, address_size(address.any.sa_family)) != 0) {
+        error = gray_sock_io_error();
+        if (deadline && (error == EINPROGRESS || error == EAGAIN || error == EWOULDBLOCK)) {
+            error = gray_net_wait_until(fd, true, deadline);
+            if (!error) error = gray_sock_connect_error(fd);
+        }
+    }
+    if (!error && deadline && (int64_t)(gray_runtime_uptime() * 1000) >= deadline) error = ETIMEDOUT;
+    if (error) gray_sock_close(fd);
+    else *sock = net_register(fd);
+    return error;
+}
+
+static GraySocket dial_addresses(GrayString host, int64_t port, int64_t deadline) {
     gray_net_startup();
     GraySocket sock = {0};
-    if (port < 1 || port > GRAY_NET_MAX_PORT) {
-        errno = EINVAL;
-        return sock;
+    if (port < 1 || port > GRAY_NET_MAX_PORT) { errno = EINVAL; return sock; }
+    NetAddresses addresses = {0};
+    int error = resolve_until(host, deadline, &addresses);
+    if (!error) {
+        for (size_t i = 0; i < addresses.count; i++) {
+            int64_t until = 0;
+            if (deadline) {
+                int64_t now = (int64_t)(gray_runtime_uptime() * 1000);
+                if (now >= deadline) { error = ETIMEDOUT; break; }
+                /* Redistribute unused time after each early failure. Round up
+                 * so even a sub-millisecond share gets a bounded attempt. */
+                int64_t remaining = deadline - now;
+                int64_t attempts = (int64_t)(addresses.count - i);
+                until = now + 1 + (remaining - 1) / attempts;
+            }
+            address_set_port(&addresses.items[i], port);
+            error = connect_address(addresses.items[i], until, &sock);
+            if (!error) break;
+        }
     }
-
-    char host_buffer[GRAY_NET_HOST_BUFFER_SIZE];
-    net_host_cstring(host, host_buffer, sizeof(host_buffer));
-
-    /* Resolve hostname */
-    struct addrinfo hints, *address_results;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-
-    char port_text[GRAY_NET_PORT_BUFFER_SIZE];
-    snprintf(port_text, sizeof(port_text), "%d", (int)port);
-
-    if (getaddrinfo(host_buffer, port_text, &hints, &address_results) != 0) {
-        errno = ENOENT; /* the host did not resolve; getaddrinfo leaves errno alone */
-        return sock;
+    free(addresses.items);
+    if (error) {
+        if (deadline && (int64_t)(gray_runtime_uptime() * 1000) >= deadline) error = ETIMEDOUT;
+        errno = error;
     }
+    return sock;
+}
 
-    int file_descriptor = socket(address_results->ai_family, address_results->ai_socktype, address_results->ai_protocol);
-    if (file_descriptor < 0) {
-        int saved_errno = errno;
-        freeaddrinfo(address_results);
-        errno = saved_errno;
-        return sock;
-    }
+GraySocket gray_net_dial_until(GrayString host, int64_t port, int64_t deadline) {
+    if (deadline <= 0) { errno = ETIMEDOUT; return (GraySocket){0}; }
+    return dial_addresses(host, port, deadline);
+}
 
-    if (connect(file_descriptor, address_results->ai_addr, address_results->ai_addrlen) != 0) {
-        int saved_errno = errno;
-        gray_sock_close(file_descriptor);
-        freeaddrinfo(address_results);
-        errno = saved_errno;
-        return sock;
-    }
-
-    freeaddrinfo(address_results);
-    return net_register(file_descriptor);
+GraySocket gray_net_dial(GrayArena *arena, GrayString host, int64_t port) {
+    (void)arena;
+    return dial_addresses(host, port, 0);
 }
 
 void gray_net_close(GraySocket sock) {
@@ -265,31 +429,39 @@ void gray_net_close(GraySocket sock) {
 
 /* Writes all of data, looping over short writes. Returns 0 on success, else
  * the system error or GRAY_NET_HANDLE_CLOSED; *written holds the bytes sent. */
-static int net_send_all(GraySocket sock, GrayString data, int64_t *written) {
+static int net_send_all(GraySocket sock, GrayString data, int64_t *written, int64_t deadline) {
     *written = 0;
     int file_descriptor;
     if (!net_acquire(sock, &file_descriptor)) return GRAY_NET_HANDLE_CLOSED;
     int error_number = data.data ? 0 : EINVAL;
     gray_sock_suppress_sigpipe(file_descriptor);
     while (!error_number && *written < data.len) {
+        if (deadline && (error_number = gray_net_wait_until(file_descriptor, true, deadline)) != 0) break;
         int64_t sent = (int64_t)send(file_descriptor, data.data + *written, (int)(data.len - *written), GRAY_SEND_FLAGS);
         if (sent >= 0) *written += sent;
-        else if (errno != EINTR) error_number = errno;
+        else {
+            int failure = gray_sock_io_error();
+            if (failure != EINTR && !(deadline && (failure == EAGAIN || failure == EWOULDBLOCK))) error_number = failure;
+        }
     }
     if (net_release(sock) && error_number) error_number = GRAY_NET_HANDLE_CLOSED;
     return error_number;
 }
 
 int64_t gray_net_send(GraySocket sock, GrayString data) {
+    return gray_net_send_until(sock, data, 0);
+}
+
+int64_t gray_net_send_until(GraySocket sock, GrayString data, int64_t deadline) {
     int64_t written;
-    int error_number = net_send_all(sock, data, &written);
+    int error_number = net_send_all(sock, data, &written, deadline);
     if (error_number > 0) errno = error_number;
     return error_number ? -1 : written;
 }
 
 /* The body of a receive on an acquired socket. */
 static GrayString net_receive(GrayArena *arena, uint64_t id, int file_descriptor, int64_t maximum_bytes,
-                              int *error_number) {
+                              int *error_number, int64_t deadline) {
     if (maximum_bytes <= 0) return (GrayString){"", 0};
 
     int32_t pending_length;
@@ -307,9 +479,14 @@ static GrayString net_receive(GrayArena *arena, uint64_t id, int file_descriptor
     char *buffer = gray_arena_alloc_uninitialized(arena, buffer_size + 1);
 
     int64_t bytes_received;
-    do {
+    for (;;) {
+        if (deadline && (*error_number = gray_net_wait_until(file_descriptor, false, deadline)) != 0)
+            return (GrayString){"", 0};
         bytes_received = (int64_t)recv(file_descriptor, buffer, (int)buffer_size, 0);
-    } while (bytes_received < 0 && errno == EINTR);
+        if (bytes_received >= 0) break;
+        errno = gray_sock_io_error();
+        if (errno != EINTR && !(deadline && (errno == EAGAIN || errno == EWOULDBLOCK))) break;
+    }
     if (bytes_received <= 0) {
         if (bytes_received < 0) *error_number = errno;
         return (GrayString){"", 0};
@@ -323,13 +500,17 @@ static GrayString net_receive(GrayArena *arena, uint64_t id, int file_descriptor
  * error that ended the read, GRAY_NET_HANDLE_CLOSED, or 0 when the peer closed
  * cleanly. */
 GrayString gray_net_recv_status(GrayArena *arena, GraySocket sock, int64_t maximum_bytes, int *error_number) {
+    return gray_net_recv_until(arena, sock, maximum_bytes, error_number, 0);
+}
+
+GrayString gray_net_recv_until(GrayArena *arena, GraySocket sock, int64_t maximum_bytes, int *error_number, int64_t deadline) {
     *error_number = 0;
     int file_descriptor;
     if (!net_acquire(sock, &file_descriptor)) {
         *error_number = GRAY_NET_HANDLE_CLOSED;
         return (GrayString){"", 0};
     }
-    GrayString result = net_receive(arena, sock.id, file_descriptor, maximum_bytes, error_number);
+    GrayString result = net_receive(arena, sock.id, file_descriptor, maximum_bytes, error_number, deadline);
     if (net_release(sock) && result.len == 0) *error_number = GRAY_NET_HANDLE_CLOSED;
     return result;
 }
@@ -347,7 +528,7 @@ static GraySocket net_accept(GraySocket listener, int *error_number) {
     *error_number = GRAY_NET_HANDLE_CLOSED;
     if (!net_acquire(listener, &listener_descriptor)) return sock;
 
-    struct sockaddr_in client_addr;
+    NetAddress client_addr;
     gray_socklen_t client_length = sizeof(client_addr);
     int file_descriptor = accept(listener_descriptor, (struct sockaddr *)&client_addr, &client_length);
     *error_number = file_descriptor < 0 ? errno : 0;
@@ -365,91 +546,141 @@ GraySocket gray_net_accept(GrayArena *arena, GraySocket listener) {
     return net_accept(listener, &error_number);
 }
 
+static int socket_timeout(int fd, int option, int64_t milliseconds) {
+    GRAY_SOCK_TIMEOUT_TYPE value;
+    gray_sock_timeout_value(milliseconds, &value);
+    if (setsockopt(fd, SOL_SOCKET, option, gray_sock_timeout_arg(value), sizeof(value)) != 0)
+        return gray_sock_io_error();
+    return 0;
+}
+
 void gray_net_set_timeout(GraySocket sock, int64_t milliseconds) {
     int file_descriptor;
     if (!net_acquire(sock, &file_descriptor)) return;
-    GRAY_SOCK_TIMEOUT_TYPE timeout_value;
-    gray_sock_timeout_value(milliseconds, &timeout_value);
-    setsockopt(file_descriptor, SOL_SOCKET, SO_RCVTIMEO, gray_sock_timeout_arg(timeout_value), sizeof(timeout_value));
-    setsockopt(file_descriptor, SOL_SOCKET, SO_SNDTIMEO, gray_sock_timeout_arg(timeout_value), sizeof(timeout_value));
+    socket_timeout(file_descriptor, SO_RCVTIMEO, milliseconds);
+    socket_timeout(file_descriptor, SO_SNDTIMEO, milliseconds);
     net_release(sock);
 }
 
-GrayString gray_net_resolve(GrayArena *arena, GrayString hostname) {
+GrayResult_array gray_net_resolve_all_result(GrayArena *arena, GrayString hostname) {
     gray_net_startup();
-    char host_buffer[GRAY_NET_HOST_BUFFER_SIZE];
-    net_host_cstring(hostname, host_buffer, sizeof(host_buffer));
-
-    struct addrinfo hints, *address_results;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-
-    if (getaddrinfo(host_buffer, NULL, &hints, &address_results) != 0) {
-        return (GrayString){"", 0};
+    NetAddresses addresses = {0};
+    int error = resolve_until(hostname, 0, &addresses);
+    GrayResult_array result = {gray_array_new(arena, sizeof(GrayString), 1, GRAY_ELEM_STRING), NULL};
+    for (size_t i = 0; i < addresses.count; i++) {
+        GrayString ip = address_text(arena, &addresses.items[i]);
+        if (!ip.len) continue;
+        gray_array_push(arena, &result.v0, &ip, __FILE__, __LINE__);
     }
-
-    struct sockaddr_in *addr = (struct sockaddr_in *)address_results->ai_addr;
-    char ip_buffer[INET_ADDRSTRLEN];
-    inet_ntop(AF_INET, &addr->sin_addr, ip_buffer, sizeof(ip_buffer));
-
-    GrayString result = gray_string_new(arena, ip_buffer, (int32_t)strlen(ip_buffer));
-    freeaddrinfo(address_results);
+    free(addresses.items);
+    if (!result.v0.len)
+        result.v1 = gray_error_new(arena, error ? gray_errno_code(error) : GRAY_ERR_NotFound,
+            gray_string_format(arena, "cannot resolve '%.*s'", hostname.len, hostname.data));
     return result;
+}
+
+GrayString gray_net_resolve(GrayArena *arena, GrayString hostname) {
+    return gray_net_resolve_result(arena, hostname).v0;
 }
 
 /* _result variants */
 
+static GrayResult_socket invalid_socket_config(GrayArena *arena) {
+    return (GrayResult_socket){{0}, gray_error_new(arena, GRAY_ERR_InvalidInput,
+        gray_string_lit("socket timeouts must be nonnegative"))};
+}
+
+/* The handle is private until all options succeed. HTTP keeps its timed
+ * sockets nonblocking, but a public Socket uses blocking send and receive. */
+static GrayResult_socket configure_socket(GrayArena *arena, GraySocket sock, GraySocketConfig config, bool timed) {
+    int fd;
+    if (!net_acquire(sock, &fd))
+        return (GrayResult_socket){{0}, gray_error_new(arena, GRAY_ERR_Closed, gray_string_lit("socket closed"))};
+    int error = 0;
+    int enabled = 1;
+    if (timed && !gray_sock_set_nonblocking(fd, false)) error = gray_sock_io_error();
+    if (!error && config.read_timeout_ms) error = socket_timeout(fd, SO_RCVTIMEO, config.read_timeout_ms);
+    if (!error && config.write_timeout_ms) error = socket_timeout(fd, SO_SNDTIMEO, config.write_timeout_ms);
+    if (!error && config.keep_alive && setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, (const char *)&enabled, sizeof(enabled)) != 0)
+        error = gray_sock_io_error();
+    if (!error && config.no_delay && setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&enabled, sizeof(enabled)) != 0)
+        error = gray_sock_io_error();
+    net_release(sock);
+    if (!error) return (GrayResult_socket){sock, NULL};
+    gray_net_close(sock);
+    return (GrayResult_socket){{0}, gray_error_new(arena, gray_errno_code(error), gray_string_lit("cannot configure socket"))};
+}
+
 GrayResult_socket gray_net_dial_result(GrayArena *arena, GrayString host, int64_t port) {
+    return gray_net_dial_config_result(arena, host, port, (GraySocketConfig){0});
+}
+
+GrayResult_socket gray_net_dial_config_result(GrayArena *arena, GrayString host, int64_t port, GraySocketConfig config) {
+    if (config.connect_timeout_ms < 0 || config.read_timeout_ms < 0 || config.write_timeout_ms < 0)
+        return invalid_socket_config(arena);
     GrayResult_socket result;
-    result.v0 = gray_net_dial(arena, host, port);
+    if (config.connect_timeout_ms && port >= 1 && port <= GRAY_NET_MAX_PORT) {
+        int64_t now = (int64_t)(gray_runtime_uptime() * 1000);
+        int64_t deadline = config.connect_timeout_ms > INT64_MAX - now ? INT64_MAX : now + config.connect_timeout_ms;
+        result.v0 = gray_net_dial_until(host, port, deadline);
+    } else {
+        result.v0 = gray_net_dial(arena, host, port);
+    }
     if (result.v0.id == 0) {
         result.v1 = gray_error_new(arena, gray_errno_code(errno), gray_string_format(arena, "cannot connect to '%.*s:%lld'",
             host.len, host.data, (long long)port));
-    } else {
-        result.v1 = NULL;
+        return result;
     }
-    return result;
+    return configure_socket(arena, result.v0, config, config.connect_timeout_ms != 0);
 }
 
-GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
-    (void)arena;
+static GrayListenerConfig listener_defaults(int64_t port, GrayString host) {
+    return (GrayListenerConfig){host, port, GRAY_NET_LISTEN_BACKLOG, true, false};
+}
+
+static GraySocket net_listen(GrayListenerConfig config) {
+    GrayString host = config.host;
+    int64_t port = config.port;
     gray_net_startup();
     GraySocket sock = {0};
     /* Port 0 asks the system for a free one. */
-    if (port < 0 || port > GRAY_NET_MAX_PORT) {
+    if (port < 0 || port > GRAY_NET_MAX_PORT || config.backlog <= 0) {
         errno = EINVAL;
         return sock;
     }
 
-    char host_buffer[GRAY_NET_HOST_BUFFER_SIZE];
-    net_host_cstring(host, host_buffer, sizeof(host_buffer));
-
-    struct addrinfo hints, *address_results;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-
-    /* Some resolvers answer an empty host with every local address. */
-    if (host.len == 0 || getaddrinfo(host_buffer, NULL, &hints, &address_results) != 0) {
-        errno = ENOENT; /* the host did not resolve; getaddrinfo leaves errno alone */
-        return sock;
+    if (config.dual_stack) {
+        char name[GRAY_NET_HOST_BUFFER_SIZE];
+        net_host_cstring(host, name, sizeof(name));
+        struct in6_addr ip;
+        if (inet_pton(AF_INET6, name, &ip) != 1 || !IN6_IS_ADDR_UNSPECIFIED(&ip)) {
+            errno = EINVAL;
+            return sock;
+        }
     }
-
-    struct sockaddr_in addr = *(struct sockaddr_in *)address_results->ai_addr;
-    addr.sin_port = htons((uint16_t)port);
-    freeaddrinfo(address_results);
-
-    int file_descriptor = socket(AF_INET, SOCK_STREAM, 0);
+    NetAddresses addresses = {0};
+    int error = resolve_until(host, 0, &addresses);
+    if (error) { free(addresses.items); errno = error; return sock; }
+    NetAddress addr = addresses.items[0];
+    free(addresses.items);
+    address_set_port(&addr, port);
+    int family = addr.any.sa_family;
+    int file_descriptor = socket(family, SOCK_STREAM, 0);
     if (file_descriptor < 0) {
         gray_sock_set_errno();
         return sock;
     }
+    if (family == AF_INET6 && !gray_sock_ipv6_mode(file_descriptor, config.dual_stack)) {
+        gray_sock_close(file_descriptor);
+        errno = ENOSYS;
+        return sock;
+    }
 
-    int option = 1;
-    setsockopt(file_descriptor, SOL_SOCKET, SO_REUSEADDR, (const char *)&option, sizeof(option));
-
-    if (bind(file_descriptor, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
-        listen(file_descriptor, GRAY_NET_LISTEN_BACKLOG) != 0) {
+    /* Avoid narrowing a large positive request to a negative queue size. */
+    int backlog = config.backlog > INT32_MAX ? INT32_MAX : (int)config.backlog;
+    if (gray_sock_prepare_listener(file_descriptor, config.reuse_address) != 0 ||
+        bind(file_descriptor, &addr.any, address_size(family)) != 0 ||
+        listen(file_descriptor, backlog) != 0) {
         gray_sock_set_errno();
         int saved_errno = errno;
         gray_sock_close(file_descriptor);
@@ -460,12 +691,21 @@ GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
     return net_register(file_descriptor);
 }
 
+GraySocket gray_net_listen(GrayArena *arena, int64_t port, GrayString host) {
+    (void)arena;
+    return net_listen(listener_defaults(port, host));
+}
+
 GrayResult_socket gray_net_listen_result(GrayArena *arena, int64_t port, GrayString host) {
+    return gray_net_listen_config_result(arena, listener_defaults(port, host));
+}
+
+GrayResult_socket gray_net_listen_config_result(GrayArena *arena, GrayListenerConfig config) {
     GrayResult_socket result;
-    result.v0 = gray_net_listen(arena, port, host);
+    result.v0 = net_listen(config);
     if (result.v0.id == 0) {
         result.v1 = gray_error_new(arena, gray_errno_code(errno), gray_string_format(arena, "cannot listen on %.*s:%lld",
-            host.len, host.data, (long long)port));
+            config.host.len, config.host.data, (long long)config.port));
     } else {
         result.v1 = NULL;
     }
@@ -490,9 +730,17 @@ GrayResult_socket gray_net_accept_result(GrayArena *arena, GraySocket listener) 
     return result;
 }
 
+GrayResult_socket gray_net_accept_config_result(GrayArena *arena, GraySocket listener, GraySocketConfig config) {
+    if (config.read_timeout_ms < 0 || config.write_timeout_ms < 0) return invalid_socket_config(arena);
+    GrayResult_socket result = gray_net_accept_result(arena, listener);
+    if (result.v1) return result;
+    return configure_socket(arena, result.v0, config, false);
+}
+
 GrayResult_i64 gray_net_send_result(GrayArena *arena, GraySocket sock, GrayString data) {
     GrayResult_i64 result;
-    int error_number = net_send_all(sock, data, &result.v0);
+    int error_number = net_send_all(sock, data, &result.v0, 0);
+    if (error_number == EAGAIN || error_number == EWOULDBLOCK) error_number = ETIMEDOUT;
     result.v1 = NULL;
     if (error_number == GRAY_NET_HANDLE_CLOSED) {
         result.v1 = net_closed_error(arena);
@@ -553,6 +801,7 @@ static GrayResult_string net_receive_line(GrayArena *arena, uint64_t id, int fil
         int64_t received;
         do {
             received = (int64_t)recv(file_descriptor, buffer + length, GRAY_NET_LINE_READ_SIZE, 0);
+            if (received < 0) errno = gray_sock_io_error();
         } while (received < 0 && errno == EINTR);
         if (received > 0) {
             length += (int32_t)received;
@@ -590,19 +839,13 @@ GrayResult_string gray_net_receive_line_result(GrayArena *arena, GraySocket sock
 }
 
 GrayResult_string gray_net_resolve_result(GrayArena *arena, GrayString hostname) {
-    GrayResult_string result;
-    result.v0 = gray_net_resolve(arena, hostname);
-    if (result.v0.len == 0) {
-        result.v1 = gray_error_new(arena, GRAY_ERR_NotFound, gray_string_format(arena, "cannot resolve '%.*s'",
-            hostname.len, hostname.data));
-    } else {
-        result.v1 = NULL;
-    }
-    return result;
+    GrayResult_array addresses = gray_net_resolve_all_result(arena, hostname);
+    GrayString first = addresses.v0.len ? *(GrayString *)addresses.v0.data : gray_string_lit("");
+    return (GrayResult_string){first, addresses.v1};
 }
 
 /* The address of one end of an open socket; false for a closed handle. */
-static bool net_address(GraySocket sock, bool is_peer, struct sockaddr_in *address) {
+static bool net_address(GraySocket sock, bool is_peer, NetAddress *address) {
     int file_descriptor;
     memset(address, 0, sizeof(*address));
     if (!net_acquire(sock, &file_descriptor)) return false;
@@ -614,16 +857,15 @@ static bool net_address(GraySocket sock, bool is_peer, struct sockaddr_in *addre
 }
 
 static GrayString net_address_host(GraySocket sock, bool is_peer) {
-    struct sockaddr_in address;
-    char ip_buffer[INET_ADDRSTRLEN] = "";
-    if (net_address(sock, is_peer, &address))
-        inet_ntop(AF_INET, &address.sin_addr, ip_buffer, sizeof(ip_buffer));
-    return gray_string_new(gray_default_arena, ip_buffer, (int32_t)strlen(ip_buffer));
+    NetAddress address;
+    if (!net_address(sock, is_peer, &address)) return gray_string_lit("");
+    return address_text(gray_default_arena, &address);
 }
 
 static int64_t net_address_port(GraySocket sock, bool is_peer) {
-    struct sockaddr_in address;
-    return net_address(sock, is_peer, &address) ? (int64_t)ntohs(address.sin_port) : 0;
+    NetAddress address;
+    if (!net_address(sock, is_peer, &address)) return 0;
+    return ntohs(address.any.sa_family == AF_INET6 ? address.v6.sin6_port : address.v4.sin_port);
 }
 
 static bool net_is_open(GraySocket sock) {

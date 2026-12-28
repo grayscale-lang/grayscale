@@ -11,6 +11,7 @@
  */
 
 #include "typechecker.h"
+#include "../util/buf.h"
 #include "../util/constants.h"
 #include "../util/platform.h"
 #include "../util/reserved.h"
@@ -1226,8 +1227,7 @@ static const char *target_root_display(TypeChecker *checker, AstNode *target);
 
 /* The value a local named `name` was declared with, searched anywhere in
  * `node`, or NULL. Lets the param-bit walk follow `mut b = Box{p: q};
- * return b`. Local declarations form a DAG (Grayscale forbids forward
- * references), so following initialisers terminates. */
+ * return b`. Callers must guard against cycles in unchecked input. */
 static AstNode *local_initializer(AstNode *node, const char *name) {
     if (!node || !name) return NULL;
     switch (node->kind) {
@@ -1346,8 +1346,11 @@ static unsigned long long return_expression_parameter_bits(TypeChecker *checker,
         }
         AstNode *initializer = local_initializer(function_signature->declaration->data.function_declaration.body,
                                           node->data.label.value);
-        if (initializer && initializer != node)
-            return return_expression_parameter_bits(checker, function_signature, initializer);
+        if (!initializer || node->data.label.following_initializer) return 0;
+        node->data.label.following_initializer = true;
+        unsigned long long result = return_expression_parameter_bits(checker, function_signature, initializer);
+        node->data.label.following_initializer = false;
+        return result;
         return 0;
     }
     case NODE_MEMBER_EXPRESSION: {
@@ -1467,7 +1470,11 @@ static bool expression_is_plain_scalar(TypeChecker *checker, FunctionSignature *
     AstNode *declaration = function_signature->declaration;
     if (node->kind == NODE_LABEL) {
         AstNode *initializer = local_initializer(declaration->data.function_declaration.body, node->data.label.value);
-        return initializer && initializer != node && expression_is_plain_scalar(checker, function_signature, initializer);
+        if (!initializer || node->data.label.following_initializer) return false;
+        node->data.label.following_initializer = true;
+        bool result = expression_is_plain_scalar(checker, function_signature, initializer);
+        node->data.label.following_initializer = false;
+        return result;
     }
     if (node->kind != NODE_MEMBER_EXPRESSION) return false;
     AstNode *object = node->data.member.object;
@@ -2085,7 +2092,11 @@ static bool return_expression_points_to_const(TypeChecker *checker, FunctionSign
     if (!expression) return false;
     if (expression->kind == NODE_LABEL) {
         AstNode *initializer = local_initializer(body, expression->data.label.value);
-        return initializer && initializer != expression && return_expression_points_to_const(checker, function_signature, body, initializer);
+        if (!initializer || expression->data.label.following_initializer) return false;
+        expression->data.label.following_initializer = true;
+        bool result = return_expression_points_to_const(checker, function_signature, body, initializer);
+        expression->data.label.following_initializer = false;
+        return result;
     }
     /* A struct, array or map literal, or a tagged-enum variant, that holds
      * such a pointer carries it out of the function. */
@@ -2229,6 +2240,8 @@ typedef struct {
 } PointerWriter;
 
 static const PointerWriter pointer_writers[] = {
+    {"http", "header_add", "headers", true},
+    {"http", "header_set", "headers", true},
     {"atomic", "add",      "ptr", false},
     {"atomic", "sub",      "ptr", false},
     {"atomic", "exchange", "ptr", false},
@@ -2694,6 +2707,7 @@ static const HandleMemberStruct handle_member_structs[] = {
     {"Arena", "mem", {"size", "used", "is_destroyed"}, {"i64", "i64", "bool"}},
     {"Database", "sqlite", {"path", "is_open"}, {"string", "bool"}},
     {"Router", "server", {"route_count", "middleware_count", "cors_origin"}, {"i64", "i64", "string"}},
+    {"HttpStream", "http", {"status", "headers", "is_open"}, {"i64", "map[string:[string]]", "bool"}},
     {"Socket", "net", {"remote_host", "remote_port", "is_open"}, {"string", "i64", "bool"}},
     {"Listener", "net", {"host", "port", "is_open"}, {"string", "i64", "bool"}},
 };
@@ -2910,8 +2924,10 @@ static void pointer_checker_return_expression_mem_bits(TypeChecker *checker, Fun
     if (node->kind == NODE_LABEL) {
         AstNode *initializer = local_initializer(function_signature->declaration->data.function_declaration.body,
                                           node->data.label.value);
-        if (initializer && initializer != node)
-            pointer_checker_return_expression_mem_bits(checker, function_signature, initializer, out_direct, out_field);
+        if (!initializer || node->data.label.following_initializer) return;
+        node->data.label.following_initializer = true;
+        pointer_checker_return_expression_mem_bits(checker, function_signature, initializer, out_direct, out_field);
+        node->data.label.following_initializer = false;
         return;
     }
     int parameter_count = function_signature->declaration->data.function_declaration.parameter_count;
@@ -3565,13 +3581,13 @@ typedef enum {
     EXPECTED_ARGUMENT_BUILDER, EXPECTED_ARGUMENT_UUID, EXPECTED_ARGUMENT_U8_ARRAY, EXPECTED_ARGUMENT_I64_POINTER,
     /* An array whose element type is fixed: [string], [char], [[string]], [map[string:string]]. */
     EXPECTED_ARGUMENT_STRING_ARRAY, EXPECTED_ARGUMENT_CHAR_ARRAY, EXPECTED_ARGUMENT_STRING_GRID, EXPECTED_ARGUMENT_STRING_MAP_ARRAY,
-    /* A map whose key and value types are both string: map[string:string]. */
-    EXPECTED_ARGUMENT_STRING_MAP,
+    /* HTTP headers map each field name to an ordered array of strings. */
+    EXPECTED_ARGUMENT_HTTP_HEADERS,
     /* A number the function reads as an f64: any number is accepted and is
      * converted to f64. */
     EXPECTED_ARGUMENT_F64_NUMBER,
     EXPECTED_ARGUMENT_MUTEX, EXPECTED_ARGUMENT_THREAD, EXPECTED_ARGUMENT_SPINLOCK, EXPECTED_ARGUMENT_ARENA,
-    EXPECTED_ARGUMENT_DATABASE, EXPECTED_ARGUMENT_ROUTER, EXPECTED_ARGUMENT_POINTER,
+    EXPECTED_ARGUMENT_DATABASE, EXPECTED_ARGUMENT_HTTP_SERVER, EXPECTED_ARGUMENT_ROUTER, EXPECTED_ARGUMENT_POINTER,
     /* A value stored into or compared with the array in argument 0: checked
      * as that array's element type. */
     EXPECTED_ARGUMENT_ELEMENT_OF_FIRST,
@@ -3637,12 +3653,13 @@ static bool argument_kind_matches(ExpectedArgumentKind expected, GrayType *actua
     case EXPECTED_ARGUMENT_SPINLOCK:   return actual->kind == TYPE_KIND_STRUCT && actual->name && strcmp(actual->name, "SpinLock") == 0;
     case EXPECTED_ARGUMENT_ARENA:      return actual->kind == TYPE_KIND_STRUCT && actual->name && strcmp(actual->name, "Arena") == 0;
     case EXPECTED_ARGUMENT_DATABASE:   return actual->kind == TYPE_KIND_STRUCT && actual->name && strcmp(actual->name, "Database") == 0;
+    case EXPECTED_ARGUMENT_HTTP_SERVER: return actual->kind == TYPE_KIND_STRUCT && actual->name && strcmp(actual->name, "HttpServer") == 0;
     case EXPECTED_ARGUMENT_ROUTER:     return actual->kind == TYPE_KIND_STRUCT && actual->name && strcmp(actual->name, "Router") == 0;
     case EXPECTED_ARGUMENT_POINTER:  return actual->kind == TYPE_KIND_POINTER;
     /* An empty map literal `{:}` carries no key or value type yet. */
-    case EXPECTED_ARGUMENT_STRING_MAP: return actual->kind == TYPE_KIND_MAP &&
+    case EXPECTED_ARGUMENT_HTTP_HEADERS: return actual->kind == TYPE_KIND_MAP &&
                              (!actual->key_type || strcmp(actual->key_type, "string") == 0) &&
-                             (!actual->value_type || strcmp(actual->value_type, "string") == 0);
+                             (!actual->value_type || strcmp(actual->value_type, "[string]") == 0);
     case EXPECTED_ARGUMENT_STRING_ARRAY:
     case EXPECTED_ARGUMENT_CHAR_ARRAY:
     case EXPECTED_ARGUMENT_STRING_GRID:
@@ -3690,12 +3707,13 @@ static const char *expected_kind_name(ExpectedArgumentKind kind) {
     case EXPECTED_ARGUMENT_CHAR_ARRAY: return "[char]";
     case EXPECTED_ARGUMENT_STRING_GRID: return "[[string]]";
     case EXPECTED_ARGUMENT_STRING_MAP_ARRAY: return "[map[string:string]]";
-    case EXPECTED_ARGUMENT_STRING_MAP: return "map[string:string]";
+    case EXPECTED_ARGUMENT_HTTP_HEADERS: return "map[string:[string]]";
     case EXPECTED_ARGUMENT_MUTEX:    return "Mutex";
     case EXPECTED_ARGUMENT_THREAD:   return "Thread";
     case EXPECTED_ARGUMENT_SPINLOCK: return "SpinLock";
     case EXPECTED_ARGUMENT_ARENA:    return "Arena";
     case EXPECTED_ARGUMENT_DATABASE: return "Database";
+    case EXPECTED_ARGUMENT_HTTP_SERVER: return "HttpServer";
     case EXPECTED_ARGUMENT_ROUTER:   return "Router";
     case EXPECTED_ARGUMENT_POINTER:  return "a pointer";
     case EXPECTED_ARGUMENT_I64_POINTER: return "^i64";
@@ -3719,7 +3737,7 @@ typedef enum {
     FALLIBLE_TYPE_BOOL, FALLIBLE_TYPE_I64, FALLIBLE_TYPE_U64, FALLIBLE_TYPE_F64, FALLIBLE_TYPE_STRING,
     FALLIBLE_TYPE_ARRAY_STRING, FALLIBLE_TYPE_NESTED_ARRAY_STRING, FALLIBLE_TYPE_ARRAY_U8, FALLIBLE_TYPE_ARRAY_MAP,
     FALLIBLE_TYPE_STRUCT_DATABASE, FALLIBLE_TYPE_STRUCT_SOCKET, FALLIBLE_TYPE_STRUCT_LISTENER,
-    FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, FALLIBLE_TYPE_STRUCT_EXEC_RESULT, FALLIBLE_TYPE_STRUCT_FILE_INFO, FALLIBLE_TYPE_STRUCT_MAP,
+    FALLIBLE_TYPE_STRUCT_HTTP_STREAM, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, FALLIBLE_TYPE_STRUCT_EXEC_RESULT, FALLIBLE_TYPE_STRUCT_FILE_INFO, FALLIBLE_TYPE_STRUCT_MAP,
     FALLIBLE_TYPE_ARRAY_F64, FALLIBLE_TYPE_I64_PAIR,
 } FallibleType;
 
@@ -3729,7 +3747,7 @@ typedef struct {
     const char *module_name;
     const char *function_name;
     int minimum_arguments;
-    int maximum_arguments;
+    int maximum_arguments; /* -1 means no upper bound */
     bool is_fallible;
     FallibleType success_type;
     int argument_type_count;
@@ -3951,12 +3969,20 @@ static const StdlibFunctionMetadata stdlib_function_metadata[] = {
     {"fmt", "printfln",      2, 2, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_STRING}}, "void"},
     {"fmt", "sprintf",       2, 2, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_STRING}}, "string"},
     /* http */
-    {"http", "delete", 1, 2, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING_MAP}}, "HttpResponse"},
-    {"http", "get",    1, 2, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING_MAP}}, "HttpResponse"},
-    {"http", "head",   1, 2, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING_MAP}}, "HttpResponse"},
-    {"http", "patch",  2, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_STRING_MAP}}, "HttpResponse"},
-    {"http", "post",   2, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_STRING_MAP}}, "HttpResponse"},
-    {"http", "put",    2, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_STRING_MAP}}, "HttpResponse"},
+    {"http", "header_values", 2, 2, false, FALLIBLE_TYPE_NONE, 2, {{0, EXPECTED_ARGUMENT_HTTP_HEADERS}, {1, EXPECTED_ARGUMENT_STRING}}, "[string]"},
+    {"http", "header_get", 2, 2, false, FALLIBLE_TYPE_NONE, 2, {{0, EXPECTED_ARGUMENT_HTTP_HEADERS}, {1, EXPECTED_ARGUMENT_STRING}}, "string"},
+    {"http", "header_set", 3, 3, false, FALLIBLE_TYPE_NONE, 3, {{0, EXPECTED_ARGUMENT_HTTP_HEADERS}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_STRING}}, "void"},
+    {"http", "header_add", 3, 3, false, FALLIBLE_TYPE_NONE, 3, {{0, EXPECTED_ARGUMENT_HTTP_HEADERS}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_STRING}}, "void"},
+    {"http", "request", 3, 4, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_STRING}, {3, EXPECTED_ARGUMENT_STRING}}, "HttpResponse"},
+    {"http", "close", 1, 1, false, FALLIBLE_TYPE_NONE, 0, {{0}}, "void"},
+    {"http", "get_stream", 1, 2, true, FALLIBLE_TYPE_STRUCT_HTTP_STREAM, 2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_HTTP_HEADERS}}, "HttpStream"},
+    {"http", "read", 2, 2, true, FALLIBLE_TYPE_STRING, 1, {{1, EXPECTED_ARGUMENT_I64}}, "string"},
+    {"http", "delete", 1, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_HTTP_HEADERS}, {2, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
+    {"http", "get",    1, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_HTTP_HEADERS}, {2, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
+    {"http", "head",   1, 3, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 3, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_HTTP_HEADERS}, {2, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
+    {"http", "patch",  2, 4, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 4, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_HTTP_HEADERS}, {3, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
+    {"http", "post",   2, 4, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 4, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_HTTP_HEADERS}, {3, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
+    {"http", "put",    2, 4, true, FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE, 4, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING}, {2, EXPECTED_ARGUMENT_HTTP_HEADERS}, {3, EXPECTED_ARGUMENT_I64}}, "HttpResponse"},
     /* io */
     {"io", "append_bytes",   2, 2, true,  FALLIBLE_TYPE_BOOL,         2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_U8_ARRAY}}, "bool"},
     {"io", "append_file",    2, 2, true,  FALLIBLE_TYPE_BOOL,         2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_STRING}}, "bool"},
@@ -4070,12 +4096,14 @@ static const StdlibFunctionMetadata stdlib_function_metadata[] = {
     {"mem", "usage",    1, 1, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_ARENA}}, "i64"},
     {"mem", "zero",     2, 2, false, FALLIBLE_TYPE_NONE, 2, {{0, EXPECTED_ARGUMENT_POINTER}, {1, EXPECTED_ARGUMENT_I64}}, "void"},
     /* net */
-    {"net", "accept",      1, 1, true,  FALLIBLE_TYPE_STRUCT_SOCKET,   0, {{0}},"Socket"},
+    {"net", "accept",      1, 2, true,  FALLIBLE_TYPE_STRUCT_SOCKET,   0, {{0}},"Socket"},
     {"net", "close",       1, 1, false, FALLIBLE_TYPE_NONE,            0, {{0}},"void"},
-    {"net", "connect",     2, 2, true,  FALLIBLE_TYPE_STRUCT_SOCKET,   2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_I64}}, "Socket"},
+    {"net", "connect",     2, 3, true,  FALLIBLE_TYPE_STRUCT_SOCKET,   2, {{0, EXPECTED_ARGUMENT_STRING}, {1, EXPECTED_ARGUMENT_I64}}, "Socket"},
+    {"net", "listen_config", 1, 1, true, FALLIBLE_TYPE_STRUCT_LISTENER, 0, {{0}}, "Listener"},
     {"net", "listen",      1, 2, true,  FALLIBLE_TYPE_STRUCT_LISTENER, 2, {{0, EXPECTED_ARGUMENT_I64}, {1, EXPECTED_ARGUMENT_STRING}}, "Listener"},
     {"net", "receive",     2, 2, true,  FALLIBLE_TYPE_STRING,          1, {{1, EXPECTED_ARGUMENT_I64}}, "string"},
     {"net", "receive_line", 2, 2, true,  FALLIBLE_TYPE_STRING,         1, {{1, EXPECTED_ARGUMENT_I64}}, "string"},
+    {"net", "resolve_all", 1, 1, true,  FALLIBLE_TYPE_ARRAY_STRING, 1, {{0, EXPECTED_ARGUMENT_STRING}}, "[string]"},
     {"net", "resolve",     1, 1, true,  FALLIBLE_TYPE_STRING,          1, {{0, EXPECTED_ARGUMENT_STRING}}, "string"},
     {"net", "send",        2, 2, true,  FALLIBLE_TYPE_I64,             1, {{1, EXPECTED_ARGUMENT_STRING}}, "i64"},
     {"net", "set_timeout", 2, 2, false, FALLIBLE_TYPE_NONE,            1, {{1, EXPECTED_ARGUMENT_I64}}, "void"},
@@ -4149,6 +4177,7 @@ static const StdlibFunctionMetadata stdlib_function_metadata[] = {
     {"server", "json",       2, 2, false, FALLIBLE_TYPE_NONE, 1, {{1, EXPECTED_ARGUMENT_STRING}}, "HttpResponse"},
     {"server", "listen",     2, 3, false, FALLIBLE_TYPE_NONE, 3, {{0, EXPECTED_ARGUMENT_ROUTER}, {1, EXPECTED_ARGUMENT_I64}, {2, EXPECTED_ARGUMENT_STRING}}, "void"},
     {"server", "redirect",   2, 2, false, FALLIBLE_TYPE_NONE, 1, {{1, EXPECTED_ARGUMENT_STRING}}, "HttpResponse"},
+    {"server", "serve",      2, 2, false, FALLIBLE_TYPE_NONE, 2, {{0, EXPECTED_ARGUMENT_HTTP_SERVER}, {1, EXPECTED_ARGUMENT_ROUTER}}, "Error"},
     {"server", "text",       2, 2, false, FALLIBLE_TYPE_NONE, 1, {{1, EXPECTED_ARGUMENT_STRING}}, "HttpResponse"},
     /* sqlite */
     {"sqlite", "close",        1, 1,  false, FALLIBLE_TYPE_NONE,            1, {{0, EXPECTED_ARGUMENT_DATABASE}}, "void"},
@@ -4235,7 +4264,7 @@ static const StdlibFunctionMetadata stdlib_function_metadata[] = {
     {"threads", "is_alive",     1, 1, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_THREAD}}, "bool"},
     {"threads", "join",         1, 1, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_THREAD}}, "void"},
     {"threads", "spawn",        1, 1, false, FALLIBLE_TYPE_NONE, 0, {{0}},"Thread"},
-    {"threads", "spawn_arg",    2, 2, false, FALLIBLE_TYPE_NONE, 0, {{0}},"Thread"},
+    {"threads", "spawn_arg",    2, -1, false, FALLIBLE_TYPE_NONE, 0, {{0}},"Thread"},
     {"threads", "thread_count", 0, 0, false, FALLIBLE_TYPE_NONE, 0, {{0}},"i64"},
     {"threads", "yield",        0, 0, false, FALLIBLE_TYPE_NONE, 0, {{0}},"void"},
     /* time */
@@ -4439,6 +4468,7 @@ static GrayType *typechecker_get_fallible_stdlib_type(const char *module_name, c
     case FALLIBLE_TYPE_STRUCT_DATABASE:     return type_struct("Database");
     case FALLIBLE_TYPE_STRUCT_SOCKET:       return type_struct("Socket");
     case FALLIBLE_TYPE_STRUCT_LISTENER:     return type_struct("Listener");
+    case FALLIBLE_TYPE_STRUCT_HTTP_STREAM: return type_struct("HttpStream");
     case FALLIBLE_TYPE_STRUCT_HTTP_RESPONSE:return type_struct("HttpResponse");
     case FALLIBLE_TYPE_STRUCT_EXEC_RESULT:  return type_struct("ExecResult");
     case FALLIBLE_TYPE_STRUCT_FILE_INFO:    return type_struct("FileInfo");
@@ -4454,8 +4484,10 @@ static void typechecker_check_stdlib_argument_count(TypeChecker *checker, const 
     if (!metadata) return;
 
     int argument_count = node->data.call.argument_count;
-    if (argument_count < metadata->minimum_arguments || argument_count > metadata->maximum_arguments) {
-        char *expected_count = metadata->minimum_arguments == metadata->maximum_arguments
+    if (argument_count < metadata->minimum_arguments || (metadata->maximum_arguments >= 0 && argument_count > metadata->maximum_arguments)) {
+        char *expected_count = metadata->maximum_arguments < 0
+            ? typechecker_format(checker, "at least %d", metadata->minimum_arguments)
+            : metadata->minimum_arguments == metadata->maximum_arguments
             ? typechecker_format(checker, "%d", metadata->minimum_arguments)
             : typechecker_format(checker, "%d to %d", metadata->minimum_arguments, metadata->maximum_arguments);
         typechecker_error_arity(checker, node, typechecker_format(checker, "%s.%s", module_name, function_name),
@@ -4851,10 +4883,15 @@ static const struct { const char *type; const char *module_name; } stdlib_opaque
         {"SpinLock",     "atomic"},
         {"Channel",      "channels"},
         {"Socket",       "net"},
+        {"SocketConfig", "net"},
+        {"ListenerConfig", "net"},
         {"Listener",     "net"},
         {"Database",     "sqlite"},
         {"Router",       "server"},
         {"HttpRequest",  "server"},
+        {"HttpServer", "server"},
+        {"HttpClient", "http"},
+        {"HttpStream", "http"},
         {"HttpResponse", "http"},
         {"HttpResponse", "server"},
         {"ExecResult",   "os"},
@@ -6740,6 +6777,22 @@ static bool literal_integer_value(AstNode *node, LiteralValue *result) {
            literal_fold(node, result) && !result->is_too_large;
 }
 
+/* A wide integer constructor preserves its integer literal at full width. */
+static void check_char_constant(TypeChecker *checker, AstNode *node, AstNode *value) {
+    if (value->kind == NODE_CALL_EXPRESSION && value->data.call.argument_count == 1 &&
+        value->data.call.function->kind == NODE_LABEL &&
+        is_wide_integer_type_name(value->data.call.function->data.label.value))
+        value = value->data.call.arguments[0];
+    else if (value->kind == NODE_CAST_EXPRESSION && is_wide_integer_type_name(value->data.cast.target_type))
+        value = value->data.cast.value;
+    LiteralValue folded;
+    if (!constant_fold(checker, value, &folded) || folded.is_decimal || folded.is_too_large) return;
+    int64_t codepoint;
+    if (!literal_value_as_i64(&folded, &codepoint) || codepoint < 0 || codepoint > 0x10FFFF ||
+        (codepoint >= 0xD800 && codepoint <= 0xDFFF))
+        NODE_ERROR_FORMATTED(checker, node, "E7014", literal_text(checker, &folded));
+}
+
 /* The value of a constant integer literal expression that fits in i64. */
 static bool literal_i64_value(AstNode *node, int64_t *result) {
     LiteralValue value;
@@ -8610,7 +8663,7 @@ static GrayType *resolve_stdlib_call(TypeChecker *checker, AstNode *node, const 
     } else if (strcmp(module_name, "threads") == 0) {
         if (strcmp(member_function_name, "spawn") == 0 && node->data.call.argument_count >= 1) {
             check_function_argument_signature(checker, node->data.call.arguments[0], "threads", member_function_name, 1, "func()");
-        } else if (strcmp(member_function_name, "spawn_arg") == 0 && node->data.call.argument_count == 2) {
+        } else if (strcmp(member_function_name, "spawn_arg") == 0 && node->data.call.argument_count >= 2) {
             check_spawn_arg_call(checker, node);
         }
     } else if (strcmp(module_name, "server") == 0) {
@@ -8621,7 +8674,32 @@ static GrayType *resolve_stdlib_call(TypeChecker *checker, AstNode *node, const 
             check_function_argument_signature(checker, node->data.call.arguments[1], "server", member_function_name, 2,
                 "func(^HttpRequest,^HttpResponse)");
         }
+    } else if (strcmp(module_name, "http") == 0 && node->data.call.argument_count > 0 &&
+               (strcmp(member_function_name, "header_add") == 0 || strcmp(member_function_name, "header_set") == 0)) {
+        AstNode *headers = node->data.call.arguments[0];
+        report_write_to_const_container(checker, node, headers, "map");
+        report_temporary_for_stdlib_mutable_parameter(checker, headers, "headers", "http", member_function_name);
+    } else if (strcmp(module_name, "http") == 0 && node->data.call.argument_count > 0 &&
+               (strcmp(member_function_name, "read") == 0 || strcmp(member_function_name, "close") == 0 ||
+                strcmp(member_function_name, "request") == 0)) {
+        const char *expected = strcmp(member_function_name, "request") == 0 ? "HttpClient" : "HttpStream";
+        AstNode *argument = node->data.call.arguments[0];
+        GrayType *type = resolve_expression(checker, argument);
+        if (type->kind != TYPE_KIND_STRUCT || strcmp(type->name, expected) != 0)
+            typechecker_error_argument_type(checker, argument, 1, typechecker_format(checker, "http.%s", member_function_name),
+                                            expected, type_name(type));
     } else if (strcmp(module_name, "net") == 0) {
+        int count = node->data.call.argument_count;
+        bool listener_config = strcmp(member_function_name, "listen_config") == 0 && count == 1;
+        if (listener_config || (strcmp(member_function_name, "connect") == 0 && count == 3) ||
+            (strcmp(member_function_name, "accept") == 0 && count == 2)) {
+            AstNode *argument = node->data.call.arguments[count - 1];
+            GrayType *type = resolve_expression(checker, argument);
+            const char *expected = listener_config ? "ListenerConfig" : "SocketConfig";
+            if (type->kind != TYPE_KIND_STRUCT || strcmp(type->name, expected) != 0)
+                typechecker_error_argument_type(checker, argument, count, typechecker_format(checker, "net.%s", member_function_name),
+                                                expected, type_name(type));
+        }
         /* E5026: functions that take a socket/listener as first arg */
         if (strcmp(member_function_name, "send") == 0 || strcmp(member_function_name, "receive") == 0 ||
             strcmp(member_function_name, "receive_line") == 0 ||
@@ -9608,6 +9686,12 @@ static const char *size_of_type_spelling(TypeChecker *checker, AstNode *argument
     if (argument->kind == NODE_MEMBER_EXPRESSION && argument->data.member.object &&
         argument->data.member.object->kind == NODE_LABEL &&
         typechecker_is_imported_module(checker, argument->data.member.object->data.label.value)) {
+        const char *module = argument->data.member.object->data.label.value;
+        if (scope_lookup(checker->current_scope, module) || qualified_module_symbol(checker, argument)) return NULL;
+        ResolveScope scope = checker_scope(checker);
+        DeclarationEntry *entry = module_resolve_qualified(checker->modules, &scope, module,
+                                                            argument->data.member.member, NULL);
+        if (entry && entry->kind == DECLARATION_CONST) return NULL;
         char message[MESSAGE_BUFFER_SIZE];
         snprintf(message, sizeof(message), "%s.%s",
                  argument->data.member.object->data.label.value, argument->data.member.member);
@@ -9937,84 +10021,120 @@ static bool function_in_printed_type(TypeChecker *checker, GrayType *type, int d
 
 static GrayType *resolve_pointee_field(TypeChecker *checker, AstNode *node, const char *pointee, const char *member);
 
-/* The handle type a copied value reaches through struct fields, array
- * elements or map values, or NULL. A handle shares its state with every copy;
- * a pointer is not followed, as copy() leaves it aliased. */
-static const char *handle_type_in_copied_type(TypeChecker *checker, GrayType *type, int depth) {
-    if (!type || depth > 8) return NULL;
+/* The declarations a by-value containment search has already entered. */
+typedef struct {
+    const char **names;
+    int count;
+    int capacity;
+} VisitedDeclarations;
+
+/* Visit each declaration once, including inactive variant payloads.
+ * Pointers stay aliased by copy(), so their pointees are not traversed. */
+static const char *handle_type_in_copied_type(TypeChecker *checker, GrayType *type, VisitedDeclarations *visited) {
+    if (!type) return NULL;
     if (type->kind == TYPE_KIND_ARRAY && type->element_type)
-        return handle_type_in_copied_type(checker, typechecker_type_from_name(checker, type->element_type), depth + 1);
+        return handle_type_in_copied_type(checker, typechecker_type_from_name(checker, type->element_type), visited);
     if (type->kind == TYPE_KIND_MAP && type->value_type)
-        return handle_type_in_copied_type(checker, typechecker_type_from_name(checker, type->value_type), depth + 1);
-    if (type->kind != TYPE_KIND_STRUCT || !type->name) return NULL;
+        return handle_type_in_copied_type(checker, typechecker_type_from_name(checker, type->value_type), visited);
+    if (!type->name || (type->kind != TYPE_KIND_STRUCT && type->kind != TYPE_KIND_ENUM)) return NULL;
+    for (int i = 0; i < visited->count; i++)
+        if (strcmp(visited->names[i], type->name) == 0) return NULL;
+    GROW_ARRAY(visited->names, visited->count, visited->capacity);
+    visited->names[visited->count++] = type->name;
+    if (type->kind == TYPE_KIND_ENUM) {
+        int index = find_enum_index(checker, type->name);
+        if (index < 0 || !checker->is_enum_tagged[index]) return NULL;
+        for (int i = 0; i < checker->enum_value_counts[index]; i++) {
+            for (int j = 0; j < checker->enum_payload_counts[index][i]; j++) {
+                GrayType *payload = typechecker_type_from_name(checker, checker->enum_payload_types[index][i][j]);
+                const char *found = handle_type_in_copied_type(checker, payload, visited);
+                if (found) return found;
+            }
+        }
+        return NULL;
+    }
     static const char *const handle_names[] = {"Builder", "Channel", "Mutex", "SpinLock", "Thread",
-        "Database", "Router", "Socket", "Listener", "Arena"};
+        "Database", "Router", "Socket", "Listener", "HttpStream", "Arena"};
     for (size_t i = 0; i < sizeof(handle_names) / sizeof(handle_names[0]); i++)
         if (strcmp(type->name, handle_names[i]) == 0) return handle_names[i];
     StructInfo *struct_info = find_struct(checker, type->name);
     if (!struct_info) return NULL;
     for (int i = 0; i < struct_info->field_count; i++) {
-        const char *found = handle_type_in_copied_type(checker, struct_info->field_types[i], depth + 1);
+        const char *found = handle_type_in_copied_type(checker, struct_info->field_types[i], visited);
         if (found) return found;
     }
     return NULL;
 }
 
+typedef struct SpawnTypePath {
+    const char *name;
+    const struct SpawnTypePath *parent;
+} SpawnTypePath;
+
 /* True when a value of this type holds a pointer or a function value, reached
  * through struct fields, array elements, map values or enum payloads. A thread
  * given such a value would reach the spawner's memory, or `new()` memory
  * shared without synchronization. */
-static bool holds_pointer_or_function(TypeChecker *checker, GrayType *type, int depth) {
-    if (!type || depth > 8) return false;
+static bool holds_pointer_or_function(TypeChecker *checker, GrayType *type, const SpawnTypePath *path) {
+    if (!type) return false;
     if (type->kind == TYPE_KIND_POINTER || type->kind == TYPE_KIND_FUNCTION || type->kind == TYPE_KIND_C_FUNCTION) return true;
     if (type->kind == TYPE_KIND_ARRAY && type->element_type)
-        return holds_pointer_or_function(checker, typechecker_type_from_name(checker, type->element_type), depth + 1);
+        return holds_pointer_or_function(checker, typechecker_type_from_name(checker, type->element_type), path);
     if (type->kind == TYPE_KIND_MAP && type->value_type)
-        return holds_pointer_or_function(checker, typechecker_type_from_name(checker, type->value_type), depth + 1);
-    if (type->kind == TYPE_KIND_ENUM && type->name) {
+        return holds_pointer_or_function(checker, typechecker_type_from_name(checker, type->value_type), path);
+    if (!type->name || (type->kind != TYPE_KIND_STRUCT && type->kind != TYPE_KIND_ENUM)) return false;
+    for (const SpawnTypePath *entry = path; entry; entry = entry->parent)
+        if (strcmp(entry->name, type->name) == 0) return false;
+    SpawnTypePath current = {type->name, path};
+    if (type->kind == TYPE_KIND_ENUM) {
         int enum_index = find_enum_index(checker, type->name);
         if (enum_index < 0 || !checker->is_enum_tagged[enum_index]) return false;
         for (int variant_index = 0; variant_index < checker->enum_value_counts[enum_index]; variant_index++)
             for (int payload_index = 0; payload_index < checker->enum_payload_counts[enum_index][variant_index]; payload_index++)
-                if (holds_pointer_or_function(checker, typechecker_type_from_name(checker, checker->enum_payload_types[enum_index][variant_index][payload_index]), depth + 1))
+                if (holds_pointer_or_function(checker, typechecker_type_from_name(checker, checker->enum_payload_types[enum_index][variant_index][payload_index]), &current))
                     return true;
         return false;
     }
-    if (type->kind != TYPE_KIND_STRUCT || !type->name) return false;
     StructInfo *struct_info = find_struct(checker, type->name);
     if (!struct_info) return false;
     for (int i = 0; i < struct_info->field_count; i++)
-        if (holds_pointer_or_function(checker, struct_info->field_types[i], depth + 1)) return true;
+        if (holds_pointer_or_function(checker, struct_info->field_types[i], &current)) return true;
     return false;
 }
 
-/* threads.spawn_arg(fn, argument): `fn` must be func(T) for the exact type T of
- * `argument` (E5026 otherwise, E3066 for any other function signature), and T
- * may not hold a pointer or function value (E5074). */
+/* Each parameter receives its own copy, including mutable parameters. */
 static void check_spawn_arg_call(TypeChecker *checker, AstNode *node) {
-    AstNode *function_node = node->data.call.arguments[0];
-    AstNode *value_node = node->data.call.arguments[1];
-    GrayType *function_type = resolve_expression(checker, function_node);
-    GrayType *value_type = resolve_expression(checker, value_node);
-    if (!function_type || function_type->kind == TYPE_KIND_UNKNOWN || !value_type || value_type->kind == TYPE_KIND_UNKNOWN) return;
-    if (holds_pointer_or_function(checker, value_type, 0)) {
-        NODE_ERROR_FORMATTED(checker, value_node, "E5074", type_display_name(checker, value_type));
-        return;
-    }
-    const char *value_name = type_name(value_type);
-    /* func(P) with P not the argument's type: the argument is what mismatches. */
-    const char *function_name = function_type->kind == TYPE_KIND_FUNCTION ? function_type->name : NULL;
-    size_t function_name_length = function_name ? strlen(function_name) : 0;
-    if (function_name_length > 6 && strncmp(function_name, "func(", 5) == 0 && function_name[function_name_length - 1] == ')' &&
-        !strstr(function_name, "->") && !strchr(function_name, ',')) {
-        const char *parameter_name = typechecker_format(checker, "%.*s", (int)(function_name_length - 6), function_name + 5);
-        if (strcmp(parameter_name, value_name) != 0) {
-            typechecker_error_argument_type(checker, value_node, 2, "threads.spawn_arg", parameter_name, type_display_name(checker, value_type));
+    AstNode **arguments = node->data.call.arguments;
+    int count = node->data.call.argument_count - 1;
+    GrayType *callback = resolve_expression(checker, arguments[0]);
+    if (!callback || callback->kind == TYPE_KIND_UNKNOWN) return;
+    GrayFunctionSignature *signature = callback->kind == TYPE_KIND_FUNCTION ? callback->function_signature : NULL;
+    bool matches_shape = signature && signature->parameter_count == count && signature->return_count == 0;
+    for (int i = 0; i < count; i++) {
+        AstNode *argument = arguments[i + 1];
+        GrayType *value = resolve_expression(checker, argument);
+        if (!value || value->kind == TYPE_KIND_UNKNOWN) return;
+        if (holds_pointer_or_function(checker, value, NULL)) {
+            NODE_ERROR_FORMATTED(checker, argument, "E5074", type_display_name(checker, value));
+            return;
+        }
+        if (matches_shape && strcmp(signature->parameter_types[i], type_name(value)) != 0) {
+            typechecker_error_argument_type(checker, argument, i + 2, "threads.spawn_arg",
+                signature->parameter_types[i], type_display_name(checker, value));
             return;
         }
     }
-    check_function_argument_signature(checker, function_node, "threads", "spawn_arg", 1,
-        typechecker_format(checker, "func(%s)", value_name));
+    if (!matches_shape) {
+        StringBuffer expected = buffer_create(64);
+        append_string_to_buffer(&expected, "func(");
+        for (int i = 1; i <= count; i++) {
+            if (i > 1) append_char_to_buffer(&expected, ',');
+            append_string_to_buffer(&expected, type_name(resolve_expression(checker, arguments[i])));
+        }
+        append_char_to_buffer(&expected, ')');
+        check_function_argument_signature(checker, arguments[0], "threads", "spawn_arg", 1, expected.data);
+        buffer_destroy(&expected);
+    }
 }
 
 /* Reject an argument to print/println/eprint/eprintln that is not a printable
@@ -10284,7 +10404,22 @@ static GrayType *resolve_builtin_call(TypeChecker *checker, AstNode *node, const
             }
             const char *written = size_of_type_spelling(checker, argument);
             if (!written) {
-                NODE_ERROR(checker, argument, "E5069");
+                GrayType *value = resolve_expression(checker, argument);
+                /* The unbound pass cannot size a generic operand yet. */
+                if (checker->generics.count && !checker->generics.types[0]) return &TYPE_I64;
+                if (value->kind == TYPE_KIND_RANGE) {
+                    NODE_ERROR(checker, argument, "E3205");
+                } else if (value->kind == TYPE_KIND_VOID || value->kind == TYPE_KIND_NIL ||
+                           value->kind == TYPE_KIND_C_FUNCTION || value->kind == TYPE_KIND_UNKNOWN) {
+                    NODE_ERROR(checker, argument, "E5069");
+                } else {
+                    /* Keep only the static type so codegen cannot evaluate the operand. */
+                    AstNode *label = ast_allocate(checker->arena, NODE_LABEL, argument->token);
+                    label->data.label.value = arena_copy_string(checker->arena, type_name(value));
+                    /* A fresh argument list lets each instantiation retain its own call form. */
+                    if (checker->generics.count) node->data.call.arguments = arena_allocate(checker->arena, sizeof(AstNode *));
+                    node->data.call.arguments[0] = label;
+                }
                 result = &TYPE_I64;
                 return result;
             }
@@ -10585,7 +10720,9 @@ static GrayType *resolve_builtin_call(TypeChecker *checker, AstNode *node, const
             NODE_ERROR(checker, node, "E5037");
             result = &TYPE_UNKNOWN;
         } else {
-            const char *handle_name = handle_type_in_copied_type(checker, result, 0);
+            VisitedDeclarations visited = {0};
+            const char *handle_name = handle_type_in_copied_type(checker, result, &visited);
+            free(visited.names);
             if (handle_name) {
                 NODE_ERROR_FORMATTED(checker, node, "E5070", handle_name);
                 result = &TYPE_UNKNOWN;
@@ -10598,15 +10735,11 @@ static GrayType *resolve_builtin_call(TypeChecker *checker, AstNode *node, const
             result = &TYPE_CHAR;
             return result;
         }
-        /* E7014: char() with a constant outside U+0000–U+10FFFF */
-        int64_t literal_value;
-        if (literal_i64_value(node->data.call.arguments[0], &literal_value) && (literal_value < 0 || literal_value > 0x10FFFF || (literal_value >= 0xD800 && literal_value <= 0xDFFF))) {
-            NODE_ERROR_FORMATTED(checker, node, "E7014", (long long)literal_value);
-        }
         /* E5026: char() converts an integer codepoint; reject any non-integer
          * argument (a length-1 string still reaches codegen otherwise and
          * emits (int32_t)(GrayString), which cc rejects). */
         GrayType *char_argument_type = resolve_expression(checker, node->data.call.arguments[0]);
+        check_char_constant(checker, node, node->data.call.arguments[0]);
         if (!is_integer_kind(char_argument_type->kind) && char_argument_type->kind != TYPE_KIND_CHAR) {
             typechecker_error_argument_type(checker, node, 1, "char", "an integer codepoint", type_name(char_argument_type));
         }
@@ -12565,14 +12698,14 @@ static GrayType *resolve_infix_expression(TypeChecker *checker, AstNode *node) {
             GrayType *element_type = type_from_name(right->element_type);
             if (element_type->kind != TYPE_KIND_UNKNOWN &&
                 !types_assignable(checker, element_type, left) &&
-                !(left->name && strcmp(left->name, right->element_type) == 0)) {
+                !(left_type_name && strcmp(left_type_name, right->element_type) == 0)) {
                 mismatch = true;
             }
         } else if (right->kind == TYPE_KIND_MAP && right->key_type) {
             GrayType *key_type_of_right = type_from_name(right->key_type);
             if (key_type_of_right->kind != TYPE_KIND_UNKNOWN &&
                 !types_assignable(checker, key_type_of_right, left) &&
-                !(left->name && strcmp(left->name, right->key_type) == 0)) {
+                !(left_type_name && strcmp(left_type_name, right->key_type) == 0)) {
                 mismatch = true;
             }
         } else if (right->kind == TYPE_KIND_STRING) {
@@ -13058,8 +13191,8 @@ static GrayType *resolve_pointee_field(TypeChecker *checker, AstNode *node, cons
 
 /* A struct literal field value that does not fit its field: the kinds differ,
  * or both are pointers to different types, structs with different names, or
- * enums with different names. An enum field takes an integer, an integer field
- * takes a struct, and nil is a valid value for pointer and Error fields. */
+ * enums with different names. An enum field takes an integer, and nil is a valid
+ * value for pointer and Error fields. */
 static bool struct_literal_value_mismatches_field(TypeChecker *checker, GrayType *expected_type, GrayType *value_type) {
     return value_type->kind != TYPE_KIND_UNKNOWN &&
         expected_type->kind != TYPE_KIND_UNKNOWN &&
@@ -13074,7 +13207,6 @@ static bool struct_literal_value_mismatches_field(TypeChecker *checker, GrayType
           expected_type->name && value_type->name &&
           !typechecker_same_enum_type(checker, expected_type->name, value_type->name))) &&
         !(expected_type->kind == TYPE_KIND_ENUM && is_integer_kind(value_type->kind)) &&
-        !(is_integer_kind(expected_type->kind) && value_type->kind == TYPE_KIND_STRUCT) &&
         !(value_type->kind == TYPE_KIND_NIL &&
           (expected_type->kind == TYPE_KIND_POINTER || expected_type->kind == TYPE_KIND_ERROR));
 }
@@ -13110,7 +13242,7 @@ static GrayType *resolve_struct_value(TypeChecker *checker, AstNode *node) {
      * the name, since `Database` etc. are free for a user struct otherwise. */
     {
         const char *opaque_bare = unqualified_display_name(struct_name);
-        if (is_stdlib_opaque_type_available(checker, opaque_bare)) {
+        if (strcmp(opaque_bare, "ListenerConfig") != 0 && strcmp(opaque_bare, "SocketConfig") != 0 && strcmp(opaque_bare, "HttpClient") != 0 && strcmp(opaque_bare, "HttpServer") != 0 && is_stdlib_opaque_type_available(checker, opaque_bare)) {
             /* The name resolves to the stdlib opaque type unless a user
              * struct/enum shadows it (only possible when the module is not
              * imported — but be defensive). Only a user declaration has a
@@ -14140,6 +14272,8 @@ static GrayType *resolve_expression_inner(TypeChecker *checker, AstNode *node) {
         if (!destination_type && is_enum_name(checker, target))
             destination_type = type_enum(target);
         if (!source_type) source_type = check_expression_as(checker, node->data.cast.value, destination_type);
+        if (destination_type && destination_type->kind == TYPE_KIND_CHAR)
+            check_char_constant(checker, node, node->data.cast.value);
         /* E3167: cast() cannot reinterpret one pointer type as another. A
          * pointer cast bypasses every lifetime and type guarantee the pointer
          * checker relies on; there is no safe form of it in the language. */
@@ -14206,10 +14340,11 @@ static GrayType *resolve_expression_inner(TypeChecker *checker, AstNode *node) {
             /* Array -> Array: only when both element types are numeric */
             if (source_type->kind == TYPE_KIND_ARRAY && destination_type->kind == TYPE_KIND_ARRAY) {
                 if (source_type->element_type && destination_type->element_type) {
-                    GrayType *source_element_type = type_from_name(source_type->element_type);
-                    GrayType *destination_element_type = type_from_name(destination_type->element_type);
-                    if (type_is_numeric(source_element_type) && type_is_numeric(destination_element_type))
-                        allowed = true;
+                    /* A bare type parameter is checked again for each instantiation. */
+                    const char *source = source_type->element_type;
+                    const char *destination = destination_type->element_type;
+                    allowed = (source[0] == '?' || type_is_numeric(typechecker_type_from_name(checker, source))) &&
+                              (destination[0] == '?' || type_is_numeric(typechecker_type_from_name(checker, destination)));
                 } else {
                     allowed = true;
                 }
@@ -20117,13 +20252,6 @@ static const char *fixed_array_innermost_element(TypeChecker *checker, const cha
     return spelling;
 }
 
-/* The declarations a by-value containment search has already entered. */
-typedef struct {
-    const char **names;
-    int count;
-    int capacity;
-} VisitedDeclarations;
-
 static bool type_contains_by_value(TypeChecker *checker, const char *type_name, const char *target,
                                    VisitedDeclarations *visited);
 
@@ -21961,11 +22089,27 @@ void typechecker_check(TypeChecker *checker, AstNode *program) {
     }
 
     /* Register stdlib struct types scoped to their module imports */
+    if (program_imports_module(checker, "net")) {
+        static const char *names[] = {"connect_timeout_ms", "read_timeout_ms", "write_timeout_ms", "keep_alive", "no_delay"};
+        static GrayType *types[] = {&TYPE_I64, &TYPE_I64, &TYPE_I64, &TYPE_BOOL, &TYPE_BOOL};
+        register_struct(checker, "SocketConfig", "SocketConfig", names, types, 5);
+        static const char *listener_names[] = {"host", "port", "backlog", "reuse_address", "dual_stack"};
+        static GrayType *listener_types[] = {&TYPE_STRING, &TYPE_I64, &TYPE_I64, &TYPE_BOOL, &TYPE_BOOL};
+        register_struct(checker, "ListenerConfig", "ListenerConfig", listener_names, listener_types, 5);
+    }
+    if (program_imports_module(checker, "http")) {
+        static const char *names[] = {"timeout_ms", "max_response_bytes", "follow_redirects", "max_redirects", "headers"};
+        GrayType **types = arena_allocate(checker->arena, 5 * sizeof(*types));
+        types[0] = types[1] = types[3] = &TYPE_I64;
+        types[2] = &TYPE_BOOL;
+        types[4] = type_from_name("map[string:[string]]");
+        register_struct(checker, "HttpClient", "HttpClient", names, types, 5);
+    }
     if (program_imports_module(checker, "server") || program_imports_module(checker, "http")) {
         const char **field_names = arena_allocate(checker->arena, sizeof(const char *) * 3);
         GrayType **field_types = arena_allocate(checker->arena, sizeof(GrayType *) * 3);
         field_names[0] = "status"; field_names[1] = "body"; field_names[2] = "headers";
-        field_types[0] = &TYPE_I64; field_types[1] = &TYPE_STRING; field_types[2] = type_from_name("map[string:string]");
+        field_types[0] = &TYPE_I64; field_types[1] = &TYPE_STRING; field_types[2] = type_from_name("map[string:[string]]");
         register_struct(checker, "HttpResponse", "HttpResponse", field_names, field_types, 3);
     }
 
@@ -21988,13 +22132,20 @@ void typechecker_check(TypeChecker *checker, AstNode *program) {
     }
 
     if (program_imports_module(checker, "server")) {
+        static const char *names[] = {"host", "port", "read_timeout_ms", "write_timeout_ms", "max_connections", "max_request_bytes", "dual_stack"};
+        GrayType **types = arena_allocate(checker->arena, 7 * sizeof(*types));
+        types[0] = &TYPE_STRING;
+        for (int i = 1; i < 6; i++) types[i] = &TYPE_I64;
+        types[6] = &TYPE_BOOL;
+        register_struct(checker, "HttpServer", "HttpServer", names, types, 7);
+
         const char **field_names = arena_allocate(checker->arena, sizeof(const char *) * 6);
         GrayType **field_types = arena_allocate(checker->arena, sizeof(GrayType *) * 6);
         field_names[0] = "method"; field_names[1] = "path"; field_names[2] = "body";
         field_names[3] = "query"; field_names[4] = "headers"; field_names[5] = "params";
         field_types[0] = &TYPE_STRING; field_types[1] = &TYPE_STRING; field_types[2] = &TYPE_STRING;
         field_types[3] = type_from_name("map[string:string]");
-        field_types[4] = type_from_name("map[string:string]");
+        field_types[4] = type_from_name("map[string:[string]]");
         field_types[5] = type_from_name("map[string:string]");
         register_struct(checker, "HttpRequest", "HttpRequest", field_names, field_types, 6);
     }

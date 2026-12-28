@@ -1,0 +1,5 @@
+// expect-contains: .gray:
+fn main() {
+    mut step i128 = 85070591730234615865843651857942052865
+    println(len(range(-step, step, 1)))
+}

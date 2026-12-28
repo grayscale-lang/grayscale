@@ -10,18 +10,18 @@ import @threads
 
 do home(req HttpRequest) -> HttpResponse {
     mut resp = server.text(200, "home")
-    resp.headers["X-Last"] = "handler"
+    resp.headers["X-Last"] = {"handler"}
     return resp
 }
 
 do first(req ^HttpRequest, resp ^HttpResponse) {
-    resp^.headers["X-First"] = "yes"
-    resp^.headers["X-Last"] = "first"
+    resp^.headers["X-First"] = {"yes"}
+    resp^.headers["X-Last"] = {"first"}
 }
 
 do second(req ^HttpRequest, resp ^HttpResponse) {
-    resp^.headers["X-Second"] = "yes"
-    resp^.headers["X-Last"] = "second"
+    resp^.headers["X-Second"] = {"yes"}
+    resp^.headers["X-Last"] = {"second"}
 }
 
 do serve() {
@@ -40,9 +40,9 @@ unsafe do main() {
     threads.detach(worker)
     sleep_ms(300)
 
-    mut headers map[string:string] = {:}
+    mut headers map[string:[string]] = {:}
     mut home_resp HttpResponse, home_err Error = http.get("http://127.0.0.1:18743/home", headers)
-    if home_resp.status == 200 && home_resp.headers["X-First"] == "yes" && home_resp.headers["X-Second"] == "yes" {
+    if home_resp.status == 200 && home_resp.headers["X-First"][0] == "yes" && home_resp.headers["X-Second"][0] == "yes" {
         println("  [PASS] both middleware functions run")
         passed += 1
     } otherwise {
@@ -50,7 +50,7 @@ unsafe do main() {
         failed += 1
     }
 
-    if home_resp.headers["X-Last"] == "second" {
+    if home_resp.headers["X-Last"][0] == "second" {
         println("  [PASS] middleware runs after the handler, in registration order")
         passed += 1
     } otherwise {
@@ -59,7 +59,7 @@ unsafe do main() {
     }
 
     mut missing, missing_err = http.get("http://127.0.0.1:18743/missing", headers)
-    if missing.status == 404 && missing.headers["X-First"] == "yes" && missing.headers["X-Last"] == "second" {
+    if missing.status == 404 && missing.headers["X-First"][0] == "yes" && missing.headers["X-Last"][0] == "second" {
         println("  [PASS] middleware runs on the 404 response")
         passed += 1
     } otherwise {

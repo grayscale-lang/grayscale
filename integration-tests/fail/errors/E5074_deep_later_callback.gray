@@ -1,0 +1,22 @@
+// expect-error: E5074
+// expect-error-count: 1
+
+import @threads
+
+const Job struct {
+    children [Job]
+    run func(i64)
+}
+
+const Task enum {
+    Work(Job)
+    Idle
+}
+
+fn worker(id i64, &items map[string:[[[[[[Task]]]]]]]) {}
+
+unsafe fn main() {
+    mut items map[string:[[[[[[Task]]]]]]] = {:}
+    mut t = threads.spawn_arg(()worker, 1, items)
+    threads.join(t)
+}

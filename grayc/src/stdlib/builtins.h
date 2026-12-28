@@ -284,11 +284,13 @@ void gray_builtin_sleep_ns(int64_t nanoseconds);
  */
 
 /*@man size_of
- *@sig size_of(Type) -> i64
- *@desc Returns the size in bytes of a type. i64=8, f64=8, bool=1, string=16.
+ *@sig size_of(Type or value) -> i64
+ *@desc Returns the size in bytes of a type or the static type of a value. The argument is never evaluated. Dynamically allocated backing storage is excluded.
  *@example
  *   println(size_of(i64))
- *   println(size_of(MyStruct))
+ *   mut x i64 = 42
+ *   println(size_of(x))
+ *   println(size_of(x + 1))
  *@end
  */
 
@@ -543,6 +545,13 @@ GrayString gray_fmt_out_finish(GrayArena *arena, GrayFmtOut *output);
     _Generic((stream), FILE *: fprintf, GrayFmtOut *: gray_fmt_out_printf)((stream), __VA_ARGS__)
 #define gray_out_write(data, size, count, stream) \
     _Generic((stream), FILE *: fwrite, GrayFmtOut *: gray_fmt_out_write)((data), (size), (count), (stream))
+
+#define gray_out_string(stream, value, quoted) do { \
+    GrayString _gray_text = (value); \
+    if (quoted) gray_out_printf(stream, "\""); \
+    if (_gray_text.len) gray_out_write(_gray_text.data, 1, _gray_text.len, stream); \
+    if (quoted) gray_out_printf(stream, "\""); \
+} while (0)
 
 /* to_char / char_count — Unicode codepoint access */
 int32_t gray_builtin_to_char(GrayString string, int64_t index, const char *file, int line);

@@ -241,6 +241,11 @@ int64_t gray_arrays_count(GrayArray *array, const void *value);
  */
 bool gray_arrays_is_equal(GrayArray *left, GrayArray *right);
 
+/* Internal operations for struct elements whose layout is known to generated C. */
+typedef bool (*GrayElementEqual)(const void *, const void *);
+bool gray_arrays_equal_by(const GrayArray *left, const GrayArray *right, GrayElementEqual equal);
+bool gray_arrays_match(GrayArray *array, const void *value, GrayElementEqual equal, bool remove_first);
+
 /*@man is_sorted
  *@module arrays
  *@group Query
@@ -347,7 +352,7 @@ GrayMap gray_arrays_counts_enum(GrayArena *arena, GrayArray *array);
  *   println(arrays.flatten(nested))
  *@end
  */
-GrayArray gray_arrays_flatten(GrayArena *arena, GrayArray *array);
+GrayArray gray_arrays_flatten(GrayArena *arena, GrayArray *array, int32_t element_size, int32_t element_kind);
 
 /*@man split_every
  *@module arrays

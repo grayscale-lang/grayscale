@@ -411,7 +411,7 @@
     GRAY_ERROR("E5066", "usage", "-define: names '%s', which is not marked #define") \
     GRAY_ERROR("E5067", "arguments", "callback '%s' passed as argument %d of C function '%s' does not match the function pointer type '%s' the imported header declares") \
     GRAY_ERROR("E5068", "arguments", "'%s' wraps integers only; got %s and %s") \
-    GRAY_ERROR("E5069", "usage", "'size_of()' requires a type, not a value") \
+    GRAY_ERROR("E5069", "usage", "'size_of()' requires a type or a value with a known static type") \
     GRAY_ERROR("E5070", "usage", "'copy()' cannot be applied to '%s'; it is a handle to shared state, not a copyable value") \
     GRAY_ERROR("E5071", "arguments", "missing required parameter '%s' in call to '%s'") \
     GRAY_ERROR("E5072", "usage", "enum variant '%s' requires a compile-time constant; '%s' is not a const whose value is known at compile time") \
@@ -440,7 +440,7 @@
 
 /* --- E7xxx+: Standard Library --- */
 #define GRAY_STDLIB_ERRORS \
-    GRAY_ERROR("E7014", "stdlib", "cannot convert %lld to char; value must be a valid Unicode scalar value (0 to 1114111, excluding the surrogates 55296 to 57343)") \
+    GRAY_ERROR("E7014", "stdlib", "cannot convert %s to char; value must be a valid Unicode scalar value (0 to 1114111, excluding the surrogates 55296 to 57343)") \
     GRAY_ERROR("E7015", "stdlib", "'len()' is not supported for type '%s'") \
     GRAY_ERROR("E9002", "stdlib", "'arrays.%s()' requires a numeric array, got array of '%s'") \
     GRAY_ERROR("E9003", "stdlib", "'arrays.%s()' requires a function reference; use '()func_name' to pass a function") \

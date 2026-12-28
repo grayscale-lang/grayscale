@@ -15,7 +15,7 @@ do main() {
     mut chunk = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     mut body = strings.repeat(chunk, 300)
 
-    mut headers map[string:string] = {:}
+    mut headers map[string:[string]] = {:}
     mut resp, err = http.post("http://httpbin.org/post", body, headers)
     if err != nil {
         println("FAIL: unexpected error: ${err}")

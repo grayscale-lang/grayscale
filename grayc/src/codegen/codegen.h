@@ -39,10 +39,20 @@ typedef struct WatermarkProbe {
     struct WatermarkProbe *outer;
 } WatermarkProbe;
 
+/* The type names a recursive walk is inside of, so that circular references
+ * (A -> [B] -> B -> A) end instead of recursing until the stack overflows. */
+typedef struct {
+    const char **names;
+    int count;
+    int capacity;
+} VisitStack;
+
 typedef struct {
     StringBuffer output;
     StringBuffer global_initializer; /* Deferred initialization for file-scope arrays */
-    StringBuffer spawn_thunks;       /* One threads.spawn_arg call helper per call site, spliced in before the function bodies */
+    StringBuffer body_helpers; /* Generated copy functions and thread entry points */
+    VisitStack equality_helpers; /* Struct comparators emitted for array searches */
+    VisitStack copy_helpers;   /* C struct names with a recursive copy function */
     int indent;
     bool has_mem;       /* Whether @mem was imported */
     bool has_fmt;       /* Whether @fmt was imported */
@@ -119,6 +129,9 @@ typedef struct {
 
     /* Type table from type checker (for type-aware codegen) */
     TypeTable *type_table;
+    /* Borrowed from the checker for structs without a source declaration. */
+    const StructInfo *registered_structs;
+    int registered_struct_count;
 
     /* Module symbol table from the type checker. Module membership and the
      * mangled name of any declaration come from here — codegen does not

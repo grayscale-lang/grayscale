@@ -1,0 +1,12 @@
+/*
+ * Error Test: E3085 - an array is not a single element of the same array type
+ * Expected: E3085 "'in' operator type mismatch"
+ */
+
+const User struct { id i64 }
+
+fn contains(a [User], b [User]) -> bool {
+    return a not_in b
+}
+
+fn main() {}

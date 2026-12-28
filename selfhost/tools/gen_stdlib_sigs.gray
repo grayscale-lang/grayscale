@@ -31,6 +31,7 @@ fn success_type(name string) -> string {
         is "STRUCT_DATABASE" { return "Database" }
         is "STRUCT_SOCKET" { return "Socket" }
         is "STRUCT_LISTENER" { return "Listener" }
+        is "STRUCT_HTTP_STREAM" { return "HttpStream" }
         is "STRUCT_HTTP_RESPONSE" { return "HttpResponse" }
         is "STRUCT_EXEC_RESULT" { return "ExecResult" }
         is "STRUCT_FILE_INFO" { return "FileInfo" }

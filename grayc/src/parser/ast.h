@@ -213,6 +213,8 @@ struct AstNode {
              * must emit it as written rather than resolve it as a module
              * member. */
             bool is_local_reference;
+            // Return analysis can encounter cycles before name checking rejects them.
+            bool following_initializer;
         } label;
 
         /* NODE_INTEGER_LITERAL

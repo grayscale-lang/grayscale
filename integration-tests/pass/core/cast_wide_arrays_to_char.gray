@@ -1,0 +1,20 @@
+fn matches(chars_in [char]) -> bool {
+    expected [i64] = {0, 65, 55295, 57344, 128578, 1114111}
+    if len(chars_in) != len(expected) { return false }
+    for i in range(0, len(expected)) {
+        if cast(chars_in[i], i64) != expected[i] { return false }
+    }
+    return true
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    codes [i64] = {0, 65, 55295, 57344, 128578, 1114111}
+    if matches(cast(cast(codes, [i128]), [char])) { passed += 1 } otherwise { failed += 1 }
+    if matches(cast(cast(codes, [u128]), [char])) { passed += 1 } otherwise { failed += 1 }
+    if matches(cast(cast(codes, [i256]), [char])) { passed += 1 } otherwise { failed += 1 }
+    if matches(cast(cast(codes, [u256]), [char])) { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

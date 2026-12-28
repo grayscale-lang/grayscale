@@ -3447,7 +3447,7 @@ The members of `Arena`, `Channel`, `Database`, `ExecResult`, `FileInfo`, `Listen
 |----------|-----------|-------------|
 | `len` | `(collection T) -> i64` | Length of a string (byte length, not character count), array, map, Channel (values buffered), Builder (bytes written), or range (iteration count); panics if a range has more than `i64.MAX` elements, e.g. `len(range(i64.MIN, i64.MAX))`, including a `u64` or wide-integer range whose count does not fit an `i64` |
 | `type_of` | `(value T) -> string` | Returns the Grayscale type name as a string (e.g. `"i64"`, `"u64"`, `"f64"`, `"string"`, `"i128"`, `"u256"`). Accepts any type. |
-| `size_of` | `(Type) -> i64` | Size of type in bytes |
+| `size_of` | `(Type or value) -> i64` | Returns the static type’s size in bytes without evaluating the argument. Excludes dynamically allocated backing storage. |
 | `fields` | `(instance T) -> [string]` | Returns the field names of a struct as an array of strings in declaration order. Accepts struct instances and pointers to structs. |
 | `copy` | `(value T) -> T` | Create deep copy. Accepts any type. |
 | `new` | `(Type) -> ^Type` | Allocate zero-initialized value of any type on the heap arena |
@@ -3458,7 +3458,7 @@ The members of `Arena`, `Channel`, `Database`, `ExecResult`, `FileInfo`, `Listen
 | `wrap_sub` | `(a T, b T) -> T` | Wrapping subtraction on any integer type. Wrapping negation is `wrap_sub(0, x)`. Unsafe, like `wrap_add` |
 | `wrap_mult` | `(a T, b T) -> T` | Wrapping multiplication on any integer type. Unsafe, like `wrap_add` |
 | `wrap_div` | `(a T, b T) -> T` | Division on any integer type that returns `MIN` for `MIN / -1` instead of panicking. Division by zero still panics. Unsafe, like `wrap_add` |
-| `error` | `(code ErrorCode, message string = "") -> Error` | Create error value |
+| `error` | `(code ErrorCode, message string = "") -> Error` | Create an error with a [builtin or custom error code](#105-errorcode). |
 | `assert` | `(condition bool, message string = "")` | Terminate if condition is false. Message is optional. |
 | `panic` | `(message string)` | Terminate with error message |
 | `exit` | `(code i64)` | Exit program with code |
@@ -4269,26 +4269,117 @@ when os.current_os() {
 
 ### 9.11 HTTP Module (`@http`)
 
-HTTP client for making requests. Currently supports HTTP only.
+HTTP client for making requests. Currently supports HTTP only. Enclose IPv6 literals in brackets, as in `http://[::1]:8080/health`. The `Host` header retains the brackets and includes the port when it differs from 80. Malformed or unbracketed IPv6 literals return `InvalidInput`.
+
+The client uses the same address fallback as `net.connect`. The URL and `Host` header retain the original hostname. Fallback ends when the connection opens. A dropped reply or HTTP error status does not cause the client to replay the request on another address.
 
 #### Request Functions
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `get` | `(url string, headers map[string:string] = {:}) -> (HttpResponse, Error)` | GET request — always use destructuring |
-| `post` | `(url string, body string, headers map[string:string] = {:}) -> (HttpResponse, Error)` | POST request — always use destructuring |
-| `put` | `(url string, body string, headers map[string:string] = {:}) -> (HttpResponse, Error)` | PUT request — always use destructuring |
-| `patch` | `(url string, body string, headers map[string:string] = {:}) -> (HttpResponse, Error)` | PATCH request — always use destructuring |
-| `delete` | `(url string, headers map[string:string] = {:}) -> (HttpResponse, Error)` | DELETE request — always use destructuring |
-| `head` | `(url string, headers map[string:string] = {:}) -> (HttpResponse, Error)` | HEAD request — always use destructuring |
+| `get` | `(url string, headers map[string:[string]] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | GET request — always use destructuring |
+| `post` | `(url string, body string, headers map[string:[string]] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | POST request — always use destructuring |
+| `put` | `(url string, body string, headers map[string:[string]] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | PUT request — always use destructuring |
+| `patch` | `(url string, body string, headers map[string:[string]] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | PATCH request — always use destructuring |
+| `delete` | `(url string, headers map[string:[string]] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | DELETE request — always use destructuring |
+| `head` | `(url string, headers map[string:[string]] = {:}, max_response_bytes i64 = 1048576) -> (HttpResponse, Error)` | HEAD request — always use destructuring |
 
 `get`, `post`, `put`, `patch`, `delete`, and `head` are fallible: destructure the result (`mut resp, err = ...` or `mut resp, _ = ...`).
 
-A response larger than 1 MB (1,048,576 bytes, headers included) returns an Error with code `OutOfRange` and no truncated body. A `Transfer-Encoding: chunked` body is decoded: `resp.body` is the concatenated chunk data, and a malformed chunk returns an Error with code `ParseFailure`. So does a response that ends before the blank line after its headers, or whose body is shorter than its `Content-Length`; replies to `head` and statuses 204 and 304 carry no body and are exempt. Interim `1xx` responses are skipped, and the status, headers and body come from the final response that follows; `101 Switching Protocols` is final. A connection that closes before the final response returns an Error with code `ParseFailure`. A response with neither `Content-Length` nor chunked encoding is read until the connection closes.
+`max_response_bytes` counts the entire response as received, including the status line, headers, body and chunk framing. The default is 1,048,576 bytes. A positive value sets the limit in bytes. A response exactly at the limit succeeds. A larger response returns `OutOfRange` without a partial body. Zero removes the explicit limit. Runtime memory and string size limits still apply. A negative value returns `InvalidInput`.
+
+A `Transfer-Encoding: chunked` body is decoded: `resp.body` is the concatenated chunk data, and a malformed chunk returns an Error with code `ParseFailure`. So does a response that ends before the blank line after its headers, or whose body is shorter than its `Content-Length`; replies to `head` and statuses 204 and 304 carry no body and are exempt. Interim `1xx` responses are skipped, and the status, headers and body come from the final response that follows; `101 Switching Protocols` is final. A connection that closes before the final response returns an Error with code `ParseFailure`. A response with neither `Content-Length` nor chunked encoding is read until the connection closes.
 
 A request with a body sends `Content-Type: application/x-www-form-urlencoded` only when the caller's headers name no `Content-Type` (names are compared case-insensitively). `Host`, `Content-Length`, and `Connection` are always set by the client; a caller entry for any of them is not sent.
 
-A failed request returns an Error with a fixed message and a specific code: `Unsupported` for an `https://` URL or an IPv6 address literal, `InvalidInput` for a malformed URL, the system's code for a failed connection (for example `ConnectionRefused`), `ParseFailure` for a response that is not HTTP, and `Timeout` when the 10 second read timeout elapses.
+A failed request returns an Error with a fixed message and a specific code: `Unsupported` for an `https://` URL or an unavailable address family, `InvalidInput` for a malformed URL, the system's code for a failed connection (for example `ConnectionRefused`), `ParseFailure` for a response that is not HTTP, and `Timeout` when the 10 second read timeout elapses.
+
+#### Header values
+
+HTTP headers use `map[string:[string]]`. Parsed names use canonical capitalization. Each value occupies one array element in arrival order, even for a single field. Direct map access uses the exact stored spelling. The helpers match names case-insensitively and write canonical keys.
+
+| Function | Signature | Behavior |
+|---|---|---|
+| `header_get` | `(headers map[string:[string]], name string) -> string` | Return the first value or `""` if absent. |
+| `header_values` | `(headers map[string:[string]], name string) -> [string]` | Return a copy of the values or an empty array if absent. |
+| `header_add` | `(&headers map[string:[string]], name string, value string)` | Append one value. |
+| `header_set` | `(&headers map[string:[string]], name string, value string)` | Replace all values with one. |
+
+```gray
+import @http
+
+fn main() {
+    mut headers map[string:[string]] = {:}
+    http.header_add(headers, "Set-Cookie", "theme=dark")
+    http.header_add(headers, "set-cookie", "lang=en")
+    println(http.header_values(headers, "SET-COOKIE"))
+}
+```
+
+The client rejects duplicate single-value fields such as `Content-Type` in custom headers with `InvalidInput`. Repeated `Content-Length` fields or conflicting length and transfer encoding in a response produce `ParseFailure`.
+
+#### Reusable HTTP clients
+
+`http.request(client HttpClient, method string, url string, body string = "") -> (HttpResponse, Error)` sends a buffered request with the supplied settings. The method must be a nonempty HTTP token. Custom methods such as `PROPFIND` are allowed. A malformed method or invalid configuration returns `InvalidInput`.
+
+`HttpClient{}` uses the following defaults. A literal can override any subset of the fields.
+
+| Field | Type | Default | Behavior |
+|-------|------|---------|----------|
+| `timeout_ms` | `i64` | `10000` | One positive time budget in milliseconds covers name resolution, connecting, sending, redirects and reading the response. Expiry returns `Timeout`. |
+| `max_response_bytes` | `i64` | `1048576` | The same byte limit as `http.get`, including headers and framing. Zero removes the explicit limit. Negative values are invalid. |
+| `follow_redirects` | `bool` | `false` | Return the redirect response unless enabled. |
+| `max_redirects` | `i64` | `10` | Maximum number of redirects to follow. Negative values are invalid. Exceeding the limit returns `OutOfRange`. |
+| `headers` | `map[string:[string]]` | `{:}` | Headers for requests made with this client. |
+
+When enabled, redirects follow relative or absolute `Location` values. Statuses 301, 302 and 303 drop the body and use GET unless the method is HEAD. Statuses 307 and 308 preserve the method and body. A change of host or effective port drops all client headers for the rest of the redirect chain, including custom authentication headers. HTTPS remains unsupported.
+
+```gray
+import @http
+
+fn main() {
+    client = HttpClient{timeout_ms: 5000, headers: {"Accept": {"application/json"}}}
+    resp, err = http.request(client, "GET", "http://127.0.0.1:8080/users")
+    if err == nil { println(resp.body) }
+}
+```
+
+#### Streaming HTTP responses
+
+| Function | Signature |
+|----------|-----------|
+| `get_stream` | `(url string, headers map[string:[string]] = {:}) -> (HttpStream, Error)` |
+| `read` | `(stream HttpStream, max_bytes i64) -> (string, Error)` |
+| `close` | `(stream HttpStream)` |
+
+`http.get_stream` sends a GET request and returns as soon as the final response headers arrive. The status lines and headers, including interim responses, may total up to 1,048,576 bytes. The buffered response limit does not apply to the streamed body.
+
+An `HttpStream` has three read-only members. `status` is the HTTP status code (`i64`), `headers` is a `map[string:[string]]` with the same name capitalization as `HttpResponse.headers`, and `is_open` is a `bool`. Copies share the same read position and connection.
+
+`http.read` returns up to `max_bytes` available body bytes, including embedded NUL bytes. A read can return fewer bytes than requested. Only an empty string with a nil error means the body is complete. Chunked responses are decoded as they arrive. A premature end to a declared length or an incomplete or malformed chunked body returns `ParseFailure`. For a connection-delimited body, a clean connection close ends the body. A nonpositive read size returns `InvalidInput`. Reading a closed stream returns `Closed`.
+
+Call `http.close` even after reaching the end of the body. Closing any copy releases the connection and buffers for all copies. Repeated closes are safe.
+
+```gray
+import @http
+
+fn download(url string) {
+    stream, err = http.get_stream(url)
+    if err != nil { return }
+    defer http.close(stream)
+    mut total i64 = 0
+    loop {
+        chunk, read_err = http.read(stream, 65536)
+        if read_err != nil {
+            println(read_err)
+            return
+        }
+        if len(chunk) == 0 { break }
+        total += len(chunk)
+    }
+    println(total)
+}
+```
 
 #### HttpResponse Type
 
@@ -4298,7 +4389,7 @@ A failed request returns an Error with a fixed message and a specific code: `Uns
 |-------|------|-------------|
 | `status` | `i64` | HTTP status code |
 | `body` | `string` | Response body |
-| `headers` | `map[string:string]` | Response headers; names are canonicalized (the first letter of each hyphen-separated word is uppercase, the rest lowercase), so the content type is `headers["Content-Type"]` whatever case the server sent |
+| `headers` | `map[string:[string]]` | Response headers; names are canonicalized (the first letter of each hyphen-separated word is uppercase, the rest lowercase), so the content type is `headers["Content-Type"][0]` whatever case the server sent |
 
 ```gray
 import @server
@@ -4306,8 +4397,8 @@ import @server
 do main() {
     mut response = server.text(200, "hi")
     println(response.status)                   // 200
-    println(response.headers["Content-Type"])  // text/plain
-    println(response)                          // HttpResponse{status: 200, body: "hi", headers: {"Content-Type": "text/plain"}}
+    println(response.headers["Content-Type"][0])  // text/plain
+    println(response)                          // HttpResponse{status: 200, body: "hi", headers: {"Content-Type": {"text/plain"}}}
 }
 ```
 
@@ -4518,10 +4609,29 @@ An HTTP server module with dynamic handlers and path parameters.
 | `add_router` | `() -> Router` | Create a new router |
 | `add_route` | `(router Router, method string, path string, handler func(HttpRequest) -> HttpResponse)` | Add a route with handler function |
 | `listen` | `(router Router, port i64, host string = "0.0.0.0")` | Start HTTP server on port, bound to host (default `"0.0.0.0"`), which takes the same forms as in `net.listen`; blocks until killed. If it cannot listen (the port is in use or outside 0 to 65535, permission is denied, or the host does not resolve) it panics, naming the system's reason |
+| `serve` | `(app HttpServer, router Router) -> Error` | Start a server with the supplied settings and router. Blocks on success and returns an error if startup fails |
 | `cors` | `(router Router, origin string)` | Enable CORS with the given origin |
 | `add_middleware` | `(router Router, middleware func(^HttpRequest, ^HttpResponse))` | Register a middleware function |
 
 A request runs the first route registered for its method and path. `HEAD` on a path with no `HEAD` route runs the matching `GET` route. No response to `HEAD` carries a body, and its `Content-Length` is the length the body would have had. For any other method with no route on a path that has routes, the server answers `405 Method Not Allowed` with an `Allow` header listing the accepted methods, except that with CORS enabled `OPTIONS` is answered `204 No Content`. A route registered for `HEAD` or `OPTIONS` takes precedence over these. A path with no routes is answered `404 Not Found`. Middleware runs on these generated responses too. A `204` response is sent without a body or `Content-Length`.
+
+#### HttpServer configuration
+
+Import `@server` to use `HttpServer`. A literal such as `HttpServer{host: "127.0.0.1", max_connections: 500}` uses the defaults for every omitted field. The router supplies the routes, middleware and CORS settings independently.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `host` | `string` | `"0.0.0.0"` | Listening address |
+| `port` | `i64` | `8080` | Listening port |
+| `read_timeout_ms` | `i64` | `30000` | Milliseconds from acceptance to receipt of the complete request |
+| `write_timeout_ms` | `i64` | `30000` | Milliseconds to send the entire response, starting with the first write attempt |
+| `max_connections` | `i64` | `1024` | Simultaneous connections per server |
+| `max_request_bytes` | `i64` | `1048576` | Maximum combined size of the request line, headers, separators and body in bytes |
+| `dual_stack` | `bool` | `false` | With host `"::"`, accept IPv4 and IPv6 on one listener. Other hosts with this option enabled return `InvalidInput`. An unavailable mode returns `Unsupported`. |
+
+`server.serve` returns `InvalidInput` before listening if the host is empty, contains a NUL byte or exceeds 255 bytes, the port is outside 1 through 65535, or any timeout or limit is zero or negative. If the host cannot be resolved or the socket cannot listen, it returns the corresponding error, such as `AddressInUse`.
+
+Each deadline applies to the whole operation. Progress does not restart the timer. A timeout closes only that connection. Excess connections receive `503 Service Unavailable`. Requests exceeding the configured size or the runtime ceiling of 2147483647 bytes receive `413 Payload Too Large`. The server grows the request buffer as data arrives.
 
 #### Router Members
 
@@ -4553,14 +4663,14 @@ do main() {
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `text` | `(status i64, body string) -> HttpResponse` | Response with `headers["Content-Type"]` set to `text/plain` |
-| `json` | `(status i64, body string) -> HttpResponse` | Response with `headers["Content-Type"]` set to `application/json` |
-| `html` | `(status i64, body string) -> HttpResponse` | Response with `headers["Content-Type"]` set to `text/html` |
-| `redirect` | `(status i64, url string) -> HttpResponse` | Response with an empty body and `headers["Location"]` set to `url` |
+| `text` | `(status i64, body string) -> HttpResponse` | Response with `headers["Content-Type"][0]` set to `text/plain` |
+| `json` | `(status i64, body string) -> HttpResponse` | Response with `headers["Content-Type"][0]` set to `application/json` |
+| `html` | `(status i64, body string) -> HttpResponse` | Response with `headers["Content-Type"][0]` set to `text/html` |
+| `redirect` | `(status i64, url string) -> HttpResponse` | Response with an empty body and `headers["Location"][0]` set to `url` |
 
-A handler returns an `HttpResponse` (see the HttpResponse Type under `@http`). The server sends every entry in its `headers` map, and sets `Content-Length` and `Connection` itself: a `Content-Length`, `Transfer-Encoding` or `Connection` entry in the map is not sent. A header key or value containing CR or LF panics.
+A handler can forward an `HttpResponse` from the client. The server writes each value on a separate line, including each `Set-Cookie`. It supplies its own framing and omits upstream `Content-Length`, `Transfer-Encoding` and `Connection` fields. Invalid duplicate response fields produce `500 Internal Server Error`.
 
-A request has 30 seconds in total to arrive, counted from the connection being accepted. A connection that has not sent a complete request by then is closed without a response, however slowly it is still sending, and so is one whose headers are cut short by the peer closing the connection. A request whose body ends before its declared `Content-Length` because the peer closed the connection is answered `400 Bad Request`, and one whose headers, or headers and declared body, do not fit in 64 KiB is answered `413 Payload Too Large`. No handler or middleware runs for any of these.
+With `server.listen`, a request has 30 seconds in total to arrive, counted from the connection being accepted. A connection that has not sent a complete request by then is closed without a response, however slowly it is still sending, and so is one whose headers are cut short by the peer closing the connection. With either server function, a request whose body ends before its declared `Content-Length` because the peer closed the connection is answered `400 Bad Request`, and one whose headers, or headers and declared body, do not fit within the request limit (a 64 KiB buffer including the terminating byte for `server.listen`) is answered `413 Payload Too Large`. No handler or middleware runs for any of these.
 
 A client that disconnects while its response is being sent ends only that connection; the server keeps serving others.
 
@@ -4577,7 +4687,7 @@ Every handler receives an `HttpRequest` struct:
 | `method` | `string` | HTTP method (GET, POST, etc.) |
 | `path` | `string` | Request path, percent-decoded |
 | `query` | `map[string:string]` | Query parameters, percent-decoded |
-| `headers` | `map[string:string]` | Request headers |
+| `headers` | `map[string:[string]]` | Request headers |
 | `params` | `map[string:string]` | Path parameters (from `:param` segments), percent-decoded |
 | `body` | `string` | Raw request body |
 
@@ -4664,17 +4774,43 @@ TCP sockets and DNS resolution.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `connect` | `(host string, port i64) -> (Socket, Error)` | Connect to a remote host on a port from 1 to 65535; any other port is `InvalidInput` — always use destructuring |
-| `listen` | `(port i64, host string = "0.0.0.0") -> (Listener, Error)` | Listen for incoming connections on a port, bound to host (default: all interfaces). The host is an IPv4 address or a hostname, which binds its first IPv4 address; one that does not resolve, including an empty one, is `NotFound`. The port is 0 to 65535, where 0 picks a free one; any other port is `InvalidInput` — always use destructuring |
-| `accept` | `(listener Listener) -> (Socket, Error)` | Accept an incoming connection — always use destructuring |
+| `connect` | `(host string, port i64, config SocketConfig = SocketConfig{}) -> (Socket, Error)` | Connect to a remote host on a port from 1 to 65535. Any other port is `InvalidInput`. |
+| `listen` | `(port i64, host string = "0.0.0.0") -> (Listener, Error)` | Bind an IPv4 address, an unbracketed IPv6 address or the first supported address of a hostname. The default listens on all IPv4 interfaces. An unresolved or empty host returns `NotFound`. Port 0 requests an available port. Ports outside 0 through 65535 return `InvalidInput`. |
+| `listen_config` | `(config ListenerConfig) -> (Listener, Error)` | Open a TCP listener with configurable queue capacity and address reuse. |
+| `accept` | `(listener Listener, config SocketConfig = SocketConfig{}) -> (Socket, Error)` | Apply the settings to the accepted socket. The listener and the wait for a connection are unchanged. |
 | `send` | `(sock Socket, data string) -> (i64, Error)` | Send all of `data` over a socket, looping over short writes; returns `len(data)` on success, or the bytes written so far with an Error — always use destructuring |
 | `receive` | `(sock Socket, max_bytes i64) -> (string, Error)` | Receive up to `max_bytes` bytes from a socket — always use destructuring |
 | `receive_line` | `(sock Socket, max_bytes i64) -> (string, Error)` | Receive one line, without its trailing `\n` or `\r\n`; bytes read past the newline stay on the socket for the next receive. A line over `max_bytes` is `OutOfRange`; a close before any byte is `Closed`, a close after a partial line returns that partial line — always use destructuring |
 | `close` | `(sock Socket)` | Close a socket or listener |
-| `set_timeout` | `(sock Socket, ms i64)` | Set read/write timeout in milliseconds |
-| `resolve` | `(hostname string) -> (string, Error)` | Resolve a hostname to an IP address — always use destructuring |
+| `set_timeout` | `(sock Socket, ms i64)` | Override both read and write timeouts on an established socket in milliseconds. |
+| `resolve` | `(hostname string) -> (string, Error)` | Return the first supported IPv4 or IPv6 address in system resolver order. |
+| `resolve_all` | `(hostname string) -> ([string], Error)` | Return all distinct IPv4 and IPv6 addresses in system resolver order. A direct IP address produces one entry. |
 
-`connect`, `listen`, `accept`, `send`, `receive`, `receive_line`, and `resolve` are fallible: destructure the result (`mut v, err = ...` or `mut v, _ = ...`).
+`connect`, `listen`, `listen_config`, `accept`, `send`, `receive`, `receive_line`, `resolve`, and `resolve_all` are fallible. Destructure the result (`mut v, err = ...` or `mut v, _ = ...`).
+
+`connect` tries each distinct address in the order returned by `resolve_all` and stops at the first successful connection. If no supported address resolves, all three functions return `NotFound`. If every connection attempt fails, `connect` returns the last connection error unless the overall deadline has expired.
+
+`net.listen_config(ListenerConfig{port: p, host: h})` behaves like `net.listen(p, h)`. Omitted fields keep their defaults. Changing the configuration later leaves the open listener unchanged. Use `SocketConfig` with `accept` to configure each incoming connection separately.
+
+| ListenerConfig field | Default | Behavior |
+|---|---|---|
+| `host string` | `"0.0.0.0"` | Bind to this address or hostname using the same resolution rules as `listen`. |
+| `port i64` | `0` | Zero requests an available port. Values outside 0 through 65535 return `InvalidInput`. |
+| `backlog i64` | `128` | Requested number of pending connections. The operating system may cap it. Zero and negative values return `InvalidInput`. |
+| `reuse_address bool` | `true` | Allow address reuse under the platform's binding rules. A second listener cannot take over the same live endpoint. |
+| `dual_stack bool` | `false` | Enable IPv4 and IPv6 together on the IPv6 wildcard address `"::"`. Other hosts with this option enabled return `InvalidInput`. |
+
+IPv6 listeners default to IPv6 only. If the requested mode is unavailable, the operation returns `Unsupported`. Use bare IPv6 literals such as `"::1"` with `net` functions. Malformed IPv6 literals return `InvalidInput`. `Socket.remote_host` and `Listener.host` omit brackets and ports.
+
+Omitting the configuration is equivalent to passing `SocketConfig{}`. You can reuse the same configuration for independent connections. A negative timeout returns `InvalidInput` unless the operation ignores that field.
+
+| SocketConfig field | Default | Behavior |
+|---|---|---|
+| `connect_timeout_ms i64` | `0` | Zero keeps the system default. A positive value covers DNS resolution and all connection attempts in milliseconds. Each attempt gets an equal share of the remaining time among untried addresses. Expiry returns `Timeout`. The budget ends when the connection opens. `accept` ignores this field. |
+| `read_timeout_ms i64` | `0` | Maximum wait for incoming data in milliseconds. Zero sets no explicit limit. |
+| `write_timeout_ms i64` | `0` | Maximum wait when sending data in milliseconds. Zero sets no explicit limit. |
+| `keep_alive bool` | `false` | Enable TCP keep-alive probes. |
+| `no_delay bool` | `false` | Disable Nagle's algorithm. |
 
 `close` closes the socket or listener behind every copy of the handle, and wakes a thread blocked on it. After that, `send`, `receive`, `receive_line` and `accept` return an Error with code `Closed`, and `close` and `set_timeout` do nothing. A zero-value `Socket` or `Listener` behaves like a closed one.
 
@@ -4718,7 +4854,7 @@ Thread lifecycle management. Compiler-only feature; requires POSIX threads.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `spawn` | `(fn func()) -> Thread` | Spawn a new thread running `fn`, any `func()` value |
-| `spawn_arg` | `(fn func(T), arg T) -> Thread` | Spawn a new thread running `fn`, any `func(T)` value, passing it a copy of `arg`. `T` is the type of `arg` and must equal `fn`'s parameter type exactly (a compile-time error otherwise; so is any other function signature). A `T` that holds a pointer or a function value is rejected. Strings, arrays and maps in `arg`, including those inside a struct, are copied into the new thread, so the spawner's scope may exit before the thread reads it. A `Channel`, `Mutex` or `SpinLock` handle is allowed and refers to the same object |
+| `spawn_arg` | `(fn func(T1, ...), arg1 T1, ...) -> Thread` | Spawn a new thread running `fn` with one or more arguments. The function must return no value and have one parameter per argument. Each argument must match its parameter's type exactly, in order. Each parameter receives an independent copy, even when the same value is passed twice. A parameter declared with `&` can modify its copy without changing the caller's value. Arguments cannot contain pointers or function values. Strings, arrays and maps, including those inside structs, are copied into the new thread so the spawner's scope may exit before the thread reads them. A `Channel`, `Mutex` or `SpinLock` handle refers to the same object in both threads |
 | `join` | `(t Thread)` | Wait for a thread to finish |
 | `detach` | `(t Thread)` | Release ownership; the thread runs independently. After detach the handle must not be joined or queried |
 | `is_alive` | `(t Thread) -> bool` | True while the thread's body has not returned. Not valid after `detach` or `join` |
@@ -5314,13 +5450,38 @@ when err.code {
 
 `ErrorCode` is a single, program-wide enum whose variant set is **open**: it is assembled at compile time from a compiler-owned builtin list plus every user enum marked `#error_code`. The compiler owns the numbering, so `cast(someErrorCode, i64)` is that variant's global slot, not a 0-based position within one enum.
 
-Builtin variants:
+#### Builtin error codes
 
-`Unknown` (slot 0), `NotFound`, `AlreadyExists`, `PermissionDenied`, `InvalidInput`, `OutOfRange`, `Unsupported`, `Timeout`, `Interrupted`, `Closed`, `WouldBlock`, `Unavailable`, `IoFailure`, `ParseFailure`, `EncodingFailure`, `ConversionFailure`, `NotAuthenticated`, `ConnectionRefused`, `ConnectionReset`, `AddressInUse`, `BrokenPipe`, `WriteZero`.
+Pass a code as the first argument to `error()`. For example, use `error(.NotFound, "no such file")` when a file is missing. The message is optional. Use `nil` for success.
 
-#### `#error_code`
+| Code | When to use it |
+|---|---|
+| `.Unknown` | No more specific code applies. This is slot 0. |
+| `.NotFound` | The requested resource does not exist. |
+| `.AlreadyExists` | A resource with the requested name already exists. |
+| `.PermissionDenied` | The caller lacks permission to perform the operation. |
+| `.InvalidInput` | An argument or input is invalid for the operation. |
+| `.OutOfRange` | A value falls outside the allowed bounds. |
+| `.Unsupported` | The operation or feature is unsupported. |
+| `.Timeout` | The operation exceeded its time limit. |
+| `.Interrupted` | An interruption stopped the operation before it finished. |
+| `.Closed` | The resource or connection has closed. |
+| `.WouldBlock` | A nonblocking operation would have to wait. |
+| `.Unavailable` | A required resource or service is unavailable. |
+| `.IoFailure` | An input or output operation failed without a more specific cause. |
+| `.ParseFailure` | Input does not follow the expected syntax. |
+| `.EncodingFailure` | Data could not be encoded or decoded. |
+| `.ConversionFailure` | A value could not be converted to the requested type or format. |
+| `.NotAuthenticated` | The caller has not established its identity. |
+| `.ConnectionRefused` | The destination refused the connection attempt. |
+| `.ConnectionReset` | The peer abruptly reset an established connection. |
+| `.AddressInUse` | The requested address is already in use. |
+| `.BrokenPipe` | A write failed because the receiving end closed. |
+| `.WriteZero` | A write of nonempty data made no progress. |
 
-The `#error_code` attribute marks a normal named enum as contributing its variants to the `ErrorCode` set:
+#### Defining custom error codes
+
+Mark a named enum with `#error_code` to add its variants to `ErrorCode`. Use the same dot syntax to create an error and check its code.
 
 ```gray
 #error_code
@@ -5328,6 +5489,13 @@ const PaymentErrors enum {
     PAYMENT_DECLINED
     PAYMENT_CANCELED
     PAYMENT_EXPIRED
+}
+
+fn main() {
+    mut err = error(.PAYMENT_DECLINED, "Payment declined")
+    if err.code == .PAYMENT_DECLINED {
+        println(err.msg)
+    }
 }
 ```
 
