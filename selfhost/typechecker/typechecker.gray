@@ -11406,7 +11406,7 @@ fn check_assign_statement(checker ^TypeChecker, node ^ast.AstNode) {
     // itself is not modified.
     // The chain stops at a dereference: the memory behind a pointer is not the constant
     mut const_root_name = assignment_target_root_name(target)
-    if !report_builder_value_write(checker, node, target) && report_write_to_handle_member(checker, node, target) { const_root_name = "" }
+    if !was_module_write_reported && !report_builder_value_write(checker, node, target) && report_write_to_handle_member(checker, node, target) { const_root_name = "" }
     if const_root_name != "" {
         symbol = scope.scope_lookup(checker^.current_scope, const_root_name)
         if symbol != nil && symbol_is_const_write_target(symbol) {
