@@ -2779,15 +2779,17 @@ fn parse_import_statement(parser ^Parser) -> ^ast.AstNode {
     }
 
     loop {
+        // Keep the next declaration available when the header path is missing.
+        if is_extern_import && !peek_is(parser, token.TokenKind.STRING) {
+            add_error(parser, "E6014", fmt.sprintf("expected string literal header path after 'extern import', got '%s'", {parser^.peek_token.literal}), parser^.peek_token.line, parser^.peek_token.col)
+            if parser^.peek_token.line == parser^.cur_token.line { advance(parser) }
+            id^.items = items
+            return node
+        }
         advance(parser)
         item = ast.ImportItem{}
 
         if is_extern_import {
-            if !cur_is(parser, token.TokenKind.STRING) {
-                add_error(parser, "E6014", fmt.sprintf("expected string literal header path after 'extern import', got '%s'", {parser^.cur_token.literal}), parser^.cur_token.line, parser^.cur_token.col)
-                id^.items = items
-                return node
-            }
             item.is_c_import = true
             item.is_stdlib = false
             item.source_path = parser^.cur_token.literal

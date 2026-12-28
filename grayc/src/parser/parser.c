@@ -2737,20 +2737,22 @@ static AstNode *parse_import_statement(Parser *parser) {
     }
 
     do {
+        /* Leave the next declaration intact when the header path is missing. */
+        if (is_extern_import && !peek_token_is(parser, TOKEN_STRING)) {
+            char message[MESSAGE_BUFFER_SIZE];
+            snprintf(message, sizeof(message),
+                "expected string literal header path after 'extern import', got '%s'",
+                parser->peek_token.literal ? parser->peek_token.literal : "?");
+            diagnostic_error_message(parser->diagnostics, "E6014", arena_copy_string(parser->arena, message),
+                parser->file, parser->peek_token.line, parser->peek_token.column, 0);
+            if (parser->peek_token.line == parser->current_token.line) next_token(parser);
+            return node;
+        }
         next_token(parser);
         ImportItem *item = &node->data.import_statement.items[node->data.import_statement.count];
         memset(item, 0, sizeof(ImportItem));
 
         if (is_extern_import) {
-            if (!current_token_is(parser, TOKEN_STRING)) {
-                char message[MESSAGE_BUFFER_SIZE];
-                snprintf(message, sizeof(message),
-                    "expected string literal header path after 'extern import', got '%s'",
-                    parser->current_token.literal ? parser->current_token.literal : "?");
-                diagnostic_error_message(parser->diagnostics, "E6014", arena_copy_string(parser->arena, message),
-                    parser->file, parser->current_token.line, parser->current_token.column, 0);
-                return node;
-            }
             item->is_c_import = true;
             item->is_stdlib = false;
             item->path = parser->current_token.literal;
