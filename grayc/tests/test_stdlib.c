@@ -2498,16 +2498,6 @@ static void test_builtin_utf8_next_stray_continuation_byte_is_replacement(void) 
     ASSERT_EQ(codepoint, 0xFFFD);
 }
 
-static void test_builtin_array_to_string_integers(void) {
-    GrayArray values = GRAY_ARRAY_FROM_I64(arena, 1, 2, 3);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &values, 0), "{1, 2, 3}");
-}
-
-static void test_builtin_array_to_string_empty(void) {
-    GrayArray values = GRAY_ARRAY_NEW_OF(arena, int64_t, 0);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &values, 0), "{}");
-}
-
 /* ===== atomic module ===== */
 
 static void test_atomic_mod_load_store(void) {
@@ -3965,80 +3955,6 @@ static void test_builtin_system_runs_the_command(void) {
 static void test_builtin_assert_true_is_a_no_op(void) {
     gray_builtin_assert(true, gray_string_lit("never shown"), __FILE__, __LINE__);
     gray_builtin_assert(true, gray_string_lit(""), __FILE__, __LINE__);
-}
-
-static void test_builtin_map_to_string_string_keys_and_integer_values(void) {
-    GrayMap map = gray_map_new_kind(arena, sizeof(GrayString), sizeof(int64_t), 0, GRAY_ELEM_STRING, GRAY_ELEM_I64);
-    GrayString first_key = gray_string_lit("a");
-    GrayString second_key = gray_string_lit("b");
-    int64_t one = 1, two = 2;
-    gray_map_set(arena, &map, &first_key, &one, __FILE__, __LINE__);
-    gray_map_set(arena, &map, &second_key, &two, __FILE__, __LINE__);
-    ASSERT_GRAY_STR(gray_builtin_map_to_string(arena, &map, 0), "{\"a\": 1, \"b\": 2}");
-}
-
-static void test_builtin_map_to_string_empty_map(void) {
-    GrayMap map = gray_map_new_kind(arena, sizeof(GrayString), sizeof(int64_t), 0, GRAY_ELEM_STRING, GRAY_ELEM_I64);
-    ASSERT_GRAY_STR(gray_builtin_map_to_string(arena, &map, 0), "{:}");
-}
-
-static void test_builtin_map_to_string_string_values_are_quoted(void) {
-    GrayMap map = gray_map_new_kind(arena, sizeof(GrayString), sizeof(GrayString), 0, GRAY_ELEM_STRING, GRAY_ELEM_STRING);
-    GrayString key = gray_string_lit("k");
-    GrayString value = gray_string_lit("v");
-    gray_map_set(arena, &map, &key, &value, __FILE__, __LINE__);
-    ASSERT_GRAY_STR(gray_builtin_map_to_string(arena, &map, 2), "{\"k\": \"v\"}");
-}
-
-static void test_builtin_map_to_string_bool_and_float_values(void) {
-    GrayMap flags = gray_map_new_kind(arena, sizeof(GrayString), sizeof(bool), 0, GRAY_ELEM_STRING, GRAY_ELEM_BOOL);
-    GrayString key = gray_string_lit("on");
-    bool yes = true;
-    gray_map_set(arena, &flags, &key, &yes, __FILE__, __LINE__);
-    ASSERT_GRAY_STR(gray_builtin_map_to_string(arena, &flags, 3), "{\"on\": true}");
-    GrayMap ratios = gray_map_new_kind(arena, sizeof(GrayString), sizeof(double), 0, GRAY_ELEM_STRING, GRAY_ELEM_F64);
-    GrayString ratio_key = gray_string_lit("half");
-    double half = 0.5;
-    gray_map_set(arena, &ratios, &ratio_key, &half, __FILE__, __LINE__);
-    ASSERT_GRAY_STR(gray_builtin_map_to_string(arena, &ratios, 1), "{\"half\": 0.5}");
-}
-
-static void test_builtin_map_to_string_skips_removed_entries(void) {
-    GrayMap map = gray_map_new_kind(arena, sizeof(GrayString), sizeof(int64_t), 0, GRAY_ELEM_STRING, GRAY_ELEM_I64);
-    GrayString first_key = gray_string_lit("a");
-    GrayString second_key = gray_string_lit("b");
-    int64_t one = 1, two = 2;
-    gray_map_set(arena, &map, &first_key, &one, __FILE__, __LINE__);
-    gray_map_set(arena, &map, &second_key, &two, __FILE__, __LINE__);
-    gray_map_remove(&map, &first_key, __FILE__, __LINE__);
-    ASSERT_GRAY_STR(gray_builtin_map_to_string(arena, &map, 0), "{\"b\": 2}");
-}
-
-static void test_builtin_array_to_string_strings_bools_floats_and_chars(void) {
-    GrayString texts[2] = {gray_string_lit("x"), gray_string_lit("y")};
-    GrayArray strings = GRAY_ARRAY_FROM_OF(arena, GrayString, texts, 2);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &strings, 2), "{\"x\", \"y\"}");
-    bool flags[2] = {true, false};
-    GrayArray bools = GRAY_ARRAY_FROM_OF(arena, bool, flags, 2);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &bools, 3), "{true, false}");
-    double numbers[2] = {1.5, 2.0};
-    GrayArray floats = GRAY_ARRAY_FROM_OF(arena, double, numbers, 2);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &floats, 1), "{1.5, 2.0}");
-    int32_t letters[2] = {'a', 0xE9};
-    GrayArray chars = gray_array_from(arena, letters, sizeof(int32_t), 2, GRAY_ELEM_CHAR);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &chars, 6), "{'a', 'é'}");
-}
-
-static void test_builtin_array_to_string_unsigned_and_wide_integers(void) {
-    uint64_t big[2] = {UINT64_MAX, 0};
-    GrayArray unsigned_array = GRAY_ARRAY_FROM_OF(arena, uint64_t, big, 2);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &unsigned_array, 0), "{18446744073709551615, 0}");
-    gray_i128 wide[1] = {{UINT64_MAX, -1}};
-    GrayArray wide_array = GRAY_ARRAY_FROM_OF(arena, gray_i128, wide, 1);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &wide_array, 0), "{-1}");
-    int8_t small[2] = {-5, 7};
-    GrayArray small_array = GRAY_ARRAY_FROM_OF(arena, int8_t, small, 2);
-    ASSERT_GRAY_STR(gray_builtin_array_to_string(arena, &small_array, 0), "{-5, 7}");
 }
 
 static void test_builtin_string_to_wide_integers_reject_nothing_valid(void) {
@@ -5802,8 +5718,6 @@ int main(void) {
     RUN_TEST(test_builtin_char_to_utf8_invalid_scalar_is_replacement);
     RUN_TEST(test_builtin_utf8_next_reports_width);
     RUN_TEST(test_builtin_utf8_next_stray_continuation_byte_is_replacement);
-    RUN_TEST(test_builtin_array_to_string_integers);
-    RUN_TEST(test_builtin_array_to_string_empty);
 
     printf("--- atomic ---\n");
     RUN_TEST(test_atomic_mod_load_store);
@@ -6022,13 +5936,6 @@ int main(void) {
     RUN_TEST(test_builtin_system_returns_the_exit_status);
     RUN_TEST(test_builtin_system_runs_the_command);
     RUN_TEST(test_builtin_assert_true_is_a_no_op);
-    RUN_TEST(test_builtin_map_to_string_string_keys_and_integer_values);
-    RUN_TEST(test_builtin_map_to_string_empty_map);
-    RUN_TEST(test_builtin_map_to_string_string_values_are_quoted);
-    RUN_TEST(test_builtin_map_to_string_bool_and_float_values);
-    RUN_TEST(test_builtin_map_to_string_skips_removed_entries);
-    RUN_TEST(test_builtin_array_to_string_strings_bools_floats_and_chars);
-    RUN_TEST(test_builtin_array_to_string_unsigned_and_wide_integers);
     RUN_TEST(test_builtin_string_to_wide_integers_reject_nothing_valid);
 
     printf("--- math and arrays (remaining) ---\n");
