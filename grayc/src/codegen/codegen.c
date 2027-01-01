@@ -8607,7 +8607,7 @@ static bool emit_random_call(CodeGen *codegen, AstNode *node, const char *functi
 /* Element type name of the array-typed expression `node`, or NULL when its
  * type is unknown or not an array. */
 static const char *codegen_array_element_type(CodeGen *codegen, AstNode *node) {
-    GrayType *type = codegen_type_of(codegen, node);
+    GrayType *type = codegen_effective_type(codegen, codegen_type_of(codegen, node));
     return (type && type->kind == TYPE_KIND_ARRAY) ? type->element_type : NULL;
 }
 
