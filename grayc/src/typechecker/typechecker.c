@@ -4426,7 +4426,12 @@ static GrayType *resolve_return_type(TypeChecker *checker, const StdlibFunctionM
     if (!return_type_name) return NULL;
     if (strcmp(return_type_name, "void") == 0) return &TYPE_VOID;
     if (strcmp(return_type_name, "$0") == 0) return stdlib_result_array_type(checker, metadata, node);
-    if (strcmp(return_type_name, "$elem0") == 0) return array_element_type(checker, stdlib_result_array_type(checker, metadata, node));
+    if (strcmp(return_type_name, "$elem0") == 0) {
+        GrayType *first = stdlib_result_array_type(checker, metadata, node);
+        if (first && first->kind == TYPE_KIND_UNKNOWN && first->name && first->name[0] == '?')
+            return type_from_name(arena_format(checker->arena, "?element:%s", first->name));
+        return array_element_type(checker, first);
+    }
     if (strcmp(return_type_name, "[$0]") == 0) {
         GrayType *first = stdlib_result_array_type(checker, metadata, node);
         return first->kind == TYPE_KIND_UNKNOWN ? first : type_array(type_name(first));
