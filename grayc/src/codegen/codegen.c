@@ -460,13 +460,15 @@ static void emit_range_checked_narrowing(CodeGen *codegen, GrayType *source_type
     emit(codegen, ")");
 }
 
+static GrayType *codegen_operation_type(CodeGen *codegen, AstNode *node);
+
 /* `ref += value` for a string target reached through a pointer, whose C
  * reference string is ref_str (e.g. "*_dp", "_dp->field"): ref =
  * gray_string_concat(arena, ref, value). Returns false for any other target
  * or operator. */
 static bool emit_string_append_through(CodeGen *codegen, AstNode *node, const char *reference_text) {
     if (node->data.assign.operator != TOKEN_PLUS_ASSIGN) return false;
-    GrayType *target_type = type_table_get(codegen->type_table, node->data.assign.target);
+    GrayType *target_type = codegen_operation_type(codegen, node->data.assign.target);
     if (!target_type || target_type->kind != TYPE_KIND_STRING) return false;
     emit_formatted(codegen, "%s = gray_string_concat(gray_heap_arena, %s, ", reference_text, reference_text);
     emit_expression(codegen, node->data.assign.value);
@@ -3509,7 +3511,7 @@ static void emit_prefix_expression(CodeGen *codegen, AstNode *node) {
     emit(codegen, ")");
 }
 
-/* The number type the operation at `node` is computed in: its resolved
+/* The type the operation at `node` is computed in: its resolved
  * type, or what its type parameter is bound to inside a generic instantiation. */
 static GrayType *codegen_operation_type(CodeGen *codegen, AstNode *node) {
     return codegen_effective_type(codegen, codegen_type_of(codegen, node));
@@ -12920,7 +12922,7 @@ static void emit_assign_statement(CodeGen *codegen, AstNode *node) {
      * result survives the iteration arena's destruction (mirrors the
      * plain '=' string escape below). */
     if (node->data.assign.operator == TOKEN_PLUS_ASSIGN) {
-        GrayType *target_type = codegen_type_of(codegen, node->data.assign.target);
+        GrayType *target_type = codegen_operation_type(codegen, node->data.assign.target);
         if (target_type && target_type->kind == TYPE_KIND_STRING) {
             const char *arena = codegen->loop_scope_depth > 0 ? "_gray_outer_arena" : "gray_default_arena";
             emit(codegen, "{ GrayString *_tgt = &(");

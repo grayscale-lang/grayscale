@@ -1,0 +1,43 @@
+fn combine(T generic, a T, b T) -> T {
+    mut result T = a
+    result += b
+    return result
+}
+
+fn inferred(T generic, a T, b T) -> T {
+    mut result = a
+    result += b
+    return result
+}
+
+fn append_value(T generic, &a T, b T) {
+    a += b
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut text string = "ab"
+    if combine(string, text, "cd") == "abcd" && inferred(string, text, "cd") == "abcd" && text == "ab" {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    append_value(string, text, "cd")
+    if text == "abcd" {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if combine(i64, 2, 3) == 5 && combine(f64, 1.25, 2.5) == 3.75 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}
