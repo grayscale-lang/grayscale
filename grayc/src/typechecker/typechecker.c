@@ -18721,7 +18721,9 @@ static void check_for_each_statement(TypeChecker *checker, AstNode *node) {
             element_type = &TYPE_CHAR;
         }
         if (node->data.for_each.index_name) {
-            scope_define(loop_scope, node->data.for_each.index_name, &TYPE_I64, false);
+            /* A generic collection may bind this position to a map key. */
+            GrayType *index_type = collection_type->kind == TYPE_KIND_UNKNOWN ? &TYPE_UNKNOWN : &TYPE_I64;
+            scope_define(loop_scope, node->data.for_each.index_name, index_type, false);
         }
         scope_define(loop_scope, node->data.for_each.variable_name, element_type, false);
     }

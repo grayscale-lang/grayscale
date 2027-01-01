@@ -15073,7 +15073,7 @@ static void emit_statement(CodeGen *codegen, AstNode *node) {
         emit_loop_arena_prologue(codegen, false);
         emit_indent(codegen);
         AstNode *coll = node->data.for_each.collection;
-        GrayType *collection_type = codegen_type_of(codegen, coll);
+        GrayType *collection_type = codegen_effective_type(codegen, codegen_type_of(codegen, coll));
 
         const char *index_name = node->data.for_each.index_name ? sanitize_name(node->data.for_each.index_name) : "_gray_idx";
         bool is_map_iteration = (collection_type && collection_type->kind == TYPE_KIND_MAP);
@@ -15089,10 +15089,16 @@ static void emit_statement(CodeGen *codegen, AstNode *node) {
         int previous_wide_integer_variable_count = codegen->wide_integer_variable_count;
         int previous_resolved_loop_variable_count = codegen->resolved_loop_variable_count;
         if (codegen->generics.count > 0) {
-            GrayType *effective_collection = codegen_effective_type(codegen, collection_type);
             const char *element_spelling = NULL;
-            if (effective_collection && effective_collection->kind == TYPE_KIND_ARRAY) element_spelling = effective_collection->element_type;
-            else if (effective_collection && effective_collection->kind == TYPE_KIND_MAP) element_spelling = effective_collection->value_type;
+            const char *index = node->data.for_each.index_name;
+            if (is_map_iteration) {
+                if (index) register_resolved_loop_variable(codegen, index, type_from_name(collection_type->key_type));
+                element_spelling = index ? collection_type->value_type : collection_type->key_type;
+            } else {
+                if (index) register_resolved_loop_variable(codegen, index, &TYPE_I64);
+                if (collection_type && collection_type->kind == TYPE_KIND_ARRAY) element_spelling = collection_type->element_type;
+                else if (collection_type && collection_type->kind == TYPE_KIND_STRING) element_spelling = "char";
+            }
             if (element_spelling) register_resolved_loop_variable(codegen, node->data.for_each.variable_name, type_from_name(element_spelling));
         }
 

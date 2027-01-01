@@ -12235,7 +12235,17 @@ fn check_for_each_statement(checker ^TypeChecker, node ^ast.AstNode) {
         add_diagnostic(checker, "E3009", message, node^.tok.file, node^.tok.line, node^.tok.col)
     }
 
-    if ck == types.TypeKind.MAP {
+    if ck == types.TypeKind.UNKNOWN && strings.starts_with(collection_type^.name, "?") {
+        // A single map binding is the key. With two bindings the key comes first.
+        mut position = "single"
+        if fe^.index_name != "" {
+            position = "value"
+            index_type = types.type_from_name(checker^.pool, "?iter_index:${collection_type^.name}")
+            scope.scope_define(loop_scope, fe^.index_name, index_type, false)
+        }
+        item_type = types.type_from_name(checker^.pool, "?iter_${position}:${collection_type^.name}")
+        scope.scope_define(loop_scope, fe^.var_name, item_type, false)
+    } or ck == types.TypeKind.MAP {
         mut key_type = checker^.pool^.type_string
         if collection_type^.key_type != "" { key_type = checker_type_from_name(checker, collection_type^.key_type) }
         mut value_type = checker^.pool^.type_unknown

@@ -384,6 +384,20 @@ fn eff(generator ^CodeGen, type_text string) -> string {
 // spelling an instantiation is named by: a `distinct alias` is its own type.
 fn substitute_generics(generator ^CodeGen, type_text string) -> string {
     if len(generator^.generics.names) == 0 { return type_text }
+    if strings.starts_with(type_text, "?iter_") {
+        separator = strings.index_of(type_text, ":")
+        if separator >= 0 {
+            collection = eff(generator, strings.slice(type_text, separator + 1, len(type_text)))
+            position = strings.slice(type_text, 6, separator)
+            if is_map_type(collection) {
+                if position == "value" { return map_value_type(collection) }
+                return map_key_type(collection)
+            }
+            if position == "index" { return "i64" }
+            if collection == "string" { return "char" }
+            if is_array_type(collection) { return array_element_type(collection) }
+        }
+    }
     if strings.starts_with(type_text, "?map_key:") {
         return map_key_type(eff(generator, strings.slice(type_text, 9, len(type_text))))
     }
