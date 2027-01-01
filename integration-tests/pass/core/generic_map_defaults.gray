@@ -1,0 +1,69 @@
+import @maps
+
+alias Scores = map[i64:f64]
+alias Ranks = map[f64:i64]
+
+fn check(M generic, &items M) -> bool {
+    existing = maps.get_or_default(items, 1, 0.0)
+    retained = maps.get_or_insert(items, 1, 0.0)
+    fallback = maps.get_or_default(items, 2, 3.75)
+    if existing != 1.25 || retained != 1.25 || fallback != 3.75 || len(items) != 1 {
+        return false
+    }
+    inserted = maps.get_or_insert(items, 2, 3.75)
+    println(inserted)
+    return type_of(inserted) == "f64" && inserted == 3.75 && type_of(maps.get_or_default(items, 1, 0)) == "f64" &&
+        type_of(maps.get_or_insert(items, 1, 0)) == "f64"
+}
+
+fn lookup(K generic, V generic, &items map[K:V], key K, fallback V) -> V {
+    return maps.get_or_insert(items, key, fallback)
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut scores Scores = {1: 1.25}
+    mut ranks Ranks = {1.25: 7}
+
+    if check(Scores, scores) && scores[2] == 3.75 && scores[1] == 1.25 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if lookup(i64, f64, scores, 1, 0.0) == 1.25 && lookup(f64, i64, ranks, 2.5, 8) == 8 && ranks[2.5] == 8 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    added = maps.get_or_insert(scores, 3, 3.75)
+    retained = maps.get_or_insert(scores, 1, 9.5)
+    println(added)
+    println(retained)
+    if type_of(added) == "f64" && added == 3.75 && retained == 1.25 && scores[3] == 3.75 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+
+    mut labels map[i64:string] = {:}
+    mut flags map[i64:bool] = {:}
+    label = maps.get_or_insert(labels, 1, "hello")
+    flag = maps.get_or_insert(flags, 1, true)
+    rank = maps.get_or_insert(ranks, 1.25, 42)
+    println(label)
+    println(flag)
+    if type_of(label) == "string" && label == "hello" && type_of(flag) == "bool" && flag &&
+        type_of(rank) == "i64" && rank == 7 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

@@ -6338,8 +6338,12 @@ fn resolve_stdlib_call(checker ^TypeChecker, node ^ast.AstNode, signature ^stdli
                 return types.type_array(checker^.pool, "string")
             }
             is "merge" { return map_type }
-            is "get_or_default" {
+            is "get_or_default", "get_or_insert" {
                 if map_type^.kind == types.TypeKind.MAP && map_type^.value_type != "" { return checker_type_from_name(checker, map_type^.value_type) }
+                // The fallback can be a literal with a different type from the stored value.
+                if map_type^.kind == types.TypeKind.UNKNOWN && strings.starts_with(map_type^.name, "?") {
+                    return types.type_from_name(checker^.pool, "?map_value:${map_type^.name}")
+                }
                 if len(arg_types) >= 3 { return arg_types[2] }
                 return checker^.pool^.type_unknown
             }

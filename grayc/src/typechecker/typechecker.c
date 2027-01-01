@@ -7832,6 +7832,8 @@ static GrayType *resolve_maps_call(TypeChecker *checker, AstNode *node, const ch
             ? resolve_expression(checker, node->data.call.arguments[0]) : NULL;
         if (map_type && map_type->kind == TYPE_KIND_MAP && map_type->value_type) {
             result = typechecker_type_from_name(checker, map_type->value_type);
+        } else if (map_type && map_type->kind == TYPE_KIND_UNKNOWN && map_type->name && map_type->name[0] == '?') {
+            result = type_from_name(arena_format(checker->arena, "?map_value:%s", map_type->name));
         } else if (node->data.call.argument_count >= 3) {
             result = resolve_expression(checker, node->data.call.arguments[2]);
         } else result = &TYPE_UNKNOWN;
