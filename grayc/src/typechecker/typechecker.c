@@ -12762,6 +12762,10 @@ static GrayType *resolve_infix_expression(TypeChecker *checker, AstNode *node) {
 
     if (numeric_pair) {
         result = numeric_result;
+    } else if ((is_arithmetic || (is_bitwise && !is_shift)) && right->kind == TYPE_KIND_UNKNOWN &&
+               right->name && right->name[0] == '?' && is_literal_expression(left_node)) {
+        /* The literal takes the operand's type when the generic is bound. */
+        result = right;
     } else if (operator == TOKEN_EQUAL || operator == TOKEN_NOT_EQUAL ||
         operator == TOKEN_LESS_THAN || operator == TOKEN_GREATER_THAN ||
         operator == TOKEN_LESS_THAN_OR_EQUAL || operator == TOKEN_GREATER_THAN_OR_EQUAL ||

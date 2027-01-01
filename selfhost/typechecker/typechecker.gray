@@ -2685,6 +2685,10 @@ fn resolve_infix_expr(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayTyp
 
     if numeric_pair {
         result = numeric_result
+    } or (is_arithmetic || (is_bitwise && !is_shift)) && right^.kind == types.TypeKind.UNKNOWN &&
+        strings.starts_with(right^.name, "?") && folding.is_literal_expression(left_node) {
+        // The literal takes the operand's type when the generic is bound.
+        result = right
     } or is_comparison || operator == token.TokenKind.AND || operator == token.TokenKind.OR || operator == token.TokenKind.IN || operator == token.TokenKind.NOT_IN {
         is_logical = operator == token.TokenKind.AND || operator == token.TokenKind.OR
         result = checker^.pool^.type_bool

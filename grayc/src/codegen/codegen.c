@@ -768,6 +768,8 @@ static GrayType *codegen_type_of(CodeGen *codegen, AstNode *node) {
                 return codegen->resolved_loop_variable_types[i];
         }
     } else if (node->kind == NODE_INFIX_EXPRESSION) {
+        /* A named result binding is more precise than the left operand. */
+        if (recorded && recorded->name && recorded->name[0] == '?') return codegen_effective_type(codegen, recorded);
         switch (node->data.infix.operator) {
         case TOKEN_PLUS: case TOKEN_MINUS: case TOKEN_ASTERISK: case TOKEN_SLASH: case TOKEN_PERCENT: {
             GrayType *left_type = codegen_effective_type(codegen, codegen_type_of(codegen, node->data.infix.left));
