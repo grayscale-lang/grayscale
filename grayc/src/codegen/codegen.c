@@ -15322,7 +15322,9 @@ static void emit_statement(CodeGen *codegen, AstNode *node) {
                     emit_formatted(codegen, "%s_eq(", wide_integer_prefix(when_wide_integer));
                     emit(codegen, when_temporary);
                     emit(codegen, ", ");
-                    emit_expression(codegen, when_case->values[j]);
+                    AstNode *operand = when_case->values[j];
+                    emit_wide_integer_operand(codegen, operand, wide_integer_prefix(when_wide_integer),
+                                              when_wide_integer, codegen_type_of(codegen, operand));
                     emit(codegen, ")");
                 } else {
                     emit(codegen, when_temporary);
