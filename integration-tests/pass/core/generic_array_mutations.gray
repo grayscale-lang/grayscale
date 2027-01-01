@@ -1,0 +1,58 @@
+import @arrays
+
+alias Values = [f64]
+alias Numbers = [i64]
+
+fn change(A generic, &xs A) {
+    arrays.prepend(xs, 3.75)
+    arrays.remove(xs, 1.25)
+}
+
+fn fill_array(A generic, E generic, &xs A, value E) {
+    arrays.fill(xs, value, 2)
+}
+
+fn fill_elements(T generic, &xs [T], value T) {
+    arrays.fill(xs, value, 2)
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut xs Values = {1.25, 2.5}
+    change(Values, xs)
+    if len(xs) == 2 && xs[0] == 3.75 && xs[1] == 2.5 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+
+    fill_array(Values, f64, xs, 2.5)
+    if len(xs) == 2 && xs[0] == 2.5 && xs[1] == 2.5 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+
+    fill_elements(f64, xs, 1.25)
+    if len(xs) == 2 && xs[0] == 1.25 && xs[1] == 1.25 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+
+    mut numbers Numbers = {1, 2}
+    fill_array(Numbers, i64, numbers, 7)
+    if numbers[0] == 7 && numbers[1] == 7 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

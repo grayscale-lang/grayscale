@@ -8953,47 +8953,34 @@ static bool emit_arrays_call(CodeGen *codegen, AstNode *node, const char *functi
         return true;
     }
     if (strcmp(function_name, "fill") == 0 && node->data.call.argument_count == 3) {
-        GrayType *flatten_array_type = codegen_type_of(codegen, node->data.call.arguments[0]);
-        const char *flatten_c_element_type = "int64_t";
-        if (flatten_array_type && flatten_array_type->kind == TYPE_KIND_ARRAY && flatten_array_type->element_type) {
-            GrayType *first_element_type = type_from_name(flatten_array_type->element_type);
-            if (first_element_type->kind == TYPE_KIND_BOOL) flatten_c_element_type = "bool";
-            else if (first_element_type->kind == TYPE_KIND_CHAR) flatten_c_element_type = "int32_t";
-            else if (first_element_type->kind == TYPE_KIND_STRING) flatten_c_element_type = "GrayString";
-            else if (first_element_type->kind == TYPE_KIND_ARRAY) flatten_c_element_type = "GrayArray";
-            else if (first_element_type->kind == TYPE_KIND_MAP) flatten_c_element_type = "GrayMap";
-            else if (first_element_type->kind == TYPE_KIND_STRUCT) flatten_c_element_type = gray_type_to_c_codegen(codegen, flatten_array_type->element_type);
-            else if (first_element_type->kind == TYPE_KIND_ENUM) flatten_c_element_type = gray_type_to_c_codegen(codegen, flatten_array_type->element_type);
-            else if (first_element_type->kind == TYPE_KIND_SIGNED_INTEGER || first_element_type->kind == TYPE_KIND_UNSIGNED_INTEGER || first_element_type->kind == TYPE_KIND_FLOATING_POINT)
-                flatten_c_element_type = gray_type_to_c_codegen(codegen, flatten_array_type->element_type);
-        }
-        const char *flatten_element_type_name = (flatten_array_type && flatten_array_type->kind == TYPE_KIND_ARRAY) ? flatten_array_type->element_type : NULL;
+        const char *fill_element_type_name = codegen_array_element_type(codegen, node->data.call.arguments[0]);
+        const char *fill_c_element_type = gray_type_to_c_codegen(codegen, fill_element_type_name ? fill_element_type_name : "i64");
         /* The destination outlives a loop body, so its growth and the filled
          * values are allocated on the outer arena, as append does. */
         bool fill_target_in_heap = array_argument_in_heap(codegen, node->data.call.arguments[0]);
         const char *fill_arena = fill_target_in_heap ? "gray_heap_arena"
             : codegen->loop_scope_depth > 0 ? "_gray_outer_arena" : "gray_default_arena";
-        bool is_fill_string = flatten_element_type_name && strcmp(flatten_element_type_name, "string") == 0;
-        emit_formatted(codegen, "{ %s _fv = ", flatten_c_element_type);
-        if (!emit_wide_integer_coerced(codegen, flatten_element_type_name, node->data.call.arguments[1]))
+        bool is_fill_string = fill_element_type_name && strcmp(fill_element_type_name, "string") == 0;
+        emit_formatted(codegen, "{ %s _fv = ", fill_c_element_type);
+        if (!emit_wide_integer_coerced(codegen, fill_element_type_name, node->data.call.arguments[1]))
             emit_expression(codegen, node->data.call.arguments[1]);
         emit(codegen, "; ");
-        emit_escape_staged_value(codegen, node->data.call.arguments[1], flatten_element_type_name, is_fill_string,
+        emit_escape_staged_value(codegen, node->data.call.arguments[1], fill_element_type_name, is_fill_string,
             "_fv", fill_arena, fill_target_in_heap);
         emit(codegen, "GrayArray *_fa = ");
         emit_array_argument_address(codegen, node->data.call.arguments[0]);
         emit_formatted(codegen, "; gray_arrays_fill(%s, _fa, &_fv, ", fill_arena);
         emit_expression(codegen, node->data.call.arguments[2]);
         emit(codegen, ")");
-        if (flatten_element_type_name && type_shares_storage(codegen, flatten_element_type_name)) {
+        if (fill_element_type_name && type_shares_storage(codegen, fill_element_type_name)) {
             /* Every filled slot needs its own copy of the value, or the slots
              * and the source would all share one backing store. */
             bool switch_arena = strcmp(fill_arena, "gray_default_arena") != 0;
             if (switch_arena)
                 emit_formatted(codegen, "; { GrayArena *_fs = gray_default_arena; gray_default_arena = %s", fill_arena);
             emit_formatted(codegen, "; for (int32_t _fi = 0; _fi < _fa->len; _fi++) { ((%s *)_fa->data)[_fi] = ",
-                flatten_c_element_type);
-            emit_value_deep_copy(codegen, flatten_element_type_name, "_fv");
+                fill_c_element_type);
+            emit_value_deep_copy(codegen, fill_element_type_name, "_fv");
             emit(codegen, "; }");
             if (switch_arena) emit(codegen, " gray_default_arena = _fs; }");
         }
