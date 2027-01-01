@@ -1,0 +1,52 @@
+alias Readings = [f64]
+alias Names = [string]
+alias Scores = map[string:i64]
+
+fn read(T generic, K generic, items T, key K) -> string {
+    value = items[key]
+    return "${type_of(items[key])}:${type_of(value)}:${value}"
+}
+
+fn update(T generic, &items T) {
+    items[0] = 3.5
+}
+
+fn first(T generic, items [T]) -> T {
+    return items[0]
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut values Readings = {1.25, 2.5}
+    mut names Names = {"one", "two"}
+    mut scores Scores = {"a": 42}
+
+    if read(Readings, i64, values, 0) == "f64:f64:1.25" && first(f64, values) == 1.25 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    update(Readings, values)
+    if values[0] == 3.5 && values[1] == 2.5 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if read(string, i64, "abc", 0) == "char:char:a" && read(Names, i64, names, 1) == "string:string:two" {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if read(Scores, string, scores, "a") == "i64:i64:42" {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

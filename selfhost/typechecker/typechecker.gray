@@ -3551,6 +3551,9 @@ fn resolve_index_expr(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayTyp
                     add_diagnostic(checker, "E3003", error_registry.registry_message_formatted("E3003", {"string", shown_type(checker, idx_t)}), node^.tok.file, node^.tok.line, node^.tok.col)
                 }
                 result = checker^.pool^.type_char
+            } or left^.kind == types.TypeKind.UNKNOWN && strings.starts_with(left^.name, "?") {
+                // Indexing yields the same value as the second binding in for_each.
+                result = types.type_from_name(checker^.pool, "?iter_value:${left^.name}")
             } otherwise {
                 if left^.kind != types.TypeKind.UNKNOWN {
                     message = fmt.sprintf("type '%s' does not support indexing; only arrays, maps, and strings can be indexed", {shown_type(checker, left)})

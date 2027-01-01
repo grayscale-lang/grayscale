@@ -666,6 +666,12 @@ static const char *multi_return_base_name(const char *function_name);
 static const char *multi_return_name(AstNode *function_node);
 static const char *codegen_effective_type_string(CodeGen *codegen, const char *type_name) {
     if (!type_name || !codegen || codegen->generics.count == 0) return type_name;
+    if (strncmp(type_name, "?element:", 9) == 0) {
+        GrayType *container = type_from_name(codegen_effective_type_string(codegen, type_name + 9));
+        if (container && container->kind == TYPE_KIND_ARRAY) return container->element_type;
+        if (container && container->kind == TYPE_KIND_MAP) return container->value_type;
+        if (container && container->kind == TYPE_KIND_STRING) return "char";
+    }
     bool map_key = strncmp(type_name, "?map_key:", 9) == 0;
     if (map_key || strncmp(type_name, "?map_value:", 11) == 0) {
         GrayType *map = type_from_name(codegen_effective_type_string(codegen, type_name + (map_key ? 9 : 11)));
@@ -715,6 +721,12 @@ static void register_resolved_loop_variable(CodeGen *codegen, const char *name, 
  * the container it is indexed into; or, for a for_each variable, the element
  * of what it iterates. Every other node keeps its table type. */
 static const char *lookup_wide_integer_variable(CodeGen *codegen, const char *name);
+
+static GrayType *codegen_type_of(CodeGen *codegen, AstNode *node);
+
+static GrayType *indexed_container_type(CodeGen *codegen, AstNode *index) {
+    return codegen_effective_type(codegen, codegen_type_of(codegen, index->data.index_expression.left));
+}
 
 static GrayType *codegen_type_of(CodeGen *codegen, AstNode *node) {
     GrayType *recorded = type_table_get(codegen->type_table, node);
@@ -779,7 +791,7 @@ static GrayType *codegen_type_of(CodeGen *codegen, AstNode *node) {
         default: break;
         }
     } else if (node->kind == NODE_INDEX_EXPRESSION) {
-        GrayType *container_type = codegen_effective_type(codegen, codegen_type_of(codegen, node->data.index_expression.left));
+        GrayType *container_type = indexed_container_type(codegen, node);
         if (container_type && container_type->kind == TYPE_KIND_ARRAY && container_type->element_type)
             return type_from_name(container_type->element_type);
         if (container_type && container_type->kind == TYPE_KIND_MAP && container_type->value_type)
@@ -4014,7 +4026,7 @@ static void emit_place_address(CodeGen *codegen, AstNode *target) {
     if (target->kind == NODE_INDEX_EXPRESSION) {
         AstNode *left = target->data.index_expression.left;
         AstNode *index = target->data.index_expression.index;
-        GrayType *left_type = codegen_type_of(codegen, left);
+        GrayType *left_type = indexed_container_type(codegen, target);
         if (left_type && left_type->kind == TYPE_KIND_ARRAY && left_type->element_type) {
             char c_element_type[TYPE_NAME_MAX];
             snprintf(c_element_type, sizeof(c_element_type), "%s", gray_type_to_c_codegen(codegen, left_type->element_type));
@@ -4576,7 +4588,7 @@ static bool index_base_is_temporary(AstNode *left) {
 
 static bool index_left_is_map_lookup(CodeGen *codegen, AstNode *left) {
     if (!left || left->kind != NODE_INDEX_EXPRESSION) return false;
-    GrayType *inner = codegen_type_of(codegen, left->data.index_expression.left);
+    GrayType *inner = indexed_container_type(codegen, left);
     return inner && inner->kind == TYPE_KIND_MAP;
 }
 
@@ -4645,7 +4657,7 @@ static const char *array_element_c_type(CodeGen *codegen, const char *element_ty
 
 static void emit_index_expression(CodeGen *codegen, AstNode *node) {
     /* Check if left side is an array (GrayArray) or string */
-    GrayType *left_type = codegen_type_of(codegen, node->data.index_expression.left);
+    GrayType *left_type = indexed_container_type(codegen, node);
     if (left_type && left_type->kind == TYPE_KIND_ARRAY) {
         const char *c_element_type = array_element_c_type(codegen, left_type->element_type);
         /* If left is an rvalue, GRAY_ARRAY_GET's &(arr) would be invalid.
@@ -7559,7 +7571,7 @@ static void emit_mutable_call_argument(CodeGen *codegen, AstNode *argument, bool
          * whose result is a dereferenced value, not an lvalue — `&` on that
          * is invalid C. Build a statement-expression that resolves to the
          * pointer itself instead, mirroring gray_array_get_ptr/gray_map_get. */
-        GrayType *left_type = codegen_type_of(codegen, argument->data.index_expression.left);
+        GrayType *left_type = indexed_container_type(codegen, argument);
         if (left_type && left_type->kind == TYPE_KIND_MAP) {
             const char *c_key_type = "GrayString";
             if (left_type->key_type) c_key_type = gray_map_element_c_type(codegen, left_type->key_type);
@@ -11090,7 +11102,7 @@ static bool argument_is_container_element(CodeGen *codegen, AstNode *argument) {
         if (current->kind == NODE_MEMBER_EXPRESSION) {
             current = current->data.member.object;
         } else if (current->kind == NODE_INDEX_EXPRESSION) {
-            GrayType *left_type = codegen_type_of(codegen, current->data.index_expression.left);
+            GrayType *left_type = indexed_container_type(codegen, current);
             if (left_type && (left_type->kind == TYPE_KIND_ARRAY || left_type->kind == TYPE_KIND_MAP)) return true;
             current = current->data.index_expression.left;
         } else {
@@ -12152,7 +12164,7 @@ static void emit_enclosing_iteration_checks(CodeGen *codegen, AstNode *node, Ast
             current = current->data.member.object;
         } else if (current->kind == NODE_INDEX_EXPRESSION) {
             AstNode *container = current->data.index_expression.left;
-            GrayType *container_type = codegen_type_of(codegen, container);
+            GrayType *container_type = codegen_effective_type(codegen, codegen_type_of(codegen, container));
             if (!container_type || (container_type->kind != TYPE_KIND_ARRAY && container_type->kind != TYPE_KIND_MAP)) return;
             if (container->kind != NODE_LABEL && container->kind != NODE_MEMBER_EXPRESSION &&
                 container->kind != NODE_INDEX_EXPRESSION) return;
@@ -12480,7 +12492,7 @@ static int hoist_assign_target_indexes(CodeGen *codegen, AstNode *target, AstNod
         if (current->kind == NODE_MEMBER_EXPRESSION) {
             current = current->data.member.object;
         } else if (current->kind == NODE_INDEX_EXPRESSION) {
-            GrayType *left_type = codegen_type_of(codegen, current->data.index_expression.left);
+            GrayType *left_type = indexed_container_type(codegen, current);
             AstNode *index = current->data.index_expression.index;
             if (left_type && left_type->kind == TYPE_KIND_ARRAY && index->kind != NODE_INTEGER_LITERAL)
                 indexed[count++] = current;
@@ -12496,7 +12508,7 @@ static int hoist_assign_target_indexes(CodeGen *codegen, AstNode *target, AstNod
         int temporary_id = codegen_next_id(codegen);
         char *name = xmalloc(VARIABLE_NAME_BUFFER_SIZE);
         snprintf(name, VARIABLE_NAME_BUFFER_SIZE, "_gray_ix%d", temporary_id);
-        GrayType *indexed_type = codegen_type_of(codegen, indexed[i]->data.index_expression.left);
+        GrayType *indexed_type = indexed_container_type(codegen, indexed[i]);
         bool is_map_key = indexed_type && indexed_type->kind == TYPE_KIND_MAP;
         emit(codegen, is_scoped ? "{ " : "");
         emit(codegen, is_map_key ? "__auto_type " : "int64_t ");
@@ -12555,7 +12567,7 @@ static void emit_assign_statement(CodeGen *codegen, AstNode *node) {
         if (replaced_type && replaced_type->kind == TYPE_KIND_STRUCT && replaced_type->name) {
             AstNode *target = node->data.assign.target;
             GrayType *container_type = target->kind == NODE_INDEX_EXPRESSION
-                ? codegen_type_of(codegen, target->data.index_expression.left) : NULL;
+                ? indexed_container_type(codegen, target) : NULL;
             /* A key not yet in the map has no old value, so nothing to check. */
             bool is_map_slot = container_type && container_type->kind == TYPE_KIND_MAP && container_type->key_type;
             if (is_map_slot) {
@@ -12741,7 +12753,7 @@ static void emit_assign_statement(CodeGen *codegen, AstNode *node) {
     /* Index assignment: arr[i] = v, m[key] = v */
     if (node->data.assign.target->kind == NODE_INDEX_EXPRESSION) {
         AstNode *left = node->data.assign.target->data.index_expression.left;
-        GrayType *left_type = codegen_type_of(codegen, left);
+        GrayType *left_type = indexed_container_type(codegen, node->data.assign.target);
         if (left_type && left_type->kind == TYPE_KIND_ARRAY) {
             emit_enclosing_iteration_checks(codegen, node, left);
             emit_array_index_assign(codegen, node, left, left_type);

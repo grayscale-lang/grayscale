@@ -14047,6 +14047,8 @@ static GrayType *resolve_expression_inner(TypeChecker *checker, AstNode *node) {
                 NODE_ERROR_FORMATTED(checker, node, "E3003", "string", type_name(index_type));
             }
             result = &TYPE_CHAR;
+        } else if (left->kind == TYPE_KIND_UNKNOWN && left->name && left->name[0] == '?') {
+            result = type_from_name(arena_format(checker->arena, "?element:%s", left->name));
         } else if (left->kind != TYPE_KIND_UNKNOWN) {
             NODE_ERROR_FORMATTED(checker, node, "E3008", type_display_name(checker, left));
         }
@@ -16874,7 +16876,9 @@ static void check_assign_statement(TypeChecker *checker, AstNode *node) {
                 }
                 bool unresolved = !value_type || value_type->kind == TYPE_KIND_UNKNOWN;
                 AstNode *initializer = node->data.assign.value;
-                if (unresolved && initializer->kind != NODE_CALL_EXPRESSION && initializer->kind != NODE_MEMBER_EXPRESSION)
+                bool generic_index = initializer->kind == NODE_INDEX_EXPRESSION && value_type &&
+                    type_name_has_unbound_generic(value_type->name);
+                if (unresolved && !generic_index && initializer->kind != NODE_CALL_EXPRESSION && initializer->kind != NODE_MEMBER_EXPRESSION)
                     return;
                 scope_define(checker->current_scope, name, value_type ? value_type : &TYPE_UNKNOWN, true);
                 Symbol *new_symbol = scope_lookup_local(checker->current_scope, name);
