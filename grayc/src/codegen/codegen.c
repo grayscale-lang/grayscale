@@ -7317,7 +7317,7 @@ static bool emit_mem_call(CodeGen *codegen, AstNode *node, const char *function_
 static bool emit_math_call(CodeGen *codegen, AstNode *node, const char *function_name) {
     if ((strcmp(function_name, "abs") == 0 || strcmp(function_name, "neg") == 0) && node->data.call.argument_count == 1) {
         AstNode *argument = node->data.call.arguments[0];
-        GrayType *argument_type = codegen_type_of(codegen, argument);
+        GrayType *argument_type = codegen_effective_type(codegen, codegen_type_of(codegen, argument));
         if (argument_type && argument_type->name && is_wide_integer_type_name(argument_type->name)) {
             /* An unsigned wide value is its own absolute value. */
             if (argument_type->kind == TYPE_KIND_UNSIGNED_INTEGER) {
@@ -7362,7 +7362,7 @@ static bool emit_math_call(CodeGen *codegen, AstNode *node, const char *function
         /* The result is the call's type T. The helpers work at 64 bits, so
          * when an argument is not already T (a literal, or a wider value)
          * the result is range-checked back into T. */
-        GrayType *result_type = codegen_type_of(codegen, node);
+        GrayType *result_type = codegen_effective_type(codegen, codegen_type_of(codegen, node));
         if (result_type && is_wide_integer_type_name(result_type->name)) {
             /* A wide integer: every argument is already T, compared with
              * T's own less-than. */
@@ -7395,7 +7395,7 @@ static bool emit_math_call(CodeGen *codegen, AstNode *node, const char *function
         if (result_type && result_type->name &&
             integer_type_name_bounds(result_type->name, &minimum_text, &maximum_text, &is_unsigned)) {
             for (int i = 0; i < node->data.call.argument_count; i++) {
-                GrayType *argument_type = codegen_type_of(codegen, node->data.call.arguments[i]);
+                GrayType *argument_type = codegen_effective_type(codegen, codegen_type_of(codegen, node->data.call.arguments[i]));
                 if (!argument_type || !argument_type->name || strcmp(argument_type->name, result_type->name) != 0)
                     needs_check = true;
             }

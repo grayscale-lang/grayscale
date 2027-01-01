@@ -3697,13 +3697,7 @@ fn gen_math_call(generator ^CodeGen, node ^ast.AstNode, function_name string) ->
         return "gray_math_abs_${math_suffix(expr_type(generator, arguments[0]))}(${gen_expr(generator, arguments[0])})"
     }
     if function_name == "min" || function_name == "max" || function_name == "clamp" {
-        // the result has the type of the operands: a float anywhere makes it a float
-        mut result_type = expr_type(generator, arguments[0])
-        for_each argument in arguments {
-            if is_float_name(expr_type(generator, argument)) { result_type = "f64" }
-        }
-        // the typechecker's common type, which a wide operand anywhere decides
-        if !is_float_name(result_type) && is_wide_name(expr_type(generator, node)) { result_type = expr_type(generator, node) }
+        result_type = expr_type(generator, node)
         if is_wide_name(result_type) {
             // a wide operand compares with the wide helpers
             prefix = wide_prefix(result_type)

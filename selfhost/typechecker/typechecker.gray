@@ -5590,6 +5590,7 @@ fn check_stdlib_arguments(checker ^TypeChecker, node ^ast.AstNode, signature ^st
     // default when every one is a literal. nil when two of them have no common
     // type.
     mut common_type ^types.GrayType = nil
+    mut generic_operand ^types.GrayType = nil
     mut has_common_arguments = false
     mut is_common_conflict = false
     mut any_decimal = false
@@ -5604,6 +5605,7 @@ fn check_stdlib_arguments(checker ^TypeChecker, node ^ast.AstNode, signature ^st
             any_decimal = any_decimal || operand_type^.is_decimal
             continue
         }
+        if operand_type^.kind == types.TypeKind.UNKNOWN && strings.starts_with(operand_type^.name, "?") { generic_operand = operand_type }
         if !types.type_kind_is_number(operand_type^.kind) { continue }
         if common_type == nil {
             common_type = operand_type
@@ -5617,7 +5619,9 @@ fn check_stdlib_arguments(checker ^TypeChecker, node ^ast.AstNode, signature ^st
         common_type = combined
     }
     if has_common_arguments && !is_common_conflict && common_type == nil {
-        if any_decimal { common_type = checker^.pool^.type_f64 } otherwise { common_type = checker^.pool^.type_i64 }
+        if generic_operand != nil { common_type = generic_operand }
+        or any_decimal { common_type = checker^.pool^.type_f64 }
+        otherwise { common_type = checker^.pool^.type_i64 }
     }
     checker^.last_common_number_type = nil
     if has_common_arguments && !is_common_conflict { checker^.last_common_number_type = common_type }
@@ -6373,7 +6377,7 @@ fn resolve_stdlib_call(checker ^TypeChecker, node ^ast.AstNode, signature ^stdli
     if ret == `$common` {
         // math.min / max / clamp: the type of the operands; a literal takes the other operands' type
         if len(arg_types) == 0 { return checker^.pool^.type_unknown }
-        if checker^.last_common_number_type != nil && types.type_kind_is_number(checker^.last_common_number_type^.kind) && checker^.last_common_number_type^.kind != types.TypeKind.LITERAL { return checker^.last_common_number_type }
+        if checker^.last_common_number_type != nil { return checker^.last_common_number_type }
         mut common_type = arg_types[0]
         for i in range(0, len(arg_types)) {
             argument_node = node^.call^.args[i]
