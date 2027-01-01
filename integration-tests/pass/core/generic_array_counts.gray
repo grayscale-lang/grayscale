@@ -1,0 +1,42 @@
+import @arrays
+
+fn frequencies(T generic, a [T], expected string) -> bool {
+    mut inferred = arrays.counts(a)
+    mut annotated map[T:i64] = arrays.counts(a)
+    println(arrays.counts(a))
+    println(inferred)
+    return type_of(arrays.counts(a)) == expected && type_of(inferred) == expected &&
+        type_of(annotated) == expected && len(arrays.counts(a)) == 2 &&
+        arrays.counts(a)[a[0]] == 2 && inferred[a[2]] == 1
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut numbers [i64] = {1, 1, 2}
+    mut values [f64] = {1.25, 1.25, 2.5}
+    mut names [string] = {"a", "a", "b"}
+
+    if frequencies(i64, numbers, "map[i64:i64]") {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if frequencies(f64, values, "map[f64:i64]") {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if frequencies(string, names, "map[string:i64]") {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}
