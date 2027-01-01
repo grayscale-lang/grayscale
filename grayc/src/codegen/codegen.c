@@ -666,6 +666,11 @@ static const char *multi_return_base_name(const char *function_name);
 static const char *multi_return_name(AstNode *function_node);
 static const char *codegen_effective_type_string(CodeGen *codegen, const char *type_name) {
     if (!type_name || !codegen || codegen->generics.count == 0) return type_name;
+    bool map_key = strncmp(type_name, "?map_key:", 9) == 0;
+    if (map_key || strncmp(type_name, "?map_value:", 11) == 0) {
+        GrayType *map = type_from_name(codegen_effective_type_string(codegen, type_name + (map_key ? 9 : 11)));
+        if (map && map->kind == TYPE_KIND_MAP) return map_key ? map->key_type : map->value_type;
+    }
     char *substituted = generic_bindings_substitute(&codegen->generics, type_name);
     if (strcmp(substituted, type_name) == 0) {
         free(substituted);
@@ -7589,6 +7594,8 @@ static void emit_mutable_call_argument(CodeGen *codegen, AstNode *argument, bool
 /* --- @maps module --- */
 
 static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function_name) {
+    GrayType *map_type = node->data.call.argument_count > 0
+        ? codegen_effective_type(codegen, codegen_type_of(codegen, node->data.call.arguments[0])) : NULL;
     if (strcmp(function_name, "get_keys") == 0 && node->data.call.argument_count == 1) {
         emit(codegen, "gray_maps_get_keys(gray_default_arena, ");
         emit_address_of(codegen, node->data.call.arguments[0]);
@@ -7596,9 +7603,8 @@ static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function
         return true;
     }
     if (strcmp(function_name, "get_values") == 0 && node->data.call.argument_count == 1) {
-        GrayType *map_value_type = codegen_type_of(codegen, node->data.call.arguments[0]);
-        bool should_copy_map_value = map_value_type && map_value_type->kind == TYPE_KIND_MAP && map_value_type->value_type &&
-            type_shares_storage(codegen, map_value_type->value_type);
+        bool should_copy_map_value = map_type && map_type->kind == TYPE_KIND_MAP && map_type->value_type &&
+            type_shares_storage(codegen, map_type->value_type);
         int unique_id = codegen_next_id(codegen);
         if (should_copy_map_value) emit_formatted(codegen, "({ GrayArray _gv%d = ", unique_id);
         emit(codegen, "gray_maps_get_values(gray_default_arena, ");
@@ -7608,7 +7614,7 @@ static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function
             /* The values are composites: copy them out of the map's slots. */
             char source_variable[SHORT_VARIABLE_BUFFER_SIZE];
             snprintf(source_variable, sizeof(source_variable), "_gv%d", unique_id);
-            const char *full_type_name = arena_format(codegen->modules->arena, "[%s]", map_value_type->value_type);
+            const char *full_type_name = arena_format(codegen->modules->arena, "[%s]", map_type->value_type);
             emit(codegen, "; ");
             emit_value_deep_copy(codegen, full_type_name, source_variable);
             emit(codegen, "; })");
@@ -7623,7 +7629,6 @@ static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function
          * happens to have; otherwise the hash/memcmp compares the wrong
          * number of bytes. */
         const char *c_key_type = "int64_t";
-        GrayType *map_type = codegen_type_of(codegen, node->data.call.arguments[0]);
         if (map_type && map_type->kind == TYPE_KIND_MAP && map_type->key_type)
             c_key_type = gray_map_element_c_type(codegen, map_type->key_type);
         emit_formatted(codegen, "({ %s _k = ", c_key_type);
@@ -7648,9 +7653,8 @@ static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function
         return true;
     }
     if (strcmp(function_name, "merge") == 0 && node->data.call.argument_count == 2) {
-        GrayType *merge_type = codegen_type_of(codegen, node->data.call.arguments[0]);
-        bool should_copy_merged = merge_type && merge_type->kind == TYPE_KIND_MAP && merge_type->value_type &&
-            type_shares_storage(codegen, merge_type->value_type);
+        bool should_copy_merged = map_type && map_type->kind == TYPE_KIND_MAP && map_type->value_type &&
+            type_shares_storage(codegen, map_type->value_type);
         int unique_id = codegen_next_id(codegen);
         if (should_copy_merged) emit_formatted(codegen, "({ GrayMap _mg%d = ", unique_id);
         emit(codegen, "gray_maps_merge(gray_default_arena, ");
@@ -7663,13 +7667,12 @@ static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function
             char source_variable[SHORT_VARIABLE_BUFFER_SIZE];
             snprintf(source_variable, sizeof(source_variable), "_mg%d", unique_id);
             emit(codegen, "; ");
-            emit_value_deep_copy(codegen, type_name(merge_type), source_variable);
+            emit_value_deep_copy(codegen, type_name(map_type), source_variable);
             emit(codegen, "; })");
         }
         return true;
     }
     if (strcmp(function_name, "is_equal") == 0 && node->data.call.argument_count == 2) {
-        GrayType *map_type = codegen_type_of(codegen, node->data.call.arguments[0]);
         bool has_string_keys = map_type && map_type->key_type && strcmp(map_type->key_type, "string") == 0;
         bool has_string_values = map_type && map_type->value_type && strcmp(map_type->value_type, "string") == 0;
         emit(codegen, "gray_maps_is_equal(");
@@ -7681,7 +7684,6 @@ static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function
     }
     if (strcmp(function_name, "contains_value") == 0 && node->data.call.argument_count == 2) {
         /* Determine value type from map to ensure correct size */
-        GrayType *map_type = codegen_type_of(codegen, node->data.call.arguments[0]);
         const char *c_value_type = "int64_t";
         const char *wide_integer_value = NULL;
         if (map_type && map_type->value_type) {
@@ -7703,10 +7705,9 @@ static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function
         emit(codegen, ")");
         return true;
     }
-    GrayType *keyed_map_type = node->data.call.argument_count > 0 ? codegen_type_of(codegen, node->data.call.arguments[0]) : NULL;
-    bool is_keyed_map = keyed_map_type && keyed_map_type->kind == TYPE_KIND_MAP;
-    const char *keyed_key_type = (is_keyed_map && keyed_map_type->key_type) ? keyed_map_type->key_type : "i64";
-    const char *keyed_value_type = (is_keyed_map && keyed_map_type->value_type) ? keyed_map_type->value_type : "i64";
+    bool is_keyed_map = map_type && map_type->kind == TYPE_KIND_MAP;
+    const char *keyed_key_type = (is_keyed_map && map_type->key_type) ? map_type->key_type : "i64";
+    const char *keyed_value_type = (is_keyed_map && map_type->value_type) ? map_type->value_type : "i64";
     const char *keyed_c_key = gray_map_element_c_type(codegen, keyed_key_type);
     const char *keyed_c_value = gray_map_element_c_type(codegen, keyed_value_type);
     if (strcmp(function_name, "get_or_insert") == 0 && node->data.call.argument_count == 3) {

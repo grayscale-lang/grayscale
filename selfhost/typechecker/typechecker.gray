@@ -9207,7 +9207,14 @@ fn record_stdlib_return_slots(checker ^TypeChecker, symbol ^scope.Symbol, value 
             map_type = resolve_expression(checker, value^.call^.args[0])
             slot_name = map_type^.value_type
             if function_name == "find_key" { slot_name = map_type^.key_type }
-            if slot_name != "" { slot_type = checker_type_from_name(checker, slot_name) }
+            if slot_name != "" {
+                slot_type = checker_type_from_name(checker, slot_name)
+            } or map_type^.kind == types.TypeKind.UNKNOWN && strings.starts_with(map_type^.name, "?") {
+                // Keep the slot tied to its map parameter until specialization.
+                mut slot = "value"
+                if function_name == "find_key" { slot = "key" }
+                slot_type = types.type_from_name(checker^.pool, "?map_${slot}:${map_type^.name}")
+            }
         }
         arrays.append(symbol^.ret_types, slot_type)
         arrays.append(symbol^.ret_types, checker^.pool^.type_bool)

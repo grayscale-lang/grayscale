@@ -1,0 +1,44 @@
+import @maps
+
+alias Scores = map[i64:f64]
+alias Ranks = map[f64:i64]
+
+fn check(M generic, K generic, V generic, &items M, key K, value V) -> bool {
+    if !maps.contains_key(items, key) || !maps.contains_value(items, value) {
+        return false
+    }
+    mut k, found = maps.find_key(items, value)
+    mut v, ok = maps.get_and_remove(items, key)
+    return found && ok && type_of(k) == type_of(key) && type_of(v) == type_of(value) &&
+        k == key && v == value && !maps.contains_key(items, key)
+}
+
+fn remove(T generic, &items T) {
+    maps.remove_key(items, 1.25)
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut scores Scores = {1: 1.25}
+    mut ranks Ranks = {1.25: 7, 2.5: 8}
+
+    if check(Scores, i64, f64, scores, 1, 1.25) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    remove(Ranks, ranks)
+    if len(ranks) == 1 && check(Ranks, f64, i64, ranks, 2.5, 8) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

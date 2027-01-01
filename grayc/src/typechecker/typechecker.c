@@ -5288,6 +5288,11 @@ static bool apply_stdlib_call_returns(TypeChecker *checker, const char *temporar
             GrayType *map_type = resolve_expression(checker, call->data.call.arguments[0]);
             const char *slot_name = map_type ? (strcmp(function_name, "find_key") == 0 ? map_type->key_type : map_type->value_type) : NULL;
             if (slot_name) slot_type = typechecker_type_from_name(checker, slot_name);
+            else if (map_type && map_type->kind == TYPE_KIND_UNKNOWN && map_type->name && map_type->name[0] == '?') {
+                /* Keep the slot tied to its map parameter until specialization. */
+                const char *slot = strcmp(function_name, "find_key") == 0 ? "key" : "value";
+                slot_type = type_from_name(arena_format(checker->arena, "?map_%s:%s", slot, map_type->name));
+            }
         }
         GrayType **return_types = xmalloc(sizeof(GrayType *) * 2);
         return_types[0] = slot_type;
