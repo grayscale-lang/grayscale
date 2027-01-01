@@ -15193,7 +15193,7 @@ static void emit_statement(CodeGen *codegen, AstNode *node) {
     case NODE_WHEN_STATEMENT: {
         /* Emit as if-else chain for now (switch requires constant values) */
         AstNode *value = node->data.when_statement.value;
-        GrayType *when_value_type = codegen_type_of(codegen, value);
+        GrayType *when_value_type = codegen_effective_type(codegen, codegen_type_of(codegen, value));
         bool when_is_string = (when_value_type && when_value_type->kind == TYPE_KIND_STRING);
         bool when_is_tagged = false;
         const char *when_tagged_enum_name = NULL;
