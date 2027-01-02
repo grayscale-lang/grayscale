@@ -8618,23 +8618,8 @@ static bool emit_random_call(CodeGen *codegen, AstNode *node, const char *functi
         return true;
     }
     if (strcmp(function_name, "choice") == 0) {
-        /* Determine element C type from the array's type info */
-        const char *c_element_type = "int64_t";
-        GrayType *array_type = codegen_type_of(codegen, node->data.call.arguments[0]);
-        if (array_type && array_type->kind == TYPE_KIND_ARRAY && array_type->element_type) {
-            GrayType *element_type = type_from_name(array_type->element_type);
-            if (element_type->kind == TYPE_KIND_BOOL) c_element_type = "bool";
-            else if (element_type->kind == TYPE_KIND_STRING) c_element_type = "GrayString";
-            else if (element_type->kind == TYPE_KIND_CHAR) c_element_type = "int32_t";
-            else if ((element_type->kind == TYPE_KIND_SIGNED_INTEGER || element_type->kind == TYPE_KIND_UNSIGNED_INTEGER || element_type->kind == TYPE_KIND_FLOATING_POINT) &&
-                     !is_wide_integer_type_name(array_type->element_type))
-                c_element_type = gray_type_to_c_codegen(codegen, array_type->element_type);
-            else if (element_type->kind == TYPE_KIND_STRUCT) c_element_type = gray_type_to_c_codegen(codegen, array_type->element_type);
-            else if (element_type->kind == TYPE_KIND_ENUM) {
-                c_element_type = codegen_enum_is_string(codegen, array_type->element_type)
-                    ? "GrayString" : gray_type_to_c_codegen(codegen, array_type->element_type);
-            }
-        }
+        GrayType *array_type = codegen_effective_type(codegen, codegen_type_of(codegen, node->data.call.arguments[0]));
+        const char *c_element_type = array_element_c_type(codegen, array_type ? array_type->element_type : NULL);
         if (expression_is_assignable(node->data.call.arguments[0])) {
             emit(codegen, "({ int32_t _ri = gray_random_choice_index(");
             emit_expression(codegen, node->data.call.arguments[0]);

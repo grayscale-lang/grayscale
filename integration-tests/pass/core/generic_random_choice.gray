@@ -1,0 +1,31 @@
+import @random
+
+alias Values = [f64]
+
+fn pick(T generic, a [T]) -> T {
+    return random.choice(a)
+}
+
+fn whole(T generic, a T) -> f64 {
+    return random.choice(a)
+}
+
+fn concrete(a Values) -> f64 {
+    return random.choice(a)
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut a Values = {2.75}
+    mut words [string] = {"only"}
+    mut numbers [i64] = {4294967297}
+    mut expected = concrete(a)
+    if expected == 2.75 { passed += 1 } otherwise { failed += 1 }
+    if pick(f64, a) == expected { passed += 1 } otherwise { failed += 1 }
+    if whole(Values, a) == expected { passed += 1 } otherwise { failed += 1 }
+    if pick(string, words) == "only" { passed += 1 } otherwise { failed += 1 }
+    if pick(i64, numbers) == 4294967297 { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}
