@@ -6449,6 +6449,11 @@ fn e9004(checker ^TypeChecker, callback ^ast.AstNode, function_name string, mess
     add_diagnostic(checker, "E9004", error_registry.registry_message_formatted("E9004", {function_name, message}), callback^.tok.file, callback^.tok.line, callback^.tok.col)
 }
 
+// Compare dependent callback slots only when both types are bound.
+fn callback_types_differ(left string, right string) -> bool {
+    return left != right && !strings.contains(left, "?") && !strings.contains(right, "?")
+}
+
 // The callback of map, filter, reduce, any, all, find, find_index
 // and sort_by must be a function reference whose signature fits the array.
 fn check_arrays_callback(checker ^TypeChecker, node ^ast.AstNode, function_name string) {
@@ -6496,9 +6501,9 @@ fn check_arrays_callback(checker ^TypeChecker, node ^ast.AstNode, function_name 
             e9004(checker, callback, function_name, "map callback must return a value")
         } or return_count > 1 {
             e9004(checker, callback, function_name, "map callback must return a single value")
-        } or element_name != "" && shape.parameter_names[0] != element_name {
+        } or element_name != "" && callback_types_differ(shape.parameter_names[0], element_name) {
             e9004(checker, callback, function_name, "map callback takes '${shape.parameter_names[0]}' but array element type is '${element_name}'")
-        } or element_name != "" && shape.return_names[0] != element_name {
+        } or element_name != "" && callback_types_differ(shape.return_names[0], element_name) {
             e9004(checker, callback, function_name, "map callback must return the same type as the array element type (${element_name}), got '${shape.return_names[0]}'")
         }
     } or function_name == "filter" || function_name == "any" || function_name == "all" || function_name == "find" || function_name == "find_index" {
@@ -6506,7 +6511,7 @@ fn check_arrays_callback(checker ^TypeChecker, node ^ast.AstNode, function_name 
             e9004(checker, callback, function_name, "${function_name} callback must take 1 parameter, got ${parameter_count}")
         } or return_count < 1 || shape.return_names[0] != "bool" {
             e9004(checker, callback, function_name, "${function_name} callback must return bool")
-        } or element_name != "" && shape.parameter_names[0] != element_name {
+        } or element_name != "" && callback_types_differ(shape.parameter_names[0], element_name) {
             e9004(checker, callback, function_name, "${function_name} callback takes '${shape.parameter_names[0]}' but array element type is '${element_name}'")
         }
     } or function_name == "sort_by" {
@@ -6514,7 +6519,7 @@ fn check_arrays_callback(checker ^TypeChecker, node ^ast.AstNode, function_name 
             e9004(checker, callback, function_name, "sort_by callback must take 2 parameters, got ${parameter_count}")
         } or return_count < 1 || shape.return_names[0] != "bool" {
             e9004(checker, callback, function_name, "sort_by callback must return bool")
-        } or element_name != "" && (shape.parameter_names[0] != element_name || shape.parameter_names[1] != element_name) {
+        } or element_name != "" && (callback_types_differ(shape.parameter_names[0], element_name) || callback_types_differ(shape.parameter_names[1], element_name)) {
             e9004(checker, callback, function_name, "sort_by callback must take two '${element_name}' parameters to match the array element type")
         }
     } otherwise {
@@ -6523,7 +6528,7 @@ fn check_arrays_callback(checker ^TypeChecker, node ^ast.AstNode, function_name 
             e9004(checker, callback, function_name, "reduce callback must take 2 parameters, got ${parameter_count}")
         } or return_count < 1 {
             e9004(checker, callback, function_name, "reduce callback must return a value")
-        } or element_name != "" && shape.parameter_names[1] != element_name {
+        } or element_name != "" && callback_types_differ(shape.parameter_names[1], element_name) {
             e9004(checker, callback, function_name, "reduce callback's element parameter takes '${shape.parameter_names[1]}' but array element type is '${element_name}'")
         } or len(arguments) > 1 {
             initializer = arguments[1]
@@ -6535,7 +6540,7 @@ fn check_arrays_callback(checker ^TypeChecker, node ^ast.AstNode, function_name 
             // A bare literal always types as plain i64/f64, so one of the right numeric
             // family is coercible to any return type in that family
             is_loose_literal_valid = (initializer^.kind == ast.NodeKind.INT_VALUE && (return_kind == types.TypeKind.INT || return_kind == types.TypeKind.UINT)) || (initializer^.kind == ast.NodeKind.FLOAT_VALUE && return_kind == types.TypeKind.FLOAT)
-            if shape.return_names[0] != initializer_name && !is_loose_literal_valid {
+            if callback_types_differ(shape.return_names[0], initializer_name) && !is_loose_literal_valid {
                 e9004(checker, callback, function_name, "reduce callback must return the same type as the accumulator (${initializer_name})")
             }
         }

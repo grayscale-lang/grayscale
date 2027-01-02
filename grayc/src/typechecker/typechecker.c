@@ -7914,6 +7914,12 @@ static GrayType *resolve_maps_call(TypeChecker *checker, AstNode *node, const ch
     return result;
 }
 
+/* Compare dependent callback slots only when both types are bound. */
+static bool callback_types_differ(const char *left, const char *right) {
+    return !type_name_has_unbound_generic(left) && !type_name_has_unbound_generic(right) &&
+        strcmp(left, right) != 0;
+}
+
 /* arrays module calls whose return type depends on the arguments, plus
  * callback checks for map/filter/reduce and friends. Returns `result` (the
  * table-driven type) unless the arguments refine it. */
@@ -8138,8 +8144,8 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
                 {
                     if (callback_function_signature) {
                         AstNode *array_argument = node->data.call.arguments[0];
-                        GrayType *array_type = type_table_get(checker->type_table, array_argument);
-                        if (!array_type) array_type = resolve_expression(checker, array_argument);
+                        /* The type table retains the unbound pass during specialization. */
+                        GrayType *array_type = resolve_expression(checker, array_argument);
                         const char *element_type_name = (array_type && array_type->element_type) ? array_type->element_type : NULL;
 
                         if (strcmp(member_function_name, "map") == 0) {
@@ -8155,14 +8161,14 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
                                 NODE_ERROR_FORMATTED(checker, callback_argument, "E9004",
                                     member_function_name, "map callback must return a single value");
                             } else if (element_type_name && callback_function_signature->parameter_types[0] &&
-                                       strcmp(type_name(callback_function_signature->parameter_types[0]), element_type_name) != 0) {
+                                       callback_types_differ(type_name(callback_function_signature->parameter_types[0]), element_type_name)) {
                                 char *message = typechecker_format(checker,
                                     "map callback takes '%s' but array element type is '%s'",
                                     type_name(callback_function_signature->parameter_types[0]), element_type_name);
                                 NODE_ERROR_FORMATTED(checker, callback_argument, "E9004", member_function_name, message);
                             } else if (element_type_name && callback_function_signature->return_count >= 1 &&
                                        callback_function_signature->return_types[0] &&
-                                       strcmp(type_name(callback_function_signature->return_types[0]), element_type_name) != 0) {
+                                       callback_types_differ(type_name(callback_function_signature->return_types[0]), element_type_name)) {
                                 char *message = typechecker_format(checker,
                                     "map callback must return the same type as the array element type (%s), got '%s'",
                                     element_type_name, type_name(callback_function_signature->return_types[0]));
@@ -8184,7 +8190,7 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
                                     "%s callback must return bool", member_function_name);
                                 NODE_ERROR_FORMATTED(checker, callback_argument, "E9004", member_function_name, message);
                             } else if (element_type_name && callback_function_signature->parameter_types[0] &&
-                                       strcmp(type_name(callback_function_signature->parameter_types[0]), element_type_name) != 0) {
+                                       callback_types_differ(type_name(callback_function_signature->parameter_types[0]), element_type_name)) {
                                 char *message = typechecker_format(checker,
                                     "%s callback takes '%s' but array element type is '%s'",
                                     member_function_name, type_name(callback_function_signature->parameter_types[0]), element_type_name);
@@ -8202,9 +8208,9 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
                                     member_function_name, "sort_by callback must return bool");
                             } else if (element_type_name &&
                                        ((callback_function_signature->parameter_types[0] &&
-                                         strcmp(type_name(callback_function_signature->parameter_types[0]), element_type_name) != 0) ||
+                                         callback_types_differ(type_name(callback_function_signature->parameter_types[0]), element_type_name)) ||
                                         (callback_function_signature->parameter_types[1] &&
-                                         strcmp(type_name(callback_function_signature->parameter_types[1]), element_type_name) != 0))) {
+                                         callback_types_differ(type_name(callback_function_signature->parameter_types[1]), element_type_name)))) {
                                 char *message = typechecker_format(checker,
                                     "sort_by callback must take two '%s' parameters to match the array element type",
                                     element_type_name);
@@ -8220,7 +8226,7 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
                                 NODE_ERROR_FORMATTED(checker, callback_argument, "E9004",
                                     member_function_name, "reduce callback must return a value");
                             } else if (element_type_name && callback_function_signature->parameter_types[1] &&
-                                       strcmp(type_name(callback_function_signature->parameter_types[1]), element_type_name) != 0) {
+                                       callback_types_differ(type_name(callback_function_signature->parameter_types[1]), element_type_name)) {
                                 char *message = typechecker_format(checker,
                                     "reduce callback's element parameter takes '%s' but array element type is '%s'",
                                     type_name(callback_function_signature->parameter_types[1]), element_type_name);
@@ -8228,8 +8234,7 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
                             } else if (callback_function_signature->return_count >= 1 && callback_function_signature->return_types[0] &&
                                        node->data.call.argument_count > 1) {
                                 AstNode *initializer_argument = node->data.call.arguments[1];
-                                GrayType *initializer_type = type_table_get(checker->type_table, initializer_argument);
-                                if (!initializer_type) initializer_type = resolve_expression(checker, initializer_argument);
+                                GrayType *initializer_type = resolve_expression(checker, initializer_argument);
                                 if (initializer_type) {
                                     const char *initializer_type_name = type_name(initializer_type);
                                     const char *return_type_name = type_name(callback_function_signature->return_types[0]);
@@ -8248,7 +8253,7 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
                                         (initializer_argument->kind == NODE_INTEGER_LITERAL &&
                                          (return_kind == TYPE_KIND_SIGNED_INTEGER || return_kind == TYPE_KIND_UNSIGNED_INTEGER)) ||
                                         (initializer_argument->kind == NODE_FLOATING_POINT_LITERAL && return_kind == TYPE_KIND_FLOATING_POINT);
-                                    if (initializer_type_name && return_type_name && strcmp(return_type_name, initializer_type_name) != 0 &&
+                                    if (initializer_type_name && return_type_name && callback_types_differ(return_type_name, initializer_type_name) &&
                                         !is_loose_literal_valid) {
                                         char *message = typechecker_format(checker,
                                             "reduce callback must return the same type as the accumulator (%s)",

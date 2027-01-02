@@ -1,0 +1,16 @@
+// expect-error: E9004
+// expect-error: E3058
+import @arrays
+
+fn positive(x f64) -> bool { return x > 0.0 }
+
+fn check(T generic, values [T], pred func(f64) -> bool) {
+    println(arrays.any(values, pred))
+}
+
+fn main() {
+    mut xs [f64] = {1.5}
+    mut ys [i64] = {1}
+    check(f64, xs, ()positive)
+    check(i64, ys, ()positive)
+}

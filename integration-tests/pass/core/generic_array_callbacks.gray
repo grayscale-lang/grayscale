@@ -1,0 +1,45 @@
+import @arrays
+
+fn positive(x f64) -> bool { return x > 0.0 }
+fn twice(x f64) -> f64 { return x * 2.0 }
+fn add(x f64, y f64) -> f64 { return x + y }
+fn less(x f64, y f64) -> bool { return x < y }
+fn add_int(x i64, y i64) -> i64 { return x + y }
+
+fn total(T generic, items [T], combine func(T, T) -> T) -> T {
+    return arrays.reduce(items, items[0], combine)
+}
+
+fn check(T generic, &items [T], pred func(f64) -> bool, transform func(T) -> T, cmp func(T, T) -> bool) -> bool {
+    selected = arrays.filter(items, pred)
+    mapped = arrays.map(items, transform)
+    mut value, found = arrays.find(items, pred)
+    if !found || value != items[0] || arrays.find_index(items, pred) != 0 { return false }
+    if !arrays.any(items, pred) || arrays.all(items, pred) { return false }
+    if len(selected) != 1 || selected[0] != value || mapped[0] != transform(value) { return false }
+    arrays.sort_by(items, cmp)
+    return items[1] == value
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut xs [f64] = {2.75, -1.25}
+    mut ints [i64] = {2, 3}
+    if total(f64, xs, ()add) == 4.25 && total(i64, ints, ()add_int) == 7 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if check(f64, xs, ()positive, ()twice, ()less) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}
