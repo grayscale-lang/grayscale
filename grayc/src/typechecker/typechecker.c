@@ -1351,7 +1351,6 @@ static unsigned long long return_expression_parameter_bits(TypeChecker *checker,
         unsigned long long result = return_expression_parameter_bits(checker, function_signature, initializer);
         node->data.label.following_initializer = false;
         return result;
-        return 0;
     }
     case NODE_MEMBER_EXPRESSION: {
         AstNode *operand = node->data.member.object;
@@ -3619,6 +3618,17 @@ static const char *fixed_array_element_spelling(ExpectedArgumentKind expected) {
     }
 }
 
+/* A parameter can stand for one element or a whole inner array. Check
+ * known dimensions now and the full spelling again at instantiation. */
+static bool stdlib_array_element_matches(const char *actual, const char *expected) {
+    if (strcmp(actual, expected) == 0) return true;
+    while (*actual == '[' && *expected == '[') {
+        actual++;
+        expected++;
+    }
+    return *actual == '?';
+}
+
 static bool argument_kind_matches(ExpectedArgumentKind expected, GrayType *actual) {
     if (!actual || actual->kind == TYPE_KIND_UNKNOWN) return true; /* can't validate */
     /* A distinct type is not its target: a primitive parameter takes only the plain type.
@@ -3665,7 +3675,7 @@ static bool argument_kind_matches(ExpectedArgumentKind expected, GrayType *actua
     case EXPECTED_ARGUMENT_STRING_GRID:
     case EXPECTED_ARGUMENT_STRING_MAP_ARRAY:
         return actual->kind == TYPE_KIND_ARRAY && actual->element_type &&
-               strcmp(actual->element_type, fixed_array_element_spelling(expected)) == 0;
+               stdlib_array_element_matches(actual->element_type, fixed_array_element_spelling(expected));
     case EXPECTED_ARGUMENT_U8_ARRAY: return actual->kind == TYPE_KIND_ARRAY && actual->element_type &&
                              strcmp(actual->element_type, "u8") == 0;
     /* The atomic operations read and write exactly 8 bytes as an int64. */
@@ -4047,7 +4057,7 @@ static const StdlibFunctionMetadata stdlib_function_metadata[] = {
     {"math", "cos",         1, 1, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_F64_NUMBER}}, "f64"},
     {"math", "cosh",        1, 1, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_F64_NUMBER}}, "f64"},
     {"math", "deg_to_rad",  1, 1, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_F64_NUMBER}}, "f64"},
-    {"math", "distance",    4, 4, false, FALLIBLE_TYPE_NONE, 4, {{0, EXPECTED_ARGUMENT_F64_NUMBER}, {1, EXPECTED_ARGUMENT_F64_NUMBER}, {2, EXPECTED_ARGUMENT_F64_NUMBER}, {3, EXPECTED_ARGUMENT_F64_NUMBER}}, "f64"},
+    {"math", "distance",    4, 4, false, FALLIBLE_TYPE_NONE, 4, {{0, EXPECTED_ARGUMENT_NUMBER}, {1, EXPECTED_ARGUMENT_NUMBER}, {2, EXPECTED_ARGUMENT_NUMBER}, {3, EXPECTED_ARGUMENT_NUMBER}}, "f64"},
     {"math", "exp",         1, 1, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_F64_NUMBER}}, "f64"},
     {"math", "exp2",        1, 1, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_F64_NUMBER}}, "f64"},
     {"math", "factorial",   1, 1, false, FALLIBLE_TYPE_NONE, 1, {{0, EXPECTED_ARGUMENT_I64}}, "i64"},
@@ -4346,23 +4356,42 @@ bool stdlib_has_function(const char *module_name, const char *function_name) {
     return false;
 }
 
+static bool is_literal_expression(AstNode *node);
+
+/* Keep all operands whose common width depends on the instantiation. */
+static GrayType *deferred_common_type(TypeChecker *checker, GrayType *left, GrayType *right) {
+    if (!left || strcmp(left->name, right->name) == 0) return right;
+    const char *a = left->name;
+    const char *b = right->name;
+    if (strncmp(a, "?common:", 8) == 0) a += 8;
+    if (strncmp(b, "?common:", 8) == 0) b += 8;
+    return type_from_name(arena_format(checker->arena, "?common:%s|%s", a, b));
+}
+
 /* The common number type of the EXPECTED_ARGUMENT_COMMON_NUMBER arguments of `node`: the
  * arguments' types combined as a binary operator combines its operands, or
  * a literal's default when every one is a literal. NULL when two of them
  * have no common type. */
 static GrayType *stdlib_common_number_type(TypeChecker *checker, const StdlibFunctionMetadata *metadata, AstNode *node) {
     GrayType *common = NULL;
+    GrayType *parameter = NULL;
+    bool has_typed_operand = false;
     bool any_decimal = false;
     for (int i = 0; i < metadata->argument_type_count; i++) {
         int argument_index = metadata->argument_types[i].index;
         if (metadata->argument_types[i].kind != EXPECTED_ARGUMENT_COMMON_NUMBER || argument_index >= node->data.call.argument_count) continue;
         GrayType *type = resolve_untyped(checker, node->data.call.arguments[argument_index]);
         if (type->kind == TYPE_KIND_LITERAL) { any_decimal = any_decimal || type->is_decimal; continue; }
+        if (type->kind == TYPE_KIND_UNKNOWN && type->name && type->name[0] == '?')
+            parameter = deferred_common_type(checker, parameter, type);
         if (!type_kind_is_number(type->kind)) continue;
+        if (!is_literal_expression(node->data.call.arguments[argument_index])) has_typed_operand = true;
         if (!common) { common = type; continue; }
         common = type_binary_result(TOKEN_PLUS, common, type);
         if (!common) return NULL;
     }
+    /* A cached literal default must not override a generic operand. */
+    if (parameter) return has_typed_operand ? deferred_common_type(checker, parameter, common) : parameter;
     if (!common) common = any_decimal ? &TYPE_F64 : &TYPE_I64;
     return common;
 }
@@ -4411,6 +4440,12 @@ static GrayType *map_value_type(TypeChecker *checker, GrayType *type) {
         ? typechecker_type_from_name(checker, type->value_type) : &TYPE_UNKNOWN;
 }
 
+static GrayType *stdlib_element_result(TypeChecker *checker, GrayType *array) {
+    if (array && array->kind == TYPE_KIND_UNKNOWN && array->name && array->name[0] == '?')
+        return type_from_name(arena_format(checker->arena, "?element:%s", array->name));
+    return array_element_type(checker, array);
+}
+
 /* The return type a registry entry gives the call `node`, deriving it from
  * the arguments where the entry says to (see StdlibFunctionMetadata.return_type). */
 static GrayType *resolve_return_type(TypeChecker *checker, const StdlibFunctionMetadata *metadata, AstNode *node) {
@@ -4418,14 +4453,23 @@ static GrayType *resolve_return_type(TypeChecker *checker, const StdlibFunctionM
     if (!return_type_name) return NULL;
     if (strcmp(return_type_name, "void") == 0) return &TYPE_VOID;
     if (strcmp(return_type_name, "$0") == 0) return stdlib_result_array_type(checker, metadata, node);
-    if (strcmp(return_type_name, "$elem0") == 0) return array_element_type(checker, stdlib_result_array_type(checker, metadata, node));
+    if (strcmp(return_type_name, "$elem0") == 0) {
+        return stdlib_element_result(checker, stdlib_result_array_type(checker, metadata, node));
+    }
     if (strcmp(return_type_name, "[$0]") == 0) {
         GrayType *first = stdlib_result_array_type(checker, metadata, node);
-        return first->kind == TYPE_KIND_UNKNOWN ? first : type_array(type_name(first));
+        if (first->kind == TYPE_KIND_UNKNOWN && (!first->name || first->name[0] != '?')) return first;
+        return type_array(type_name(first));
     }
     if (strcmp(return_type_name, "map[$elem0:i64]") == 0) {
-        GrayType *element = array_element_type(checker, stdlib_result_array_type(checker, metadata, node));
-        if (element->kind == TYPE_KIND_UNKNOWN) return element;
+        GrayType *array = stdlib_result_array_type(checker, metadata, node);
+        /* Keep the map shape while the whole array is a type parameter.
+         * Use '=' here because ':' separates the map key and value. */
+        if (array->kind == TYPE_KIND_UNKNOWN && array->name && array->name[0] == '?')
+            return type_from_name(typechecker_format(checker, "map[?element=%s:i64]", array->name));
+        GrayType *element = array_element_type(checker, array);
+        /* A named generic key still determines the map shape. */
+        if (element == &TYPE_UNKNOWN) return element;
         return type_from_name(typechecker_format(checker, "map[%s:i64]", type_name(element)));
     }
     if (strcmp(return_type_name, "$common") == 0) {
@@ -4575,8 +4619,6 @@ static bool argument_mismatches_first_argument_slot(TypeChecker *checker, Expect
           ((argument_type->kind == TYPE_KIND_MAP && !map_types_match(slot, argument_type)) ||
            argument_type->kind == TYPE_KIND_ARRAY)));
 }
-
-static bool is_literal_expression(AstNode *node);
 
 static void typechecker_check_stdlib_argument_types(TypeChecker *checker, const char *module_name,
     const char *function_name, AstNode *node)
@@ -5267,12 +5309,9 @@ static bool apply_stdlib_call_returns(TypeChecker *checker, const char *temporar
     /* arrays.find(arr [T], pred) -> (T, bool): the first slot is the array's
      * element type, derived from the call's first argument. */
     if (strcmp(module_name, "arrays") == 0 && strcmp(function_name, "find") == 0) {
-        GrayType *element_type = &TYPE_I64;
-        if (call && call->kind == NODE_CALL_EXPRESSION && call->data.call.argument_count > 0) {
-            GrayType *array_type = resolve_expression(checker, call->data.call.arguments[0]);
-            if (array_type && array_type->element_type)
-                element_type = type_from_name(array_type->element_type);
-        }
+        GrayType *element_type = &TYPE_UNKNOWN;
+        if (call && call->kind == NODE_CALL_EXPRESSION && call->data.call.argument_count > 0)
+            element_type = stdlib_element_result(checker, resolve_expression(checker, call->data.call.arguments[0]));
         GrayType **return_types = xmalloc(sizeof(GrayType *) * 2);
         return_types[0] = element_type;
         return_types[1] = &TYPE_BOOL;
@@ -5288,6 +5327,11 @@ static bool apply_stdlib_call_returns(TypeChecker *checker, const char *temporar
             GrayType *map_type = resolve_expression(checker, call->data.call.arguments[0]);
             const char *slot_name = map_type ? (strcmp(function_name, "find_key") == 0 ? map_type->key_type : map_type->value_type) : NULL;
             if (slot_name) slot_type = typechecker_type_from_name(checker, slot_name);
+            else if (map_type && map_type->kind == TYPE_KIND_UNKNOWN && map_type->name && map_type->name[0] == '?') {
+                /* Keep the slot tied to its map parameter until specialization. */
+                const char *slot = strcmp(function_name, "find_key") == 0 ? "key" : "value";
+                slot_type = type_from_name(arena_format(checker->arena, "?map_%s:%s", slot, map_type->name));
+            }
         }
         GrayType **return_types = xmalloc(sizeof(GrayType *) * 2);
         return_types[0] = slot_type;
@@ -7531,6 +7575,17 @@ static void reject_payload_variant_without_payload(TypeChecker *checker, AstNode
     }
 }
 
+static void check_enum_member(TypeChecker *checker, AstNode *node, int enum_index,
+                              const char *enum_name, const char *member) {
+    for (int i = 0; i < checker->enum_value_counts[enum_index]; i++) {
+        if (strcmp(checker->enum_values[enum_index][i], member) == 0) {
+            reject_payload_variant_without_payload(checker, node, enum_index, member);
+            return;
+        }
+    }
+    NODE_ERROR_FORMATTED(checker, node, "E3047", named_type_display_name(checker, enum_name), member);
+}
+
 /* Resolve .VARIANT implicit enum selector using expected type context.
  * Sets node->data.implicit_enum.resolved_enum on success. */
 static GrayType *resolve_implicit_enum(TypeChecker *checker, AstNode *node) {
@@ -7798,25 +7853,18 @@ static void reject_non_json_parse_target(TypeChecker *checker, AstNode *node,
 /* maps module calls whose return type depends on the arguments. Returns
  * `result` (the table-driven type) unless the arguments refine it. */
 static GrayType *resolve_maps_call(TypeChecker *checker, AstNode *node, const char *member_function_name, GrayType *result) {
-    if (strcmp(member_function_name, "get_keys") == 0) {
-        if (node->data.call.argument_count > 0) {
-            GrayType *map_type = resolve_expression(checker, node->data.call.arguments[0]);
-            result = type_array(map_type && map_type->key_type ? map_type->key_type : "string");
-        } else result = type_array("string");
-    } else if (strcmp(member_function_name, "get_values") == 0) {
-        if (node->data.call.argument_count > 0) {
-            GrayType *map_type = resolve_expression(checker, node->data.call.arguments[0]);
-            result = type_array(map_type && map_type->value_type ? map_type->value_type : "string");
-        } else result = type_array("string");
+    bool values = strcmp(member_function_name, "get_values") == 0;
+    if (values || strcmp(member_function_name, "get_keys") == 0 || strcmp(member_function_name, "sorted_keys") == 0) {
+        GrayType *map_type = node->data.call.argument_count > 0
+            ? resolve_expression(checker, node->data.call.arguments[0]) : NULL;
+        const char *element = map_type ? (values ? map_type->value_type : map_type->key_type) : NULL;
+        if (map_type && map_type->kind == TYPE_KIND_UNKNOWN && map_type->name && map_type->name[0] == '?')
+            element = arena_format(checker->arena, "?map_%s:%s", values ? "value" : "key", map_type->name);
+        result = type_array(element ? element : "string");
     } else if (strcmp(member_function_name, "merge") == 0) {
         if (node->data.call.argument_count > 0) {
             result = resolve_expression(checker, node->data.call.arguments[0]);
         } else result = &TYPE_UNKNOWN;
-    } else if (strcmp(member_function_name, "sorted_keys") == 0) {
-        if (node->data.call.argument_count > 0) {
-            GrayType *map_type = resolve_expression(checker, node->data.call.arguments[0]);
-            result = type_array(map_type && map_type->key_type ? map_type->key_type : "string");
-        } else result = type_array("string");
     } else if (strcmp(member_function_name, "get_or_default") == 0 ||
                strcmp(member_function_name, "get_or_insert") == 0) {
         /* get_or_default(m, key, default) -> V. Take V from the map's
@@ -7826,6 +7874,8 @@ static GrayType *resolve_maps_call(TypeChecker *checker, AstNode *node, const ch
             ? resolve_expression(checker, node->data.call.arguments[0]) : NULL;
         if (map_type && map_type->kind == TYPE_KIND_MAP && map_type->value_type) {
             result = typechecker_type_from_name(checker, map_type->value_type);
+        } else if (map_type && map_type->kind == TYPE_KIND_UNKNOWN && map_type->name && map_type->name[0] == '?') {
+            result = type_from_name(arena_format(checker->arena, "?map_value:%s", map_type->name));
         } else if (node->data.call.argument_count >= 3) {
             result = resolve_expression(checker, node->data.call.arguments[2]);
         } else result = &TYPE_UNKNOWN;
@@ -7902,6 +7952,12 @@ static GrayType *resolve_maps_call(TypeChecker *checker, AstNode *node, const ch
     return result;
 }
 
+/* Compare dependent callback slots only when both types are bound. */
+static bool callback_types_differ(const char *left, const char *right) {
+    return !type_name_has_unbound_generic(left) && !type_name_has_unbound_generic(right) &&
+        strcmp(left, right) != 0;
+}
+
 /* arrays module calls whose return type depends on the arguments, plus
  * callback checks for map/filter/reduce and friends. Returns `result` (the
  * table-driven type) unless the arguments refine it. */
@@ -7955,35 +8011,27 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
             }
         }
     }
-    /* E9002: arrays.sum/min/max require numeric array. Same stricter
-     * !type_is_numeric() check as average below — a struct element is
-     * just as non-numeric as a string/bool one, and the codegen for
-     * these (a value cast to int64_t) leaks a raw C error on a struct
-     * array exactly like it used to for string/bool before this
-     * matched average's check. An integer-backed enum element is exempted:
-     * it's read through gray_type_to_c_codegen at its own real C enum
-     * type, and a C enum-to-int64_t cast is always legal, so this was
-     * already correct for integer-backed enum arrays before this check
-     * existed at all. A string-backed enum is a GrayString at the C
-     * level, not integer-castable, so it stays rejected like any other
-     * non-numeric element. */
-    if ((strcmp(member_function_name, "sum") == 0 || strcmp(member_function_name, "min") == 0 ||
+    /* Check a type parameter at each instantiation. Integer-backed enums
+     * are supported by the extrema and sum operations, but not average. */
+    bool is_average = strcmp(member_function_name, "average") == 0;
+    if ((is_average || strcmp(member_function_name, "sum") == 0 || strcmp(member_function_name, "min") == 0 ||
          strcmp(member_function_name, "max") == 0 || strcmp(member_function_name, "get_sum") == 0 ||
          strcmp(member_function_name, "get_min") == 0 || strcmp(member_function_name, "get_max") == 0 ||
          strcmp(member_function_name, "min_index") == 0 || strcmp(member_function_name, "max_index") == 0) &&
         node->data.call.argument_count > 0) {
         AstNode *first_argument = node->data.call.arguments[0];
         GrayType *array_type = resolve_expression(checker, first_argument);
-        if (array_type && array_type->kind == TYPE_KIND_ARRAY && array_type->element_type) {
+        if (array_type && array_type->kind == TYPE_KIND_ARRAY && array_type->element_type &&
+            array_type->element_type[0] != '?') {
             GrayType *element_type = type_from_name(array_type->element_type);
-            bool is_integer_enum = element_type->kind == TYPE_KIND_ENUM && element_type->name &&
+            bool is_integer_enum = !is_average && element_type->kind == TYPE_KIND_ENUM && element_type->name &&
                 !typechecker_enum_is_string(checker, element_type->name);
             if (!type_is_numeric(element_type) && !is_integer_enum) {
                 NODE_ERROR_FORMATTED(checker, first_argument, "E9002", member_function_name, named_type_display_name(checker, array_type->element_type));
             }
         }
     }
-    /* E9002: arrays.binary_search/sort_asc/sort_desc/is_sorted require
+    /* E9007: arrays.binary_search/sort_asc/sort_desc/is_sorted require
      * an orderable element type. Unlike sum/min/max above, these four
      * do support string and bool (dedicated string codegen paths; bool
      * casts cleanly to int64_t) and enum (a plain C enum, comparable as
@@ -7997,7 +8045,8 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
         node->data.call.argument_count > 0) {
         AstNode *first_argument = node->data.call.arguments[0];
         GrayType *array_type = resolve_expression(checker, first_argument);
-        if (array_type && array_type->kind == TYPE_KIND_ARRAY && array_type->element_type) {
+        if (array_type && array_type->kind == TYPE_KIND_ARRAY && array_type->element_type &&
+            array_type->element_type[0] != '?') {
             GrayType *element_type = type_from_name(array_type->element_type);
             bool orderable = type_is_numeric(element_type) || element_type->kind == TYPE_KIND_STRING ||
                               element_type->kind == TYPE_KIND_BOOL || element_type->kind == TYPE_KIND_ENUM;
@@ -8020,19 +8069,6 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
             if (is_struct || element_type->kind == TYPE_KIND_ARRAY || element_type->kind == TYPE_KIND_MAP ||
                 element_type->kind == TYPE_KIND_POINTER || typechecker_enum_is_tagged(checker, element_name)) {
                 NODE_ERROR_FORMATTED(checker, first_argument, "E3057", named_type_display_name(checker, element_name));
-            }
-        }
-    }
-    /* E9002: arrays.average requires a numeric array. Stricter than the
-     * sum/min/max check above (bad codegen on a struct array leaks a C
-     * error), so it rejects every non-numeric element type. */
-    if (strcmp(member_function_name, "average") == 0 && node->data.call.argument_count > 0) {
-        AstNode *first_argument = node->data.call.arguments[0];
-        GrayType *array_type = resolve_expression(checker, first_argument);
-        if (array_type && array_type->kind == TYPE_KIND_ARRAY && array_type->element_type) {
-            GrayType *element_type = type_from_name(array_type->element_type);
-            if (!type_is_numeric(element_type)) {
-                NODE_ERROR_FORMATTED(checker, first_argument, "E9002", member_function_name, named_type_display_name(checker, array_type->element_type));
             }
         }
     }
@@ -8126,8 +8162,8 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
                 {
                     if (callback_function_signature) {
                         AstNode *array_argument = node->data.call.arguments[0];
-                        GrayType *array_type = type_table_get(checker->type_table, array_argument);
-                        if (!array_type) array_type = resolve_expression(checker, array_argument);
+                        /* The type table retains the unbound pass during specialization. */
+                        GrayType *array_type = resolve_expression(checker, array_argument);
                         const char *element_type_name = (array_type && array_type->element_type) ? array_type->element_type : NULL;
 
                         if (strcmp(member_function_name, "map") == 0) {
@@ -8143,14 +8179,14 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
                                 NODE_ERROR_FORMATTED(checker, callback_argument, "E9004",
                                     member_function_name, "map callback must return a single value");
                             } else if (element_type_name && callback_function_signature->parameter_types[0] &&
-                                       strcmp(type_name(callback_function_signature->parameter_types[0]), element_type_name) != 0) {
+                                       callback_types_differ(type_name(callback_function_signature->parameter_types[0]), element_type_name)) {
                                 char *message = typechecker_format(checker,
                                     "map callback takes '%s' but array element type is '%s'",
                                     type_name(callback_function_signature->parameter_types[0]), element_type_name);
                                 NODE_ERROR_FORMATTED(checker, callback_argument, "E9004", member_function_name, message);
                             } else if (element_type_name && callback_function_signature->return_count >= 1 &&
                                        callback_function_signature->return_types[0] &&
-                                       strcmp(type_name(callback_function_signature->return_types[0]), element_type_name) != 0) {
+                                       callback_types_differ(type_name(callback_function_signature->return_types[0]), element_type_name)) {
                                 char *message = typechecker_format(checker,
                                     "map callback must return the same type as the array element type (%s), got '%s'",
                                     element_type_name, type_name(callback_function_signature->return_types[0]));
@@ -8172,7 +8208,7 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
                                     "%s callback must return bool", member_function_name);
                                 NODE_ERROR_FORMATTED(checker, callback_argument, "E9004", member_function_name, message);
                             } else if (element_type_name && callback_function_signature->parameter_types[0] &&
-                                       strcmp(type_name(callback_function_signature->parameter_types[0]), element_type_name) != 0) {
+                                       callback_types_differ(type_name(callback_function_signature->parameter_types[0]), element_type_name)) {
                                 char *message = typechecker_format(checker,
                                     "%s callback takes '%s' but array element type is '%s'",
                                     member_function_name, type_name(callback_function_signature->parameter_types[0]), element_type_name);
@@ -8190,9 +8226,9 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
                                     member_function_name, "sort_by callback must return bool");
                             } else if (element_type_name &&
                                        ((callback_function_signature->parameter_types[0] &&
-                                         strcmp(type_name(callback_function_signature->parameter_types[0]), element_type_name) != 0) ||
+                                         callback_types_differ(type_name(callback_function_signature->parameter_types[0]), element_type_name)) ||
                                         (callback_function_signature->parameter_types[1] &&
-                                         strcmp(type_name(callback_function_signature->parameter_types[1]), element_type_name) != 0))) {
+                                         callback_types_differ(type_name(callback_function_signature->parameter_types[1]), element_type_name)))) {
                                 char *message = typechecker_format(checker,
                                     "sort_by callback must take two '%s' parameters to match the array element type",
                                     element_type_name);
@@ -8208,7 +8244,7 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
                                 NODE_ERROR_FORMATTED(checker, callback_argument, "E9004",
                                     member_function_name, "reduce callback must return a value");
                             } else if (element_type_name && callback_function_signature->parameter_types[1] &&
-                                       strcmp(type_name(callback_function_signature->parameter_types[1]), element_type_name) != 0) {
+                                       callback_types_differ(type_name(callback_function_signature->parameter_types[1]), element_type_name)) {
                                 char *message = typechecker_format(checker,
                                     "reduce callback's element parameter takes '%s' but array element type is '%s'",
                                     type_name(callback_function_signature->parameter_types[1]), element_type_name);
@@ -8216,8 +8252,7 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
                             } else if (callback_function_signature->return_count >= 1 && callback_function_signature->return_types[0] &&
                                        node->data.call.argument_count > 1) {
                                 AstNode *initializer_argument = node->data.call.arguments[1];
-                                GrayType *initializer_type = type_table_get(checker->type_table, initializer_argument);
-                                if (!initializer_type) initializer_type = resolve_expression(checker, initializer_argument);
+                                GrayType *initializer_type = resolve_expression(checker, initializer_argument);
                                 if (initializer_type) {
                                     const char *initializer_type_name = type_name(initializer_type);
                                     const char *return_type_name = type_name(callback_function_signature->return_types[0]);
@@ -8236,7 +8271,7 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
                                         (initializer_argument->kind == NODE_INTEGER_LITERAL &&
                                          (return_kind == TYPE_KIND_SIGNED_INTEGER || return_kind == TYPE_KIND_UNSIGNED_INTEGER)) ||
                                         (initializer_argument->kind == NODE_FLOATING_POINT_LITERAL && return_kind == TYPE_KIND_FLOATING_POINT);
-                                    if (initializer_type_name && return_type_name && strcmp(return_type_name, initializer_type_name) != 0 &&
+                                    if (initializer_type_name && return_type_name && callback_types_differ(return_type_name, initializer_type_name) &&
                                         !is_loose_literal_valid) {
                                         char *message = typechecker_format(checker,
                                             "reduce callback must return the same type as the accumulator (%s)",
@@ -12251,6 +12286,7 @@ static GrayType *resolve_call_expression(TypeChecker *checker, AstNode *node) {
     } else {
         free(key);
     }
+    dispatched.result_type = result;
     node->data.call.instantiation_forms[slot] = dispatched;
     ast_call_form_apply(node, &written);
     return result;
@@ -12748,6 +12784,10 @@ static GrayType *resolve_infix_expression(TypeChecker *checker, AstNode *node) {
 
     if (numeric_pair) {
         result = numeric_result;
+    } else if ((is_arithmetic || (is_bitwise && !is_shift)) && right->kind == TYPE_KIND_UNKNOWN &&
+               right->name && right->name[0] == '?' && is_literal_expression(left_node)) {
+        /* The literal takes the operand's type when the generic is bound. */
+        result = right;
     } else if (operator == TOKEN_EQUAL || operator == TOKEN_NOT_EQUAL ||
         operator == TOKEN_LESS_THAN || operator == TOKEN_GREATER_THAN ||
         operator == TOKEN_LESS_THAN_OR_EQUAL || operator == TOKEN_GREATER_THAN_OR_EQUAL ||
@@ -12805,25 +12845,9 @@ static GrayType *resolve_member_expression(TypeChecker *checker, AstNode *node) 
         if (aliased_type != prefixed_type && is_enum_name(checker, aliased_type))
             snprintf(prefixed_type, sizeof(prefixed_type), "%s", checker_resolve_enum_key(checker, aliased_type));
         /* Check if it's a module-qualified enum access */
-        if (is_enum_name(checker, prefixed_type)) {
-            /* Validate variant exists */
-            bool member_found = false;
-            for (int enum_index = find_enum_index(checker, prefixed_type);
-                 enum_index >= 0; enum_index = -1) {
-                {
-                    for (int variant_index = 0; variant_index < checker->enum_value_counts[enum_index]; variant_index++) {
-                        if (strcmp(checker->enum_values[enum_index][variant_index], member) == 0) {
-                            member_found = true;
-                            break;
-                        }
-                    }
-                    break;
-                }
-            }
-            if (!member_found) {
-                NODE_ERROR_FORMATTED(checker, node, "E3047", named_type_display_name(checker, prefixed_type), member);
-            }
-            else reject_payload_variant_without_payload(checker, node, find_enum_index(checker, prefixed_type), member);
+        int enum_index = find_enum_index(checker, prefixed_type);
+        if (enum_index >= 0) {
+            check_enum_member(checker, node, enum_index, prefixed_type, member);
             /* Mark module as used */
             mark_import_used(checker, module_name);
             result = type_enum(prefixed_type);
@@ -12877,30 +12901,14 @@ static GrayType *resolve_member_expression(TypeChecker *checker, AstNode *node) 
 
         /* Check if it's an enum access: Color.RED (also via type alias) */
         const char *resolved_object = resolve_type_alias(checker, object_name);
-        if (is_enum_name(checker, resolved_object)) {
+        int enum_index = find_enum_index(checker, resolved_object);
+        if (enum_index >= 0) {
             if (strcmp(object_name, resolved_object) == 0)
                 checker_cache_resolution(checker, object, object_name);
             /* Rewrite the label to the resolved enum name for codegen */
             object->data.label.value = resolved_object;
-            warn_if_enum_deprecated(checker, node, find_enum_index(checker, resolved_object));
-            /* Validate member exists */
-            bool member_found = false;
-            for (int enum_index = find_enum_index(checker, resolved_object);
-                 enum_index >= 0; enum_index = -1) {
-                {
-                    for (int variant_index = 0; variant_index < checker->enum_value_counts[enum_index]; variant_index++) {
-                        if (strcmp(checker->enum_values[enum_index][variant_index], member) == 0) {
-                            member_found = true;
-                            break;
-                        }
-                    }
-                    break;
-                }
-            }
-            if (!member_found) {
-                NODE_ERROR_FORMATTED(checker, node, "E3047", named_type_display_name(checker, resolved_object), member);
-            }
-            else reject_payload_variant_without_payload(checker, node, find_enum_index(checker, resolved_object), member);
+            warn_if_enum_deprecated(checker, node, enum_index);
+            check_enum_member(checker, node, enum_index, resolved_object, member);
             result = type_enum(checker_resolve_enum_key(checker, resolved_object));
             return result;
         }
@@ -14029,6 +14037,8 @@ static GrayType *resolve_expression_inner(TypeChecker *checker, AstNode *node) {
                 NODE_ERROR_FORMATTED(checker, node, "E3003", "string", type_name(index_type));
             }
             result = &TYPE_CHAR;
+        } else if (left->kind == TYPE_KIND_UNKNOWN && left->name && left->name[0] == '?') {
+            result = type_from_name(arena_format(checker->arena, "?element:%s", left->name));
         } else if (left->kind != TYPE_KIND_UNKNOWN) {
             NODE_ERROR_FORMATTED(checker, node, "E3008", type_display_name(checker, left));
         }
@@ -16856,7 +16866,9 @@ static void check_assign_statement(TypeChecker *checker, AstNode *node) {
                 }
                 bool unresolved = !value_type || value_type->kind == TYPE_KIND_UNKNOWN;
                 AstNode *initializer = node->data.assign.value;
-                if (unresolved && initializer->kind != NODE_CALL_EXPRESSION && initializer->kind != NODE_MEMBER_EXPRESSION)
+                bool generic_index = initializer->kind == NODE_INDEX_EXPRESSION && value_type &&
+                    type_name_has_unbound_generic(value_type->name);
+                if (unresolved && !generic_index && initializer->kind != NODE_CALL_EXPRESSION && initializer->kind != NODE_MEMBER_EXPRESSION)
                     return;
                 scope_define(checker->current_scope, name, value_type ? value_type : &TYPE_UNKNOWN, true);
                 Symbol *new_symbol = scope_lookup_local(checker->current_scope, name);
@@ -18390,6 +18402,7 @@ static void check_expression_statement(TypeChecker *checker, AstNode *node) {
         (written->data.postfix.operator == TOKEN_INCREMENT || written->data.postfix.operator == TOKEN_DECREMENT);
     const char *step_name = is_step ? whole_variable_write_name(written->data.postfix.left) : NULL;
     bool step_was_used = symbol_was_used_before_write(checker, step_name);
+    int errors_before = diagnostic_error_count(checker->diagnostics);
     checker->statement_expression = written;
     GrayType *expression_type = resolve_expression(checker, node->data.expression_statement.expression);
     checker->statement_expression = NULL;
@@ -18400,7 +18413,12 @@ static void check_expression_statement(TypeChecker *checker, AstNode *node) {
         const char *name = expression->data.label.value;
         if (typechecker_is_builtin(name) || find_function(checker, name)) {
             NODE_ERROR_FORMATTED(checker, expression, "E3081", name, name);
+            return;
         }
+    }
+    if (expression && expression->kind != NODE_CALL_EXPRESSION && !is_step &&
+        diagnostic_error_count(checker->diagnostics) == errors_before) {
+        NODE_ERROR_HELP(checker, expression, "E3220", "use println() to print the value or assign it to a variable");
     }
     check_discarded_call_result(checker, node, expression, expression_type);
     /* Pointer checker: a bare @mem lifecycle call as a statement —
@@ -18707,7 +18725,9 @@ static void check_for_each_statement(TypeChecker *checker, AstNode *node) {
             element_type = &TYPE_CHAR;
         }
         if (node->data.for_each.index_name) {
-            scope_define(loop_scope, node->data.for_each.index_name, &TYPE_I64, false);
+            /* A generic collection may bind this position to a map key. */
+            GrayType *index_type = collection_type->kind == TYPE_KIND_UNKNOWN ? &TYPE_UNKNOWN : &TYPE_I64;
+            scope_define(loop_scope, node->data.for_each.index_name, index_type, false);
         }
         scope_define(loop_scope, node->data.for_each.variable_name, element_type, false);
     }
@@ -19789,14 +19809,7 @@ static void check_when_statement(TypeChecker *checker, AstNode *node) {
         }
         if (enum_name) {
             /* Find the enum's variants */
-            int matched_enum_index = -1;
-            for (int enum_index = find_enum_index(checker, enum_name);
-                 enum_index >= 0; enum_index = -1) {
-                {
-                    matched_enum_index = enum_index;
-                    break;
-                }
-            }
+            int matched_enum_index = find_enum_index(checker, enum_name);
             if (matched_enum_index >= 0) {
                 int variant_count = checker->enum_value_counts[matched_enum_index];
                 const char **variants = checker->enum_values[matched_enum_index];

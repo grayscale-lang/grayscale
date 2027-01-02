@@ -1,0 +1,37 @@
+fn matches(T generic, x T) -> bool {
+    when x {
+        is 3 { return true }
+        default { return false }
+    }
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    if matches(i128, i128(3)) && !matches(i128, i128(4)) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if matches(u128, u128(3)) && !matches(u128, u128(4)) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if matches(i256, i256(3)) && !matches(i256, i256(4)) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if matches(u256, u256(3)) && !matches(u256, u256(4)) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

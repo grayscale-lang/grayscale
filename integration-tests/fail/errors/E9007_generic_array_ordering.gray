@@ -1,0 +1,16 @@
+// expect-error: E9007
+
+import @arrays
+
+const Point struct {
+    x i64
+}
+
+fn order(T generic, &a [T]) {
+    arrays.sort_asc(a)
+}
+
+fn main() {
+    mut points [Point] = {Point{x: 1}}
+    order(Point, points)
+}

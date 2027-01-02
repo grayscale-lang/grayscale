@@ -1,0 +1,35 @@
+fn label(T generic, x T, green T) -> string {
+    when x {
+        is "red" { return "stop" }
+        is green { return "go" }
+        default { return "wait" }
+    }
+}
+
+fn matches(T generic, x T, expected T) -> bool {
+    when x {
+        is expected { return true }
+        default { return false }
+    }
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    if label(string, "red", "green") == "stop" && label(string, "green", "green") == "go" && label(string, "blue", "green") == "wait" {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if matches(string, "a", "a") && !matches(string, "a", "b") && matches(i64, 3, 3) && !matches(bool, true, false) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

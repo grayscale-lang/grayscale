@@ -36,13 +36,12 @@ fn finish(&task Task) {
 fn main() {
     mut tasks [Task] = {
         Task{title: "Fix parser bug", done: false},
-        Task{title: "Write docs", done: false},
-        Task{title: "Ship release", done: false}
+        Task{title: "Update docs", done: false},
+        Task{title: "Plan next release", done: false}
     }
 
-    finish(tasks[0])
-
     for_each task in tasks {
+        finish(tasks)
         println(task.describe())
     }
 }
@@ -171,7 +170,8 @@ gray install build8      # a specific experimental build
 
 ## Showcase
 
-- [GrayUtils](https://github.com/SchoolyB/GrayUtils) — a collection of useful utils written in Grayscale
+- [GrayUtils](https://github.com/SchoolyB/GrayUtils) — a collection of useful utils written in Grayscale by [SchoolyB](https://github.com/schoolyb)
+- [TheAlgorithms](https://github.com/prjctimg/gray-lang) — a work-in-progress port of algorithms and data structures from TheAlgorithms/Rust written in Grayscale by [prjctimg](https://github.com/prjctimg).
 
 ---
 

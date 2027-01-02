@@ -1,0 +1,60 @@
+alias Name = string
+alias Label = Name
+distinct alias Title = string
+const Box struct { text string }
+alias Record = Box
+
+
+fn pair(n i64) -> (bool, Label) { return true, "pair ${n}" }
+fn title(n i64) -> (Title, bool) { return cast("title ${n}", Title), true }
+fn record(n i64) -> (Record, bool) { return Box{text: "record ${n}"}, true }
+fn single(n i64) -> Name { return "single ${n}" }
+fn box(n i64) -> Record { return Box{text: "box ${n}"} }
+fn result(n i64) -> (Name, Error) { return "result ${n}", nil }
+fn first(n i64) -> (Name, bool) { return "first ${n}", true }
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    a0, _ = first(42)
+    b0, _ = first(99)
+    if a0 == "first 42" && b0 == "first 99" {
+        passed += 1
+    } otherwise { failed += 1 }
+    _, a1 = pair(42)
+    _, b1 = pair(99)
+    if a1 == "pair 42" && b1 == "pair 99" {
+        passed += 1
+    } otherwise { failed += 1 }
+    a2, _ = title(42)
+    b2, _ = title(99)
+    if a2 == "title 42" && b2 == "title 99" {
+        passed += 1
+    } otherwise { failed += 1 }
+    a3, _ = record(42)
+    b3, _ = record(99)
+    if a3.text == "record 42" && b3.text == "record 99" {
+        passed += 1
+    } otherwise { failed += 1 }
+    a4 = single(42)
+    b4 = single(99)
+    if a4 == "single 42" && b4 == "single 99" {
+        passed += 1
+    } otherwise { failed += 1 }
+    a5 = box(42)
+    b5 = box(99)
+    if a5.text == "box 42" && b5.text == "box 99" {
+        passed += 1
+    } otherwise { failed += 1 }
+    a6, _ = result(42)
+    b6, _ = result(99)
+    if a6 == "result 42" && b6 == "result 99" {
+        passed += 1
+    } otherwise { failed += 1 }
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

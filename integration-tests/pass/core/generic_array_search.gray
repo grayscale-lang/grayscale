@@ -1,0 +1,45 @@
+import @arrays
+
+alias Values = [f64]
+alias Numbers = [i64]
+
+fn matches(A generic, E generic, xs A, target E, expected i64) -> bool {
+    present = arrays.contains(xs, target)
+    count = arrays.count(xs, target)
+    index = arrays.index_of(xs, target)
+    found = arrays.binary_search(xs, target)
+    if expected == -1 {
+        return !present && count == 0 && index == -1 && found == -1
+    }
+    return present && count == 1 && index == expected && found == expected
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut values Values = {0.0, 1.25, 2.5}
+    mut numbers Numbers = {0, 1, 2}
+
+    if matches(Values, f64, values, 1.25, 1) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if matches(Values, f64, values, 0.75, -1) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if matches(Numbers, i64, numbers, 2, 2) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

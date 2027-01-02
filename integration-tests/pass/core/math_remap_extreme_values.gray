@@ -1,0 +1,36 @@
+import @math
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    if math.remap(1.0e200, 0.0, 2.0e200, 0.0, 2.0e200) == 1.0e200 &&
+        math.remap(1.0e-200, 0.0, 2.0e-200, 0.0, 2.0e-200) == 1.0e-200 &&
+        math.remap(1.0, 1.0e308, -1.0e308, 1.0e308, -1.0e308) == 1.0 {
+        passed += 1
+    } otherwise { failed += 1 }
+    if math.remap(0.5, 0.0, 1.0, -1.0e308, 1.0e308) == 0.0 &&
+        math.remap(0.0, -1.0e308, 1.0e308, 2.0, 6.0) == 4.0 {
+        passed += 1
+    } otherwise { failed += 1 }
+    if math.remap(1.0e200, 0.0, 2.0e200, 0.0, 4.0e200) == 2.0e200 &&
+        math.remap(1.0e-200, 0.0, 2.0e-200, 0.0, 4.0e-200) == 2.0e-200 {
+        passed += 1
+    } otherwise { failed += 1 }
+    if math.remap(3.0, 4.0, 0.0, 0.0, 100.0) == 25.0 &&
+        math.remap(3.0, 0.0, 4.0, 100.0, 0.0) == 25.0 &&
+        math.remap(6.0, 0.0, 4.0, 0.0, 100.0) == 150.0 &&
+        math.remap(-2.0, 0.0, 4.0, 0.0, 100.0) == -50.0 {
+        passed += 1
+    } otherwise { failed += 1 }
+    tiny = math.remap(1.0e-200, 0.0, 1.0e200, 0.0, 5.0e199)
+    huge = math.remap(1.0e200, 0.0, 1.0e-200, 0.0, 5.0e-201)
+    if math.abs(tiny / 5.0e-201 - 1.0) < 1.0e-14 && math.abs(huge / 5.0e199 - 1.0) < 1.0e-14 {
+        passed += 1
+    } otherwise { failed += 1 }
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

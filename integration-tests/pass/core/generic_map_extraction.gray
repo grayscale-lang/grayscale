@@ -1,0 +1,44 @@
+import @maps
+
+alias Scores = map[i64:f64]
+alias Labels = map[string:i64]
+
+fn describe(T generic, items T) -> string {
+    keys = maps.get_keys(items)
+    sorted = maps.sorted_keys(items)
+    values = maps.get_values(items)
+    return "${type_of(keys)} ${type_of(sorted)} ${type_of(values)} ${keys} ${sorted} ${values}"
+}
+
+fn check(K generic, V generic, items map[K:V], key K, value V) -> bool {
+    return maps.get_keys(items)[0] == key && maps.sorted_keys(items)[1] == key &&
+        maps.get_values(items)[0] == value
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut scores Scores = {3: 1.25, 1: 2.5}
+    mut labels Labels = {"b": 3, "a": 1}
+    if describe(Scores, scores) == "[i64] [i64] [f64] {3, 1} {1, 3} {1.25, 2.5}" {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if describe(Labels, labels) == `[string] [string] [i64] {"b", "a"} {"a", "b"} {3, 1}` {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if check(i64, f64, scores, 3, 1.25) && check(string, i64, labels, "b", 3) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

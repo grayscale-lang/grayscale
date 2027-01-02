@@ -1,0 +1,11 @@
+// expect-error: E5026
+import @strings
+
+fn join_rows(T generic, rows [[T]]) {
+    println(strings.join(rows, ","))
+}
+
+fn main() {
+    mut rows [[string]] = {{"a", "b"}}
+    join_rows(string, rows)
+}

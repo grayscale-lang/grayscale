@@ -1,0 +1,58 @@
+alias Readings = [f64]
+alias Names = [string]
+alias Scores = map[string:i64]
+
+fn describe(T generic, items T) -> string {
+    mut result = ""
+    for_each item in items {
+        result += "${type_of(item)}=${item} "
+    }
+    for_each k, v in items {
+        result += "${type_of(k)}=${k}:${type_of(v)}=${v} "
+    }
+    return result
+}
+
+fn elements(T generic, items [T]) -> string {
+    mut result = ""
+    for_each item in items {
+        result += "${item} "
+    }
+    return result
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut readings Readings = {1.25, 2.5}
+    mut names Names = {"one", "two"}
+    mut scores Scores = {"a": 42}
+
+    if describe(Readings, readings) == "f64=1.25 f64=2.5 i64=0:f64=1.25 i64=1:f64=2.5 " && elements(f64, readings) == "1.25 2.5 " {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if describe(Names, names) == "string=one string=two i64=0:string=one i64=1:string=two " {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if describe(string, "ab") == "char=a char=b i64=0:char=a i64=1:char=b " {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if describe(Scores, scores) == "string=a string=a:i64=42 " {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

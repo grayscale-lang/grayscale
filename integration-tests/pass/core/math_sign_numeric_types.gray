@@ -1,0 +1,42 @@
+import @math
+
+fn sample(&calls i64) -> f64 {
+    calls += 1
+    return -0.75
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut calls i64 = 0
+    mut small f32 = 0.25
+    mut below u64 = 9223372036854775807
+    mut above u64 = 9223372036854775808
+
+    if math.sign(sample(calls)) == -1 && calls == 1 && math.sign(0.75) == 1 {
+        passed += 1
+    } otherwise { failed += 1 }
+    if math.sign(small) == 1 && math.sign(-small) == -1 {
+        passed += 1
+    } otherwise { failed += 1 }
+    if math.sign(0.0) == 0 && math.sign(-0.0) == 0 && math.sign(0) == 0 {
+        passed += 1
+    } otherwise { failed += 1 }
+    if math.sign(-7) == -1 && math.sign(7) == 1 && type_of(math.sign(small)) == "i64" {
+        passed += 1
+    } otherwise { failed += 1 }
+    if math.sign(below) == 1 && math.sign(above) == 1 && type_of(math.sign(above)) == "i64" {
+        passed += 1
+    } otherwise { failed += 1 }
+    if math.sign(i128(-1)) == -1 && math.sign(u128(0)) == 0 &&
+        math.sign(i256(-2)) == -1 && math.sign(u256(3)) == 1 {
+        passed += 1
+    } otherwise { failed += 1 }
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

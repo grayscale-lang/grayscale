@@ -1,0 +1,41 @@
+alias Readings = [f64]
+alias Names = [string]
+alias Numbers = [i64]
+alias Flags = [bool]
+
+fn agrees(A generic, E generic, items A, value E, expected bool) -> bool {
+    return (value in items) == expected && (value not_in items) != expected
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut data Readings = {1.25, 2.5}
+    mut names Names = {"a", "b"}
+    mut empty Readings = {}
+    mut numbers Numbers = {3}
+    mut flags Flags = {true}
+
+    if agrees(Readings, f64, data, 1.25, true) && agrees(Readings, f64, data, 7.0, false) && agrees(Readings, f64, empty, 1.25, false) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if agrees(Names, string, names, "b", true) && agrees(Names, string, names, "z", false) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if agrees(Numbers, i64, numbers, 3, true) && agrees(Flags, bool, flags, false, false) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

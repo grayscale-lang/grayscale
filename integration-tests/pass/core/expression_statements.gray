@@ -1,0 +1,23 @@
+fn increment(&value i64) {
+    value++
+}
+
+#discard
+fn reset(&value i64) -> i64 {
+    mut old = value
+    value = 0
+    return old
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut value i64 = 4
+    value--
+    increment(value)
+    if value == 4 { passed += 1 } otherwise { failed += 1 }
+    reset(value)
+    if value == 0 { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

@@ -12,6 +12,7 @@
 import @strings, @arrays, @fmt, @maps, @io, @strconv, @path
 import "../ast/ast"
 import "../lexer/token"
+import "../typechecker/types"
 import "./stdlib_c"
 import "./runtime_macros"
 
@@ -99,7 +100,13 @@ const LabeledLoop struct {
     has_iteration_arena bool
 }
 
+const ErasedSpawn struct {
+    id i64
+    target string
+}
+
 const CodeGen struct {
+    erased_spawns [ErasedSpawn]
     out [string]
     // The initializer statements of the module-level variables, run at the start of main
     // The enums a stdlib module contributes (io.OpenFlag, os.Platform): their variants carry their position
@@ -384,6 +391,45 @@ fn eff(generator ^CodeGen, type_text string) -> string {
 // spelling an instantiation is named by: a `distinct alias` is its own type.
 fn substitute_generics(generator ^CodeGen, type_text string) -> string {
     if len(generator^.generics.names) == 0 { return type_text }
+    if strings.starts_with(type_text, "?common:") {
+        mut widest = ""
+        for_each operand in strings.split(strings.slice(type_text, 8, len(type_text)), "|") {
+            resolved = eff(generator, operand)
+            if types.number_width(resolved) > types.number_width(widest) { widest = resolved }
+        }
+        return widest
+    }
+    if strings.starts_with(type_text, "map[?element=") {
+        key = eff(generator, map_key_type(type_text))
+        return "map[${key}:${map_value_type(type_text)}]"
+    }
+    if strings.starts_with(type_text, "?element=") {
+        return array_element_type(eff(generator, strings.slice(type_text, 9, len(type_text))))
+    }
+    if strings.starts_with(type_text, "?iter_") {
+        separator = strings.index_of(type_text, ":")
+        if separator >= 0 {
+            collection = eff(generator, strings.slice(type_text, separator + 1, len(type_text)))
+            position = strings.slice(type_text, 6, separator)
+            if is_map_type(collection) {
+                if position == "value" { return map_value_type(collection) }
+                return map_key_type(collection)
+            }
+            if position == "index" { return "i64" }
+            if collection == "string" { return "char" }
+            if is_array_type(collection) { return array_element_type(collection) }
+        }
+    }
+    if strings.starts_with(type_text, "[?map_") {
+        element = substitute_generics(generator, array_element_type(type_text))
+        return "[${element}]"
+    }
+    if strings.starts_with(type_text, "?map_key:") {
+        return map_key_type(eff(generator, strings.slice(type_text, 9, len(type_text))))
+    }
+    if strings.starts_with(type_text, "?map_value:") {
+        return map_value_type(eff(generator, strings.slice(type_text, 11, len(type_text))))
+    }
     if type_text == "unknown" && len(generator^.generics.names) == 1 { return generator^.generics.types[0] }
     return ast.generic_bindings_substitute(generator^.generics, type_text)
 }
@@ -465,8 +511,27 @@ fn table_type(generator ^CodeGen, node ^ast.AstNode) -> string {
     return node^.resolved_type
 }
 
+fn instantiated_call_slot(generator ^CodeGen, node ^ast.AstNode) -> i64 {
+    if len(generator^.generics.names) == 0 || len(node^.call^.instantiation_keys) == 0 { return -1 }
+    key = ast.generic_bindings_join(generator^.generics)
+    for slot in range(0, len(node^.call^.instantiation_keys)) {
+        if node^.call^.instantiation_keys[slot] == key { return slot }
+    }
+    return -1
+}
+
+// Preserve distinct names for type_of while selecting the dispatched result.
+fn checked_type(generator ^CodeGen, node ^ast.AstNode) -> string {
+    if node^.kind == ast.NodeKind.CALL_EXPR {
+        slot = instantiated_call_slot(generator, node)
+        if slot >= 0 { return node^.call^.instantiation_forms[slot].result_type }
+    }
+    return node^.resolved_type
+}
+
 fn expr_type(generator ^CodeGen, node ^ast.AstNode) -> string {
-    if node^.resolved_type == "" {
+    resolved = checked_type(generator, node)
+    if resolved == "" {
         // code the checker never reached (after a return) still has a literal's own type
         when node^.kind {
             is ast.NodeKind.STRING_VALUE, ast.NodeKind.INTERPOLATED_STRING { return "string" }
@@ -476,14 +541,14 @@ fn expr_type(generator ^CodeGen, node ^ast.AstNode) -> string {
             is ast.NodeKind.CHAR_VALUE { return "char" }
             // These kinds are not plain literals, so they have no literal type
             // If a new NodeKind needs handling here, add a branch for it above
-            default { return eff(generator, node^.resolved_type) }
+            default { return eff(generator, resolved) }
         }
     }
-    if len(generator^.generics.names) > 0 && (node^.resolved_type == "unknown" || strings.starts_with(node^.resolved_type, "?")) {
+    if len(generator^.generics.names) > 0 && (resolved == "unknown" || strings.starts_with(resolved, "?")) {
         derived = derived_generic_type(generator, node)
         if derived != "" { return derived }
     }
-    return eff(generator, node^.resolved_type)
+    return eff(generator, resolved)
 }
 
 // In a generic body the single main-pass check types a field read or an
@@ -2303,6 +2368,30 @@ fn value_deep_copy(generator ^CodeGen, written_type string, source string) -> st
     return struct_deep_copy(generator, type_name, source)
 }
 
+// References can follow the spawn site. Once all are known, adapt only
+// matching mutable workers and keep the by-value signature check otherwise.
+fn emit_spawn_selectors(generator ^CodeGen) {
+    for_each site in generator^.erased_spawns {
+        id = site.id
+        mut selector = "static void (*gray_spawn_select${id}(void *entry, const char *file, int line))(void *, void *) { "
+        for i in range(0, len(generator^.function_signature_symbols)) {
+            actual = generator^.function_signature_types[i]
+            if !strings.contains(actual, "&") || strings.replace(actual, "&", "") != site.target { continue }
+            symbol = generator^.function_signature_symbols[i]
+            params = split_top_level(strings.slice(actual, FUNC_PARAMS_START, len(actual) - 1))
+            mut values [string] = {}
+            for j in range(0, len(params)) {
+                mut prefix = ""
+                if strings.starts_with(params[j], "&") { prefix = "&" }
+                arrays.append(values, "${prefix}args->a${j + 1}")
+            }
+            arrays.append(generator^.body_helpers, "static void gray_spawn_mut${id}_${i}(void *entry, void *argument) { (void)entry; gray_spawn_args${id} *args = argument; ${symbol}(${strings.join(values, ", ")}); }\n")
+            selector = "${selector}if (entry == (void *)${symbol}) return gray_spawn_mut${id}_${i}; "
+        }
+        arrays.append(generator^.body_helpers, "${selector}gray_func_check(entry, \"${site.target}\", file, line); return gray_spawn_call${id}; }\n")
+    }
+}
+
 // The runtime copies one block. Mutable parameters take the address of their own field.
 fn gen_spawn_arg(generator ^CodeGen, arguments [^ast.AstNode]) -> string {
     id = next_id(generator)
@@ -2316,16 +2405,19 @@ fn gen_spawn_arg(generator ^CodeGen, arguments [^ast.AstNode]) -> string {
     mut values [string] = {}
     mut assignments [string] = {}
     mut copies [string] = {}
-    // An erased callback must match the by-value call we generate.
-    mut target = callback
+    mut call = "gray_spawn_call${id}"
+    mut selection = ""
     if callback == "func" {
         mut names [string] = {}
         for i in range(1, len(arguments)) {
             arrays.append(names, expr_type(generator, arguments[i]))
         }
         target = "func(${strings.join(names, ",")})"
+        arrays.append(generator^.erased_spawns, ErasedSpawn{id: id, target: strings.replace(target, " ", "")})
+        call = "_sc${id}"
+        selection = "void (*${call})(void *, void *) = gray_spawn_select${id}(_sf${id}, \"${generator^.file_literal}\", ${arguments[0]^.tok.line}); "
     }
-    entry = gen_coerced(generator, target, arguments[0])
+    entry = gen_expr(generator, arguments[0])
     for i in range(1, len(arguments)) {
         name = expr_type(generator, arguments[i])
         argument_c_type = ctype(generator, name)
@@ -2350,7 +2442,7 @@ fn gen_spawn_arg(generator ^CodeGen, arguments [^ast.AstNode]) -> string {
     if len(copies) > 0 {
         copy_text = "GrayArena *_sn${id} = gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE); GrayArena *_so${id} = gray_default_arena; gray_default_arena = _sn${id}; ${strings.join(copies, " ")} gray_default_arena = _so${id};"
     }
-    return "({ void *_sf${id} = (void *)${entry}; gray_spawn_args${id} _sa${id}; ${strings.join(assignments, " ")} ${copy_text} gray_threads_spawn_arg(gray_spawn_call${id}, _sf${id}, &_sa${id}, sizeof(_sa${id}), _sn${id}); })"
+    return "({ void *_sf${id} = (void *)${entry}; ${selection}gray_spawn_args${id} _sa${id}; ${strings.join(assignments, " ")} ${copy_text} gray_threads_spawn_arg(${call}, _sf${id}, &_sa${id}, sizeof(_sa${id}), _sn${id}); })"
 }
 
 fn array_deep_copy(generator ^CodeGen, type_name string, source string) -> string {
@@ -2793,7 +2885,7 @@ fn type_builtin_value(generator ^CodeGen, arg ^ast.AstNode, value string) -> str
 
 fn gen_type_of(generator ^CodeGen, arg ^ast.AstNode) -> string {
     // a `distinct alias` value reports its own type's name
-    return type_builtin_value(generator, arg, gen_string_literal(type_spelling(generator, substitute_generics(generator, arg^.resolved_type))))
+    return type_builtin_value(generator, arg, gen_string_literal(type_spelling(generator, substitute_generics(generator, checked_type(generator, arg)))))
 }
 
 fn gen_fields(generator ^CodeGen, arg ^ast.AstNode) -> string {
@@ -3062,19 +3154,16 @@ fn gen_declared_call(generator ^CodeGen, node ^ast.AstNode, name string, argumen
 fn gen_call(generator ^CodeGen, node ^ast.AstNode) -> string {
     // A call in a generic body is dispatched once per instantiation: emit the shape
     // this instantiation's bindings gave it
-    if len(generator^.generics.names) > 0 && len(node^.call^.instantiation_keys) > 0 {
-        key = ast.generic_bindings_join(generator^.generics)
-        for slot in range(0, len(node^.call^.instantiation_keys)) {
-            if node^.call^.instantiation_keys[slot] != key { continue }
-            written = ast.ast_call_form_capture(node)
-            saved_keys = node^.call^.instantiation_keys
-            node^.call^.instantiation_keys = {}
-            ast.ast_call_form_apply(node, node^.call^.instantiation_forms[slot])
-            emitted = gen_call(generator, node)
-            ast.ast_call_form_apply(node, written)
-            node^.call^.instantiation_keys = saved_keys
-            return emitted
-        }
+    slot = instantiated_call_slot(generator, node)
+    if slot >= 0 {
+        written = ast.ast_call_form_capture(node)
+        saved_keys = node^.call^.instantiation_keys
+        node^.call^.instantiation_keys = {}
+        ast.ast_call_form_apply(node, node^.call^.instantiation_forms[slot])
+        emitted = gen_call(generator, node)
+        ast.ast_call_form_apply(node, written)
+        node^.call^.instantiation_keys = saved_keys
+        return emitted
     }
     callee = node^.call^.function
     arguments = node^.call^.args
@@ -3691,13 +3780,7 @@ fn gen_math_call(generator ^CodeGen, node ^ast.AstNode, function_name string) ->
         return "gray_math_abs_${math_suffix(expr_type(generator, arguments[0]))}(${gen_expr(generator, arguments[0])})"
     }
     if function_name == "min" || function_name == "max" || function_name == "clamp" {
-        // the result has the type of the operands: a float anywhere makes it a float
-        mut result_type = expr_type(generator, arguments[0])
-        for_each argument in arguments {
-            if is_float_name(expr_type(generator, argument)) { result_type = "f64" }
-        }
-        // the typechecker's common type, which a wide operand anywhere decides
-        if !is_float_name(result_type) && is_wide_name(expr_type(generator, node)) { result_type = expr_type(generator, node) }
+        result_type = expr_type(generator, node)
         if is_wide_name(result_type) {
             // a wide operand compares with the wide helpers
             prefix = wide_prefix(result_type)
@@ -3711,6 +3794,8 @@ fn gen_math_call(generator ^CodeGen, node ^ast.AstNode, function_name string) ->
         }
         return "gray_math_${function_name}_${math_suffix(result_type)}(${gen_args(generator, arguments)})"
     }
+    if function_name == "sign" { return "gray_math_sign(${gen_expr(generator, arguments[0])})" }
+    if function_name == "distance" { return "gray_math_distance(${gen_args(generator, arguments)})" }
     // a wide integer argument converts to the float the function takes
     mut math_pieces [string] = {}
     for_each math_arg in arguments {
@@ -3805,7 +3890,7 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
         target_address = address_of_arg(generator, arguments[0])
         mut size_text = "if (_tgt->elem_size == 0) { _tgt->elem_size = sizeof(${staged_c}); _tgt->elem_kind = GRAY_ELEM_KIND_OF(${staged_c}); } "
         if staged_c == "__auto_type" { size_text = "if (_tgt->elem_size == 0) _tgt->elem_size = sizeof(_av); " }
-        return "{ ${staged_c} _av = ${staged_text}; ${append_escape}{ GrayArray *_tgt = ${target_address}; ${size_text}gray_arrays_append(${append_arena}, _tgt, &_av); } }"
+        return "{ GrayArray *_tgt = ${target_address}; ${staged_c} _av = ${staged_text}; ${append_escape}${size_text}gray_arrays_append(${append_arena}, _tgt, &_av); }"
     }
     if module_name == "arrays" && len(arguments) == 2 && (function_name == "map" || function_name == "filter" || function_name == "any" || function_name == "all" || function_name == "find_index" || function_name == "find" || function_name == "sort_by") {
         return gen_array_closure_call(generator, node, function_name)
@@ -3859,21 +3944,21 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
         }
         mut store_statement = "gray_map_set(${store_arena}, _im, &_ik, &_id, ${location_args(generator, node)});"
         if store_value == "_is" { store_statement = "GrayArena *_esc = gray_default_arena; gray_default_arena = ${store_arena}; ${value_c} _is = ${value_deep_copy(generator, value_type_name, "_id")}; gray_default_arena = _esc; gray_map_set(${store_arena}, _im, &_ik, &_is, ${location_args(generator, node)});" }
-        return "({ ${key_c} _ik = ${gen_expr(generator, arguments[1])}; ${value_c} _id = ${gen_expr(generator, arguments[2])}; GrayMap *_im = ${address_of_arg(generator, arguments[0])}; void *_ip = gray_map_get(_im, &_ik); if (!_ip) { ${store_statement} } __typeof__(_id) _ir = _ip ? *(__typeof__(_id) *)_ip : _id; ${returned_copy}${returned_value}; })"
+        return "({ GrayMap *_im = ${address_of_arg(generator, arguments[0])}; ${key_c} _ik = ${gen_expr(generator, arguments[1])}; ${value_c} _id = ${gen_expr(generator, arguments[2])}; void *_ip = gray_map_get(_im, &_ik); if (!_ip) { ${store_statement} } __typeof__(_id) _ir = _ip ? *(__typeof__(_id) *)_ip : _id; ${returned_copy}${returned_value}; })"
     }
     if module_name == "maps" && function_name == "contains_value" && len(arguments) == 2 {
         value_c = map_slot_c(generator, map_value_type(expr_type(generator, arguments[0])))
-        return "({ ${value_c} _cv = ${gen_expr(generator, arguments[1])}; gray_maps_contains_value(${address_of_arg(generator, arguments[0])}, &_cv); })"
+        return "({ __auto_type _map = ${address_of_arg(generator, arguments[0])}; ${value_c} _cv = ${gen_expr(generator, arguments[1])}; gray_maps_contains_value(_map, &_cv); })"
     }
     if module_name == "maps" && function_name == "contains_key" {
         key_c = map_slot_c(generator, map_key_type(expr_type(generator, arguments[0])))
         key_text = gen_coerced(generator, map_key_type(expr_type(generator, arguments[0])), arguments[1])
-        return "({ ${key_c} _k = ${key_text}; gray_maps_contains_key(${address_of_arg(generator, arguments[0])}, &_k); })"
+        return "({ __auto_type _map = ${address_of_arg(generator, arguments[0])}; ${key_c} _k = ${key_text}; gray_maps_contains_key(_map, &_k); })"
     }
     if module_name == "maps" && function_name == "remove_key" {
         key_c = map_slot_c(generator, map_key_type(expr_type(generator, arguments[0])))
         key_text = gen_coerced(generator, map_key_type(expr_type(generator, arguments[0])), arguments[1])
-        return "({ ${key_c} _k = ${key_text}; gray_map_remove(${address_of_arg(generator, arguments[0])}, &_k, ${location_args(generator, node)}); })"
+        return "({ __auto_type _map = ${address_of_arg(generator, arguments[0])}; ${key_c} _k = ${key_text}; gray_map_remove(_map, &_k, ${location_args(generator, node)}); })"
     }
     if module_name == "maps" && function_name == "get_or_default" {
         map_type = expr_type(generator, arguments[0])
@@ -3883,7 +3968,7 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
         value_c = map_slot_c(generator, value_type)
         key_text = gen_coerced(generator, key_type, arguments[1])
         default_text = gen_coerced(generator, value_type, arguments[2])
-        lookup = "${key_c} _gk = ${key_text}; ${value_c} _gd = ${default_text}; void *_gv = gray_map_get(${address_of_arg(generator, arguments[0])}, &_gk);"
+        lookup = "__auto_type _map = ${address_of_arg(generator, arguments[0])}; ${key_c} _gk = ${key_text}; ${value_c} _gd = ${default_text}; void *_gv = gray_map_get(_map, &_gk);"
         result = "_gv ? *(__typeof__(_gd) *)_gv : _gd"
         if type_shares_storage(generator, value_type) {
             return "({ ${lookup} __auto_type _gr = ${result}; ${value_deep_copy(generator, value_type, "_gr")}; })"
@@ -3894,7 +3979,7 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
         // every filled slot needs its own copy of the value, or the slots and the source would share one backing store
         fill_element = array_element_type(expr_type(generator, arguments[0]))
         fill_c = ctype(generator, fill_element)
-        return "({ ${fill_c} _fv = ${gen_expr(generator, arguments[1])}; GrayArray *_fa = ${address_of_arg(generator, arguments[0])}; gray_arrays_fill(gray_default_arena, _fa, &_fv, ${gen_expr(generator, arguments[2])}); for (int32_t _fi = 0; _fi < _fa->len; _fi++) { ((${fill_c} *)_fa->data)[_fi] = ${value_deep_copy(generator, fill_element, "_fv")}; } (void)0; })"
+        return "({ GrayArray *_fa = ${address_of_arg(generator, arguments[0])}; ${fill_c} _fv = ${gen_expr(generator, arguments[1])}; gray_arrays_fill(gray_default_arena, _fa, &_fv, ${gen_expr(generator, arguments[2])}); for (int32_t _fi = 0; _fi < _fa->len; _fi++) { ((${fill_c} *)_fa->data)[_fi] = ${value_deep_copy(generator, fill_element, "_fv")}; } (void)0; })"
     }
     if module_name == "arrays" && (function_name == "sort_asc" || function_name == "sort_desc") {
         descending = "false"
@@ -3920,7 +4005,7 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
     if module_name == "maps" && function_name == "get_and_remove" && len(arguments) == 2 {
         key_c = map_slot_c(generator, map_key_type(expr_type(generator, arguments[0])))
         value_c = map_slot_c(generator, map_value_type(expr_type(generator, arguments[0])))
-        return "({ ${key_c} _rk = ${gen_coerced(generator, map_key_type(expr_type(generator, arguments[0])), arguments[1])}; ${value_c} _rv = (${value_c}){0}; GrayMap *_rm = ${address_of_arg(generator, arguments[0])}; void *_rp = gray_map_get(_rm, &_rk); bool _ro = _rp != NULL; if (_ro) { _rv = *(__typeof__(_rv) *)_rp; gray_map_remove(_rm, &_rk, ${location_args(generator, node)}); } (struct { ${value_c} v0; bool v1; }){ _rv, _ro }; })"
+        return "({ GrayMap *_rm = ${address_of_arg(generator, arguments[0])}; ${key_c} _rk = ${gen_coerced(generator, map_key_type(expr_type(generator, arguments[0])), arguments[1])}; ${value_c} _rv = (${value_c}){0}; void *_rp = gray_map_get(_rm, &_rk); bool _ro = _rp != NULL; if (_ro) { _rv = *(__typeof__(_rv) *)_rp; gray_map_remove(_rm, &_rk, ${location_args(generator, node)}); } (struct { ${value_c} v0; bool v1; }){ _rv, _ro }; })"
     }
     if module_name == "maps" && function_name == "is_equal" && len(arguments) == 2 {
         equal_type = expr_type(generator, arguments[0])
@@ -3933,7 +4018,7 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
     if module_name == "maps" && function_name == "find_key" && len(arguments) == 2 {
         key_c = map_slot_c(generator, map_key_type(expr_type(generator, arguments[0])))
         value_c = map_slot_c(generator, map_value_type(expr_type(generator, arguments[0])))
-        return "({ ${value_c} _fv = ${gen_coerced(generator, map_value_type(expr_type(generator, arguments[0])), arguments[1])}; ${key_c} _fk = (${key_c}){0}; bool _fo = gray_maps_find_key(${address_of_arg(generator, arguments[0])}, &_fv, &_fk); (struct { ${key_c} v0; bool v1; }){ _fk, _fo }; })"
+        return "({ __auto_type _map = ${address_of_arg(generator, arguments[0])}; ${value_c} _fv = ${gen_coerced(generator, map_value_type(expr_type(generator, arguments[0])), arguments[1])}; ${key_c} _fk = (${key_c}){0}; bool _fo = gray_maps_find_key(_map, &_fv, &_fk); (struct { ${key_c} v0; bool v1; }){ _fk, _fo }; })"
     }
     if module_name == "arrays" && function_name == "average" && len(arguments) == 1 {
         return "gray_arrays_average(${address_of_arg(generator, arguments[0])}, ${location_args(generator, node)})"
@@ -5143,13 +5228,12 @@ fn multi_return_escape(generator ^CodeGen, release string) -> string {
     if function_node != nil && function_uses_caller_arena(generator, function_node) { return release }
     if function_node != nil && function_uses_watermark(generator, function_node) { return release }
     mut text = ""
-    // The results are read as the function wrote them: a type parameter or an alias is not a string
-    written_returns = function_node^.func_decl^.return_types
-    for slot in range(0, len(written_returns)) {
-        slot_type = written_returns[slot]
+    // Use the same bound, alias-resolved types as a single-valued return.
+    for slot in range(0, len(generator^.return_types)) {
+        slot_type = generator^.return_types[slot]
         if slot_type == "string" {
             text = "${text}_ret.v${slot} = gray_string_new(_func_saved, _ret.v${slot}.data, _ret.v${slot}.len); "
-        } or eff(generator, slot_type) == slot_type && needs_copy_walk(generator, slot_type, true) {
+        } or needs_copy_walk(generator, slot_type, true) {
             text = "${text}{ GrayArena *_esc = gray_default_arena; gray_default_arena = _func_saved; _ret.v${slot} = ${value_deep_copy(generator, slot_type, "_ret.v${slot}")}; gray_default_arena = _esc; } "
         }
     }
@@ -6148,7 +6232,7 @@ fn strip_test_functions(program ^ast.AstNode, file string) -> [^ast.AstNode] {
 }
 
 fn preamble_head() -> string {
-    mut text = "/* Generated by grayc */\n#include \"runtime.h\"\n#include \"array.h\"\n#include \"map.h\"\n#include \"stdlib/builtins.h\"\n#include \"os.h\"\n"
+    mut text = "/* Generated by grayc */\n#include \"runtime.h\"\n#include \"array.h\"\n#include \"map.h\"\n#include \"stdlib/builtins.h\"\n#include \"stdlib/os.h\"\n"
     if is_test_mode { text = "${text}#include \"test.h\"\n" }
     return text
 }
@@ -6172,7 +6256,7 @@ fn preamble_tail(program ^ast.AstNode) -> string {
     modules = {"mem", "fmt", "math", "io", "random", "time", "uuid", "encoding", "crypto", "binary", "csv", "json", "strconv", "chars", "path", "sqlite", "threads", "sync", "atomic", "channels", "regex", "net", "http", "server", "runtime"}
     headers = {"mem.h", "fmt.h", "math.h", "io.h", "random.h", "time.h", "uuid.h", "encoding.h", "crypto.h", "binary.h", "csv.h", "json.h", "strconv.h", "chars.h", "path.h", "sqlite.h", "threads.h", "sync.h", "atomic_mod.h", "channels.h", "regex.h", "net.h", "http.h", "server.h", "runtime_mod.h"}
     for position in range(0, len(modules)) {
-        if imports_stdlib_module(program, modules[position]) { text = "${text}#include \"${headers[position]}\"\n" }
+        if imports_stdlib_module(program, modules[position]) { text = "${text}#include \"stdlib/${headers[position]}\"\n" }
     }
     return "${text}${c_interop_includes(program)}\n"
 }
@@ -6474,7 +6558,7 @@ fn gen_type_definitions(generator ^CodeGen, program ^ast.AstNode) {
 
 // The types a struct's fields, or a tagged enum's payloads, hold by value.
 fn type_definition_dependencies(generator ^CodeGen, name string, is_struct bool) -> [string] {
-    mut types [string] = {}
+    mut dependencies [string] = {}
     mut held [string] = {}
     if is_struct {
         for_each field in generator^.structs[name]^.struct_decl^.struct_fields { arrays.append(held, field.type_name) }
@@ -6485,9 +6569,9 @@ fn type_definition_dependencies(generator ^CodeGen, name string, is_struct bool)
     }
     for_each held_type in held {
         if held_type == "" || strings.starts_with(held_type, "^") || strings.starts_with(held_type, "[") || strings.starts_with(held_type, "map[") { continue }
-        arrays.append(types, eff(generator, held_type))
+        arrays.append(dependencies, eff(generator, held_type))
     }
-    return types
+    return dependencies
 }
 
 // The C translation unit for a type-checked program.
@@ -6630,9 +6714,9 @@ fn generate_program(program ^ast.AstNode, file string, builtin_fields map[string
     emit(generator, "    { NULL, NULL }\n};\n")
     // The collection headers the body turned out to need
     mut collection_includes string = ""
-    if generator^.needs_arrays_header { collection_includes = "${collection_includes}#include \"arrays.h\"\n" }
-    if generator^.needs_maps_header { collection_includes = "${collection_includes}#include \"maps.h\"\n" }
-    if generator^.needs_strings_header { collection_includes = "${collection_includes}#include \"strings.h\"\n" }
+    if generator^.needs_arrays_header { collection_includes = "${collection_includes}#include \"stdlib/arrays.h\"\n" }
+    if generator^.needs_maps_header { collection_includes = "${collection_includes}#include \"stdlib/maps.h\"\n" }
+    if generator^.needs_strings_header { collection_includes = "${collection_includes}#include \"stdlib/strings.h\"\n" }
     // The names the program uses as written may be macros in the C headers
     mut undefines string = ""
     identifiers = identifiers_in_emission_order(generator, undefine_index + 1, main_index)
@@ -6642,6 +6726,7 @@ fn generate_program(program ^ast.AstNode, file string, builtin_fields map[string
     }
     generator^.out[collection_include_index] = "${generator^.out[collection_include_index]}${collection_includes}"
     generator^.out[undefine_index] = "${generator^.out[undefine_index]}${undefines}"
+    emit_spawn_selectors(generator)
     // Generated helpers need the argument types and come before the bodies that call them
     generator^.out[bodies_index] = "${strings.join(generator^.body_helpers, "")}${generator^.out[bodies_index]}"
     return strings.join(generator^.out, "")
@@ -7739,10 +7824,10 @@ fn gen_arrays_staged_call(generator ^CodeGen, node ^ast.AstNode, function_name s
             if equal != "NULL" {
                 mut remove_first = "false"
                 if function_name == "remove" { remove_first = "true" }
-                return "({ ${staged_c} _av${id} = ${value_text}; gray_arrays_match(${address_of_arg(generator, arguments[0])}, &_av${id}, ${equal}, ${remove_first}); })"
+                return "({ __auto_type _array = ${address_of_arg(generator, arguments[0])}; ${staged_c} _av${id} = ${value_text}; gray_arrays_match(_array, &_av${id}, ${equal}, ${remove_first}); })"
             }
         }
-        return "({ ${staged_c} _av${id} = ${value_text}; gray_arrays_${function_name}(${address_of_arg(generator, arguments[0])}, &_av${id}); })"
+        return "({ __auto_type _array = ${address_of_arg(generator, arguments[0])}; ${staged_c} _av${id} = ${value_text}; gray_arrays_${function_name}(_array, &_av${id}); })"
     }
     in_heap = array_argument_in_heap(generator, arguments[0])
     arena = array_call_arena(generator, arguments[0])
@@ -7753,7 +7838,7 @@ fn gen_arrays_staged_call(generator ^CodeGen, node ^ast.AstNode, function_name s
         index_text = gen_expr(generator, arguments[1])
         value_text = gen_expr(generator, arguments[2])
         escape = staged_escape(generator, arguments[2], element, "_iv", arena, in_heap)
-        return "{ __auto_type _ii = ${index_text}; ${staged_c} _iv = ${value_text}; ${escape}gray_arrays_insert_at(${arena}, ${address_of_arg(generator, arguments[0])}, _ii, &_iv); }"
+        return "{ __auto_type _array = ${address_of_arg(generator, arguments[0])}; __auto_type _ii = ${index_text}; ${staged_c} _iv = ${value_text}; ${escape}gray_arrays_insert_at(${arena}, _array, _ii, &_iv); }"
     }
     if function_name == "prepend" && len(arguments) == 2 {
         mut staged_c = "int64_t"
@@ -7761,7 +7846,7 @@ fn gen_arrays_staged_call(generator ^CodeGen, node ^ast.AstNode, function_name s
         if element == "f32" { staged_c = "float" }
         value_text = gen_expr(generator, arguments[1])
         escape = staged_escape(generator, arguments[1], element, "_pv", arena, in_heap)
-        return "{ ${staged_c} _pv = ${value_text}; ${escape}gray_arrays_prepend(${arena}, ${address_of_arg(generator, arguments[0])}, &_pv); }"
+        return "{ __auto_type _array = ${address_of_arg(generator, arguments[0])}; ${staged_c} _pv = ${value_text}; ${escape}gray_arrays_prepend(${arena}, _array, &_pv); }"
     }
     if function_name == "fill" && len(arguments) == 3 {
         mut staged_c = "int64_t"
@@ -7776,22 +7861,9 @@ fn gen_arrays_staged_call(generator ^CodeGen, node ^ast.AstNode, function_name s
             loop_text = "for (int32_t _fi = 0; _fi < _fa->len; _fi++) { ((${staged_c} *)_fa->data)[_fi] = ${value_deep_copy(generator, element, "_fv")}; }"
             copies = "; ${in_array_arena(arena, loop_text)}"
         }
-        return "{ ${staged_c} _fv = ${value_text}; ${escape}GrayArray *_fa = ${target_address}; gray_arrays_fill(${arena}, _fa, &_fv, ${count_text})${copies}; }"
+        return "{ GrayArray *_fa = ${target_address}; ${staged_c} _fv = ${value_text}; ${escape}gray_arrays_fill(${arena}, _fa, &_fv, ${count_text})${copies}; }"
     }
     return ""
-}
-
-fn growth_arena(generator ^CodeGen, array_argument ^ast.AstNode) -> string {
-    if array_argument_in_heap(generator, array_argument) { return "gray_heap_arena" }
-    if generator^.loop_scope_depth > 0 && !generator^.is_module_store { return "_gray_outer_arena" }
-    return "gray_default_arena"
-}
-
-// A value staged in the temporary `temporary_name` for a container reached through a pointer is
-// copied into the heap arena: a string by a plain copy, an array, map or struct by a deep copy.
-fn staged_value_escape(generator ^CodeGen, element_type string, temporary_name string, arena string, array_argument ^ast.AstNode) -> string {
-    if arena == "gray_default_arena" { return "" }
-    return staged_value_copy(generator, element_type, temporary_name, arena)
 }
 
 // The statements that copy a staged value into `arena`.

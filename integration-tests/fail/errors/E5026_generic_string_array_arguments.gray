@@ -1,0 +1,15 @@
+// expect-error: E5026
+// expect-error: E3058
+import @csv
+
+fn project(T generic, rows [[T]], names [string]) {
+    println(csv.select(rows, names))
+}
+
+fn main() {
+    mut names [string] = {"a"}
+    mut rows [[string]] = {{"a"}, {"1"}}
+    mut numbers [[i64]] = {{1}, {2}}
+    project(string, rows, names)
+    project(i64, numbers, names)
+}

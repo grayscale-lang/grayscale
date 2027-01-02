@@ -1,0 +1,78 @@
+import @arrays
+
+alias Readings = [f64]
+alias Numbers = [i64]
+alias Names = [string]
+alias Flags = [bool]
+const Point struct {
+    x i64
+}
+alias Points = [Point]
+
+fn first(A generic, E generic, items A) -> E {
+    return arrays.get_first(items)
+}
+
+fn check(A generic, E generic, &items A, left E, right E) -> bool {
+    a = arrays.get_first(items)
+    b = arrays.get_last(items)
+    c = arrays.remove_first(items)
+    d = arrays.remove_last(items)
+    println(a)
+    println(b)
+    println(c)
+    println(d)
+    return type_of(a) == type_of(left) && type_of(b) == type_of(right) &&
+        type_of(c) == type_of(left) && type_of(d) == type_of(right) &&
+        a == left && b == right && c == left && d == right && len(items) == 0
+}
+
+fn check_points(A generic, &items A) -> bool {
+    a = arrays.get_first(items)
+    b = arrays.get_last(items)
+    c = arrays.remove_first(items)
+    d = arrays.remove_last(items)
+    return type_of(a) == "Point" && a.x == 3 && b.x == 5 && c.x == 3 && d.x == 5
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut readings Readings = {1.25, 2.5}
+    mut numbers Numbers = {1, 2}
+    mut names Names = {"one", "two"}
+    mut flags Flags = {true, false}
+    mut points Points = {Point{x: 3}, Point{x: 5}}
+
+    if first(Readings, f64, readings) == 1.25 && check(Readings, f64, readings, 1.25, 2.5) && len(readings) == 0 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if check(Numbers, i64, numbers, 1, 2) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if check(Names, string, names, "one", "two") {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if check(Flags, bool, flags, true, false) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    if check_points(Points, points) && len(points) == 0 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

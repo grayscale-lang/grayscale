@@ -1,0 +1,10 @@
+// expect-error: E2106
+// expect-error-count: 1
+
+fn show(&T generic, x T) {
+    println(x)
+}
+
+fn main() {
+    show(i64, 42)
+}

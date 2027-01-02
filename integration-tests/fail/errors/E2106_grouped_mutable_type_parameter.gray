@@ -1,0 +1,6 @@
+// expect-error: E2106
+// expect-error-count: 1
+
+fn pair(&T, U generic) {}
+
+fn main() {}

@@ -1,0 +1,23 @@
+import @arrays
+
+alias Values = [f64]
+
+fn positive(x f64) -> bool {
+    return x > 0.0
+}
+
+fn inspect(T generic, a T) -> bool {
+    mut v, ok = arrays.find(a, ()positive)
+    return ok && type_of(v) == "f64" && v == 2.75 && v * 4 == 11
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut a Values = {-1.25, 2.75}
+    mut v, ok = arrays.find(a, ()positive)
+    if ok && v == 2.75 { passed += 1 } otherwise { failed += 1 }
+    if inspect(Values, a) { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

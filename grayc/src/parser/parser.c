@@ -2508,6 +2508,10 @@ static AstNode *parse_function_declaration(Parser *parser) {
                 parameter->default_value = node->data.function_declaration.parameters[i + 1].default_value;
             }
         }
+        if (parameter->is_type_parameter && parameter->is_mutable) {
+            diagnostic_error_code(parser->diagnostics, "E2106", parser->file,
+                node->token.line, node->token.column, 0);
+        }
         if (!parameter->type_name && !parameter->default_value) {
             char message[MESSAGE_BUFFER_SIZE];
             snprintf(message, sizeof(message),

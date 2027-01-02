@@ -12,7 +12,9 @@
 #ifndef GRAY_MATH_H
 #define GRAY_MATH_H
 
+#include <float.h>
 #include "../runtime/runtime.h"
+#include "../runtime/bigint.h"
 
 /* This header's basename collides with the system <math.h>, and its inline
  * wrappers below need libc's declarations. In a grayc-generated program this
@@ -76,7 +78,7 @@ static inline double   gray_math_abs_f64(double value) { return fabs(value); }
 /*@man sign
  *@module math
  *@group Arithmetic
- *@sig sign(n i64) -> i64
+ *@sig sign(n T) -> i64
  *@desc Returns -1 if n is negative, 0 if zero, or 1 if positive.
  *@example
  *   import @math
@@ -85,7 +87,25 @@ static inline double   gray_math_abs_f64(double value) { return fabs(value); }
  *   println(math.sign(3))
  *@end
  */
-static inline int64_t gray_math_sign(int64_t value) { return value > 0 ? 1 : (value < 0 ? -1 : 0); }
+static inline int64_t gray_math_sign_i64(int64_t value) { return (value > 0) - (value < 0); }
+static inline int64_t gray_math_sign_u64(uint64_t value) { return value != 0; }
+static inline int64_t gray_math_sign_f64(double value) { return (value > 0) - (value < 0); }
+static inline int64_t gray_math_sign_i128(gray_i128 value) {
+    return gray_i128_gt(value, GRAY_I128_ZERO) - gray_i128_lt(value, GRAY_I128_ZERO);
+}
+static inline int64_t gray_math_sign_i256(gray_i256 value) {
+    return gray_i256_gt(value, GRAY_I256_ZERO) - gray_i256_lt(value, GRAY_I256_ZERO);
+}
+static inline int64_t gray_math_sign_u128(gray_u128 value) { return !gray_u128_eq(value, GRAY_U128_ZERO); }
+static inline int64_t gray_math_sign_u256(gray_u256 value) { return !gray_u256_eq(value, GRAY_U256_ZERO); }
+
+/* Select before conversion. The controlling expression is never evaluated. */
+#define gray_math_sign(value) _Generic((value), \
+    float: gray_math_sign_f64, double: gray_math_sign_f64, \
+    unsigned long: gray_math_sign_u64, unsigned long long: gray_math_sign_u64, \
+    gray_i128: gray_math_sign_i128, gray_u128: gray_math_sign_u128, \
+    gray_i256: gray_math_sign_i256, gray_u256: gray_math_sign_u256, \
+    default: gray_math_sign_i64)(value)
 
 /*@man min
  *@module math
@@ -593,7 +613,31 @@ bool gray_math_is_prime(int64_t number);
  *   println(math.lerp(0.0, 10.0, 0.5))
  *@end
  */
-static inline double gray_math_lerp(double start, double end, double fraction) { return start + (end - start) * fraction; }
+static inline double gray_math_lerp(double start, double end, double fraction) {
+    if (fraction == 0.0) return start;
+    if (fraction == 1.0) return end;
+
+    /* Opposite signs can overflow the difference. At the midpoint, add
+     * before halving so even opposite subnormal values cancel exactly. */
+    if ((start < 0 && end > 0) || (start > 0 && end < 0)) {
+        if (fraction == 0.5) return (start + end) * 0.5;
+        return (1.0 - fraction) * start + fraction * end;
+    }
+    /* Interpolate from the nearer endpoint to limit cancellation. */
+    if (fraction > 0.5 && fraction < 1.0)
+        return end + (start - end) * (1.0 - fraction);
+    return start + (end - start) * fraction;
+}
+
+/* Represent a difference as a fraction times a power of two, even when
+ * the distance between finite endpoints exceeds the largest double. */
+static inline double gray_math_scaled_difference(double a, double b, int *exponent) {
+    if ((a >= 0) == (b >= 0) || (fabs(a) <= DBL_MAX * 0.5 && fabs(b) <= DBL_MAX * 0.5))
+        return frexp(a - b, exponent);
+    double fraction = frexp(a * 0.5 - b * 0.5, exponent);
+    (*exponent)++;
+    return fraction;
+}
 
 /*@man remap
  *@module math
@@ -610,7 +654,28 @@ static inline double gray_math_remap(double value, double in_lo, double in_hi,
     if (in_lo == in_hi) {
         gray_panic_code("P0122", "math.remap: input range is empty (in_lo == in_hi)");
     }
-    return out_lo + (value - in_lo) * (out_hi - out_lo) / (in_hi - in_lo);
+    if (!gray_math_is_finite(value) || !gray_math_is_finite(in_lo) || !gray_math_is_finite(in_hi) ||
+        !gray_math_is_finite(out_lo) || !gray_math_is_finite(out_hi))
+        return out_lo + (value - in_lo) * (out_hi - out_lo) / (in_hi - in_lo);
+    if (in_lo == out_lo && in_hi == out_hi) return value;
+    if (value == in_lo || out_lo == out_hi) return out_lo;
+    if (value == in_hi) return out_hi;
+
+    int offset_exp, input_exp, output_exp;
+    double offset = gray_math_scaled_difference(value, in_lo, &offset_exp);
+    double input = gray_math_scaled_difference(in_hi, in_lo, &input_exp);
+    int shift = offset_exp - input_exp;
+    /* Use lerp for ordinary fractions. For extreme ratios, combine the
+     * output scale before rounding the fraction to zero or infinity. */
+    if (shift >= DBL_MIN_EXP && shift <= 0)
+        return gray_math_lerp(out_lo, out_hi, ldexp(offset / input, shift));
+
+    double output = gray_math_scaled_difference(out_hi, out_lo, &output_exp);
+    double scaled = (offset / input) * output;
+    int exponent = shift + output_exp;
+    if (exponent >= DBL_MAX_EXP)
+        return 2.0 * (out_lo * 0.5 + ldexp(scaled, exponent - 1));
+    return out_lo + ldexp(scaled, exponent);
 }
 
 /*@man approx_equal
@@ -627,6 +692,71 @@ static inline bool gray_math_approx_equal(double left, double right, double epsi
     return fabs(left - right) <= epsilon;
 }
 
+/* Preserve integer magnitudes until subtraction. Two adjacent coordinates
+ * can round to the same double, and their difference can exceed a signed
+ * integer even when both coordinates fit. */
+typedef struct {
+    gray_u256 magnitude;
+    bool negative;
+    bool floating;
+    double real;
+} GrayMathCoordinate;
+
+static inline GrayMathCoordinate gray_coord_f64(double value) {
+    return (GrayMathCoordinate){.floating = true, .real = value};
+}
+
+static inline GrayMathCoordinate gray_coord_u256(gray_u256 value) {
+    return (GrayMathCoordinate){.magnitude = value};
+}
+
+static inline GrayMathCoordinate gray_coord_i256(gray_i256 value) {
+    bool negative = gray_i256_is_neg(value);
+    if (negative) value = gray_i256_neg(value);
+    GrayMathCoordinate result = {.negative = negative};
+    memcpy(&result.magnitude, &value, sizeof(value));
+    return result;
+}
+
+static inline GrayMathCoordinate gray_coord_i128(gray_i128 value) {
+    return gray_coord_i256(gray_i256_from_i128(value));
+}
+
+static inline GrayMathCoordinate gray_coord_u128(gray_u128 value) {
+    return gray_coord_u256(gray_u256_from_u128(value));
+}
+
+static inline GrayMathCoordinate gray_coord_i64(int64_t value) {
+    uint64_t magnitude = value < 0 ? 0 - (uint64_t)value : (uint64_t)value;
+    return (GrayMathCoordinate){.magnitude = gray_u256_from_u64(magnitude), .negative = value < 0};
+}
+
+static inline GrayMathCoordinate gray_coord_u64(uint64_t value) {
+    return gray_coord_u256(gray_u256_from_u64(value));
+}
+
+#define GRAY_MATH_COORD(value) _Generic((value), \
+    float: gray_coord_f64, double: gray_coord_f64, \
+    unsigned int: gray_coord_u64, unsigned long: gray_coord_u64, unsigned long long: gray_coord_u64, \
+    gray_i128: gray_coord_i128, gray_u128: gray_coord_u128, \
+    gray_i256: gray_coord_i256, gray_u256: gray_coord_u256, \
+    default: gray_coord_i64)(value)
+
+static inline double gray_coord_value(GrayMathCoordinate point) {
+    if (point.floating) return point.real;
+    double magnitude = gray_u256_to_f64(point.magnitude);
+    return point.negative ? -magnitude : magnitude;
+}
+
+static inline double gray_coord_delta(GrayMathCoordinate a, GrayMathCoordinate b) {
+    /* Opposite signs cannot cancel. Adding their magnitudes in an integer
+     * could overflow even a u256. */
+    if (a.floating || b.floating || a.negative != b.negative)
+        return gray_coord_value(b) - gray_coord_value(a);
+    gray_u256 x = a.magnitude, y = b.magnitude;
+    return gray_u256_to_f64(gray_u256_lt(x, y) ? gray_u256_sub(y, x) : gray_u256_sub(x, y));
+}
+
 /*@man distance
  *@module math
  *@group Utility
@@ -637,9 +767,9 @@ static inline bool gray_math_approx_equal(double left, double right, double epsi
  *   println(math.distance(0.0, 0.0, 3.0, 4.0))
  *@end
  */
-static inline double gray_math_distance(double first_x, double first_y, double second_x, double second_y) {
-    return hypot(second_x - first_x, second_y - first_y);
-}
+#define gray_math_distance(x1, y1, x2, y2) \
+    hypot(gray_coord_delta(GRAY_MATH_COORD(x1), GRAY_MATH_COORD(x2)), \
+          gray_coord_delta(GRAY_MATH_COORD(y1), GRAY_MATH_COORD(y2)))
 
 /*@man mod
  *@module math

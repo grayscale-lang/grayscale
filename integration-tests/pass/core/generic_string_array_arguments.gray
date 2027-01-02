@@ -1,0 +1,35 @@
+import @strings, @path, @csv
+
+fn joins(T generic, words [T]) -> bool {
+    mut parts [string] = {"a", "b"}
+    return strings.join(words, ",") == "a,b" && path.join_parts(words) == path.join_parts(parts)
+}
+
+fn project(T generic, rows [[T]], names [T]) -> [[string]] {
+    return csv.select(rows, names)
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut words [string] = {"a", "b"}
+    if joins(string, words) {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    mut rows [[string]] = {{"a", "b"}, {"1", "2"}}
+    mut names [string] = {"b"}
+    result = project(string, rows, names)
+    if len(result) == 2 && len(result[0]) == 1 && result[0][0] == "b" && result[1][0] == "2" {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

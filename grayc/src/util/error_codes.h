@@ -109,7 +109,8 @@
     GRAY_ERROR("E2102", "syntax", "'or_default' needs a binding to substitute into; write 'mut value = call() or_default fallback'") \
     GRAY_ERROR("E2103", "syntax", "a label can only be placed before a loop; '%s' is followed by something that is not 'for', 'for_each', 'as_long_as' or 'loop'") \
     GRAY_ERROR("E2104", "syntax", "statements on the same line must be separated by ';'; add ';' between them or start the next statement on a new line") \
-    GRAY_ERROR("E2105", "syntax", "expected a type; write it on the same line, after the name, and separate names that share a type with ','")
+    GRAY_ERROR("E2105", "syntax", "expected a type; write it on the same line, after the name, and separate names that share a type with ','") \
+    GRAY_ERROR("E2106", "syntax", "a 'generic' parameter cannot be mutable; remove '&' from the type parameter")
 
 /* --- E3xxx: Type Problems (Typechecker) --- */
 #define GRAY_TYPE_ERRORS \
@@ -311,7 +312,8 @@
     GRAY_ERROR("E3216", "safety", "cannot pass a string to '%s'; the C function keeps the pointer past the string's scope. Pass to_c_string(...) instead") \
     GRAY_ERROR("E3217", "types", "'%s' nests types more than %d levels deep") \
     GRAY_ERROR("E3218", "types", "variable '%s' needs a type or a value") \
-    GRAY_ERROR("E3219", "types", "member '%s' of '%s' is read-only")
+    GRAY_ERROR("E3219", "types", "member '%s' of '%s' is read-only") \
+    GRAY_ERROR("E3220", "types", "expression has no effect")
 
 /* --- E4xxx: Name Problems (References) --- */
 #define GRAY_REFERENCE_ERRORS \

@@ -293,7 +293,7 @@ fn stdlib_sig_table() -> [StdlibSig] {
         StdlibSig{module: "math", name: "cos", min_args: 1, max_args: 1, fallible: false, success_type: "", return_type: "f64", argument_indexes: {0}, argument_kinds: {"F64_NUMBER"}},
         StdlibSig{module: "math", name: "cosh", min_args: 1, max_args: 1, fallible: false, success_type: "", return_type: "f64", argument_indexes: {0}, argument_kinds: {"F64_NUMBER"}},
         StdlibSig{module: "math", name: "deg_to_rad", min_args: 1, max_args: 1, fallible: false, success_type: "", return_type: "f64", argument_indexes: {0}, argument_kinds: {"F64_NUMBER"}},
-        StdlibSig{module: "math", name: "distance", min_args: 4, max_args: 4, fallible: false, success_type: "", return_type: "f64", argument_indexes: {0, 1, 2, 3}, argument_kinds: {"F64_NUMBER", "F64_NUMBER", "F64_NUMBER", "F64_NUMBER"}},
+        StdlibSig{module: "math", name: "distance", min_args: 4, max_args: 4, fallible: false, success_type: "", return_type: "f64", argument_indexes: {0, 1, 2, 3}, argument_kinds: {"NUMBER", "NUMBER", "NUMBER", "NUMBER"}},
         StdlibSig{module: "math", name: "exp", min_args: 1, max_args: 1, fallible: false, success_type: "", return_type: "f64", argument_indexes: {0}, argument_kinds: {"F64_NUMBER"}},
         StdlibSig{module: "math", name: "exp2", min_args: 1, max_args: 1, fallible: false, success_type: "", return_type: "f64", argument_indexes: {0}, argument_kinds: {"F64_NUMBER"}},
         StdlibSig{module: "math", name: "factorial", min_args: 1, max_args: 1, fallible: false, success_type: "", return_type: "i64", argument_indexes: {0}, argument_kinds: {"I64"}},

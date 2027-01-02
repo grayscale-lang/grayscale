@@ -1,0 +1,54 @@
+import @threads
+
+const Connection struct {
+    id i64
+
+    fn worker(&conn Connection, &count i64) {
+        count = conn.id
+        conn.id = 0
+        assert(count == 42)
+    }
+}
+
+fn mixed(conn Connection, &count i64) {
+    count += conn.id
+    assert(count == 44)
+}
+
+fn by_value(conn Connection, count i64) {
+    assert(conn.id == 42 && count == 2)
+}
+
+fn update(&a i64, b i64) {
+    a += b
+    assert(a == 4 && b == 2)
+}
+
+fn spawn(T generic, v T, U generic, w U, callback func) {
+    unsafe {
+        mut t = threads.spawn_arg(callback, v, w)
+        threads.join(t)
+    }
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut conn = Connection{id: 42}
+    mut count i64 = 2
+    spawn(Connection, conn, i64, count, ()Connection.worker)
+    spawn(Connection, conn, i64, count, ()mixed)
+    spawn(Connection, conn, i64, count, ()by_value)
+    spawn(i64, count, i64, count, ()update)
+    if conn.id == 42 && count == 2 {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}
