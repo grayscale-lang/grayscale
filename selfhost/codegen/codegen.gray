@@ -5211,13 +5211,12 @@ fn multi_return_escape(generator ^CodeGen, release string) -> string {
     if function_node != nil && function_uses_caller_arena(generator, function_node) { return release }
     if function_node != nil && function_uses_watermark(generator, function_node) { return release }
     mut text = ""
-    // The results are read as the function wrote them: a type parameter or an alias is not a string
-    written_returns = function_node^.func_decl^.return_types
-    for slot in range(0, len(written_returns)) {
-        slot_type = written_returns[slot]
+    // Use the same bound, alias-resolved types as a single-valued return.
+    for slot in range(0, len(generator^.return_types)) {
+        slot_type = generator^.return_types[slot]
         if slot_type == "string" {
             text = "${text}_ret.v${slot} = gray_string_new(_func_saved, _ret.v${slot}.data, _ret.v${slot}.len); "
-        } or eff(generator, slot_type) == slot_type && needs_copy_walk(generator, slot_type, true) {
+        } or needs_copy_walk(generator, slot_type, true) {
             text = "${text}{ GrayArena *_esc = gray_default_arena; gray_default_arena = _func_saved; _ret.v${slot} = ${value_deep_copy(generator, slot_type, "_ret.v${slot}")}; gray_default_arena = _esc; } "
         }
     }

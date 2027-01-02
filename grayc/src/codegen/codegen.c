@@ -13563,6 +13563,22 @@ static void emit_labeled_loop_jump(CodeGen *codegen, AstNode *node, bool is_brea
                            codegen_file_literal(codegen), node->token.line);
 }
 
+/* A return slot's storage follows its bound type, including aliases
+ * declared in the function's module. Copy it before releasing the arena. */
+static void emit_return_slot_escape(CodeGen *codegen, const char *written, const char *slot) {
+    if (!written) return;
+    const char *type = codegen_effective_type_string(codegen, written);
+    if (type[0] == '^') return;
+    type = resolve_type_alias_codegen(codegen, codegen_resolve_type(codegen, type));
+    if (strcmp(type, "string") == 0) {
+        emit_formatted(codegen, "%s = gray_string_new(_func_saved, %s.data, %s.len); ", slot, slot, slot);
+    } else if (type_needs_deep_copy(codegen, type)) {
+        emit_formatted(codegen, "{ GrayArena *_esc = gray_default_arena; gray_default_arena = _func_saved; %s = ", slot);
+        emit_value_deep_copy(codegen, type, slot);
+        emit(codegen, "; gray_default_arena = _esc; } ");
+    }
+}
+
 /* emit escape + cleanup for a non-void function return.
  * Escapes the return value (_ret) to _func_saved, then unwinds any
  * nested scratch arenas live at this exit point, then
@@ -13577,14 +13593,7 @@ static void emit_function_return_escape(CodeGen *codegen, const char *return_typ
         emit_scratch_arena_unwind(codegen);
         return;
     }
-    GrayType *return_graytype = type_from_name(return_type_name);
-    if (return_graytype->kind == TYPE_KIND_STRING) {
-        emit(codegen, "_ret = gray_string_new(_func_saved, _ret.data, _ret.len); ");
-    } else if (type_needs_deep_copy(codegen, return_type_name)) {
-        emit(codegen, "{ GrayArena *_esc = gray_default_arena; gray_default_arena = _func_saved; _ret = ");
-        emit_value_deep_copy(codegen, return_type_name, "_ret");
-        emit(codegen, "; gray_default_arena = _esc; } ");
-    }
+    emit_return_slot_escape(codegen, return_type_name, "_ret");
     emit_scratch_arena_unwind(codegen);
     emit(codegen, "gray_default_arena = _func_saved; ");
     emit(codegen, "gray_arena_destroy(_func_arena, __FILE__, __LINE__); free(_func_arena); ");
@@ -13600,18 +13609,9 @@ static void emit_multi_function_return_escape(CodeGen *codegen) {
     }
     int return_count = codegen->current_function->data.function_declaration.return_type_count;
     for (int i = 0; i < return_count; i++) {
-        const char *type_spelling = codegen->current_function->data.function_declaration.return_types[i];
-        if (!type_spelling) continue;
-        GrayType *return_graytype = type_from_name(type_spelling);
-        if (return_graytype->kind == TYPE_KIND_STRING) {
-            emit_formatted(codegen, "_ret.v%d = gray_string_new(_func_saved, _ret.v%d.data, _ret.v%d.len); ", i, i, i);
-        } else if (type_needs_deep_copy(codegen, type_spelling)) {
-            char field[SHORT_VARIABLE_BUFFER_SIZE];
-            snprintf(field, sizeof(field), "_ret.v%d", i);
-            emit_formatted(codegen, "{ GrayArena *_esc = gray_default_arena; gray_default_arena = _func_saved; _ret.v%d = ", i);
-            emit_value_deep_copy(codegen, type_spelling, field);
-            emit(codegen, "; gray_default_arena = _esc; } ");
-        }
+        char field[SHORT_VARIABLE_BUFFER_SIZE];
+        snprintf(field, sizeof(field), "_ret.v%d", i);
+        emit_return_slot_escape(codegen, codegen->current_function->data.function_declaration.return_types[i], field);
     }
     emit_scratch_arena_unwind(codegen);
     emit(codegen, "gray_default_arena = _func_saved; ");
@@ -13757,9 +13757,7 @@ static void emit_return_statement(CodeGen *codegen, AstNode *node) {
                 emit_scratch_arena_unwind(codegen);
                 if (has_mark) emit(codegen, "gray_scope_restore(gray_default_arena, _scope_mark); ");
             } else {
-                const char *return_type_name = codegen_effective_type_string(codegen,
-                    codegen->current_function->data.function_declaration.return_types[0]);
-                emit_function_return_escape(codegen, return_type_name);
+                emit_function_return_escape(codegen, codegen->current_function->data.function_declaration.return_types[0]);
             }
         }
         emit(codegen, "gray_exit_func(); return _ret; }\n");
@@ -13773,8 +13771,7 @@ static void emit_return_statement(CodeGen *codegen, AstNode *node) {
             emit_formatted(codegen, "{ __auto_type _ret = %s; ",
                 sanitize_name(codegen->current_function->data.function_declaration.return_names[0]));
             emit_ensure_cleanup(codegen);
-            emit_function_return_escape(codegen, codegen_effective_type_string(codegen,
-                codegen->current_function->data.function_declaration.return_types[0]));
+            emit_function_return_escape(codegen, codegen->current_function->data.function_declaration.return_types[0]);
             emit(codegen, "gray_exit_func(); return _ret; }\n");
         } else {
             emit_indent(codegen);

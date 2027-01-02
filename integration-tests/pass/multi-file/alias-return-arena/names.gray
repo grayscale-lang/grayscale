@@ -1,0 +1,5 @@
+alias Name = string
+
+fn pair(n i64) -> (Name, bool) {
+    return "item ${n}", true
+}

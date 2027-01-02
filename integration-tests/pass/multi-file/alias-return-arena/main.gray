@@ -1,0 +1,10 @@
+import "./names"
+
+alias Name = i64
+
+fn main() {
+    a, _ = names.pair(42)
+    b, _ = names.pair(99)
+    assert(a == "item 42" && b == "item 99")
+    println("ALL TESTS PASSED")
+}
