@@ -72,6 +72,7 @@
     X(GRAY_MAP_MIN_CAPACITY) \
     X(GRAY_MAP_NEW_OF) \
     X(GRAY_MAP_SET) \
+    X(GRAY_MATH_COORD) \
     X(GRAY_MATH_H) \
     X(GRAY_MAX_CALL_DEPTH) \
     X(GRAY_MEM_H) \
@@ -148,6 +149,7 @@
     X(GrayMap) \
     X(GrayMapGuard) \
     X(GrayMap_tag) \
+    X(GrayMathCoordinate) \
     X(GrayMathModf) \
     X(GrayMiddleware) \
     X(GrayMutex) \
@@ -498,6 +500,15 @@
     X(gray_chars_to_upper) \
     X(gray_chars_width) \
     X(gray_check_stack) \
+    X(gray_coord_delta) \
+    X(gray_coord_f64) \
+    X(gray_coord_i128) \
+    X(gray_coord_i256) \
+    X(gray_coord_i64) \
+    X(gray_coord_u128) \
+    X(gray_coord_u256) \
+    X(gray_coord_u64) \
+    X(gray_coord_value) \
     X(gray_crypto_constant_time_equal) \
     X(gray_crypto_crc32) \
     X(gray_crypto_entropy) \

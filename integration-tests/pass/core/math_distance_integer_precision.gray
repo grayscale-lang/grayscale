@@ -1,0 +1,35 @@
+import @math
+
+fn measure(T generic, a T, b T) -> f64 {
+    return math.distance(a, a, b, a)
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut a i64 = 9007199254740992
+    mut b i64 = a + 1
+    mut u u64 = 18446744073709551614
+    mut wide i128 = 18446744073709551617
+    mut huge u256 = 340282366920938463463374607431768211456
+
+    if math.distance(a, a, b, a) == 1.0 && measure(i64, a, b) == 1.0 {
+        passed += 1
+    } otherwise { failed += 1 }
+    if measure(i64, b + 1, b) == 1.0 && measure(i64, -a, -b) == 1.0 {
+        passed += 1
+    } otherwise { failed += 1 }
+    if math.distance(u, u, u, u + 1) == 1.0 && measure(u64, u, u + 1) == 1.0 {
+        passed += 1
+    } otherwise { failed += 1 }
+    if math.distance(wide, wide, wide + 3, wide + 4) == 5.0 && measure(i128, wide, wide + 1) == 1.0 {
+        passed += 1
+    } otherwise { failed += 1 }
+    if measure(u256, huge, huge - 1) == 1.0 { passed += 1 } otherwise { failed += 1 }
+    if math.distance(a, 0.0, a + 3, 4.0) == 5.0 && measure(f64, -1.25, 2.5) == 3.75 {
+        passed += 1
+    } otherwise { failed += 1 }
+
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

@@ -692,6 +692,71 @@ static inline bool gray_math_approx_equal(double left, double right, double epsi
     return fabs(left - right) <= epsilon;
 }
 
+/* Preserve integer magnitudes until subtraction. Two adjacent coordinates
+ * can round to the same double, and their difference can exceed a signed
+ * integer even when both coordinates fit. */
+typedef struct {
+    gray_u256 magnitude;
+    bool negative;
+    bool floating;
+    double real;
+} GrayMathCoordinate;
+
+static inline GrayMathCoordinate gray_coord_f64(double value) {
+    return (GrayMathCoordinate){.floating = true, .real = value};
+}
+
+static inline GrayMathCoordinate gray_coord_u256(gray_u256 value) {
+    return (GrayMathCoordinate){.magnitude = value};
+}
+
+static inline GrayMathCoordinate gray_coord_i256(gray_i256 value) {
+    bool negative = gray_i256_is_neg(value);
+    if (negative) value = gray_i256_neg(value);
+    GrayMathCoordinate result = {.negative = negative};
+    memcpy(&result.magnitude, &value, sizeof(value));
+    return result;
+}
+
+static inline GrayMathCoordinate gray_coord_i128(gray_i128 value) {
+    return gray_coord_i256(gray_i256_from_i128(value));
+}
+
+static inline GrayMathCoordinate gray_coord_u128(gray_u128 value) {
+    return gray_coord_u256(gray_u256_from_u128(value));
+}
+
+static inline GrayMathCoordinate gray_coord_i64(int64_t value) {
+    uint64_t magnitude = value < 0 ? 0 - (uint64_t)value : (uint64_t)value;
+    return (GrayMathCoordinate){.magnitude = gray_u256_from_u64(magnitude), .negative = value < 0};
+}
+
+static inline GrayMathCoordinate gray_coord_u64(uint64_t value) {
+    return gray_coord_u256(gray_u256_from_u64(value));
+}
+
+#define GRAY_MATH_COORD(value) _Generic((value), \
+    float: gray_coord_f64, double: gray_coord_f64, \
+    unsigned int: gray_coord_u64, unsigned long: gray_coord_u64, unsigned long long: gray_coord_u64, \
+    gray_i128: gray_coord_i128, gray_u128: gray_coord_u128, \
+    gray_i256: gray_coord_i256, gray_u256: gray_coord_u256, \
+    default: gray_coord_i64)(value)
+
+static inline double gray_coord_value(GrayMathCoordinate point) {
+    if (point.floating) return point.real;
+    double magnitude = gray_u256_to_f64(point.magnitude);
+    return point.negative ? -magnitude : magnitude;
+}
+
+static inline double gray_coord_delta(GrayMathCoordinate a, GrayMathCoordinate b) {
+    /* Opposite signs cannot cancel. Adding their magnitudes in an integer
+     * could overflow even a u256. */
+    if (a.floating || b.floating || a.negative != b.negative)
+        return gray_coord_value(b) - gray_coord_value(a);
+    gray_u256 x = a.magnitude, y = b.magnitude;
+    return gray_u256_to_f64(gray_u256_lt(x, y) ? gray_u256_sub(y, x) : gray_u256_sub(x, y));
+}
+
 /*@man distance
  *@module math
  *@group Utility
@@ -702,9 +767,9 @@ static inline bool gray_math_approx_equal(double left, double right, double epsi
  *   println(math.distance(0.0, 0.0, 3.0, 4.0))
  *@end
  */
-static inline double gray_math_distance(double first_x, double first_y, double second_x, double second_y) {
-    return hypot(second_x - first_x, second_y - first_y);
-}
+#define gray_math_distance(x1, y1, x2, y2) \
+    hypot(gray_coord_delta(GRAY_MATH_COORD(x1), GRAY_MATH_COORD(x2)), \
+          gray_coord_delta(GRAY_MATH_COORD(y1), GRAY_MATH_COORD(y2)))
 
 /*@man mod
  *@module math
