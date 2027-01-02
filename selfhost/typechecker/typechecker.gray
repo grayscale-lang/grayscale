@@ -6332,6 +6332,16 @@ fn check_maps_call(checker ^TypeChecker, node ^ast.AstNode, function_name string
     }
 }
 
+fn stdlib_element_result(checker ^TypeChecker, array_type ^types.GrayType) -> ^types.GrayType {
+    if array_type^.kind == types.TypeKind.UNKNOWN && strings.starts_with(array_type^.name, "?") {
+        return types.type_from_name(checker^.pool, "?iter_value:${array_type^.name}")
+    }
+    if array_type^.kind == types.TypeKind.ARRAY && array_type^.element_type != "" {
+        return checker_type_from_name(checker, array_type^.element_type)
+    }
+    return checker^.pool^.type_unknown
+}
+
 // The type a stdlib call yields: the registry's fixed return type, one derived
 // from the arguments (`$0`, `$elem0`, `[$0]`), or the success type of a
 // fallible function.
@@ -6430,16 +6440,9 @@ fn resolve_stdlib_call(checker ^TypeChecker, node ^ast.AstNode, signature ^stdli
                 return checker^.pool^.type_unknown
             }
         }
-        if first^.kind == types.TypeKind.UNKNOWN {
-            if ret == `$elem0` && strings.starts_with(first^.name, "?") {
-                return types.type_from_name(checker^.pool, "?iter_value:${first^.name}")
-            }
-            return first
-        }
-        if ret == `$0` { return first }
-        if ret == `[$0]` { return types.type_array(checker^.pool, types.type_display_name(first)) }
-        if first^.kind == types.TypeKind.ARRAY && first^.element_type != "" { return checker_type_from_name(checker, first^.element_type) }
-        return checker^.pool^.type_unknown
+        if ret == `$elem0` { return stdlib_element_result(checker, first) }
+        if first^.kind == types.TypeKind.UNKNOWN || ret == `$0` { return first }
+        return types.type_array(checker^.pool, types.type_display_name(first))
     }
     // map[$elem0:i64]: arrays.counts keys the tally by the array's element type
     if ret == `map[$elem0:i64]` {
@@ -9227,10 +9230,9 @@ fn record_stdlib_return_slots(checker ^TypeChecker, symbol ^scope.Symbol, value 
     if module_name == "" || !reserved.is_stdlib_module_name(module_name) { return }
 
     if module_name == "arrays" && function_name == "find" {
-        mut element_type = checker^.pool^.type_i64
+        mut element_type = checker^.pool^.type_unknown
         if len(value^.call^.args) > 0 {
-            array_type = resolve_expression(checker, value^.call^.args[0])
-            if array_type^.element_type != "" { element_type = checker_type_from_name(checker, array_type^.element_type) }
+            element_type = stdlib_element_result(checker, resolve_expression(checker, value^.call^.args[0]))
         }
         arrays.append(symbol^.ret_types, element_type)
         arrays.append(symbol^.ret_types, checker^.pool^.type_bool)

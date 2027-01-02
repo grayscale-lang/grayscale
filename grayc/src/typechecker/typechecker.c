@@ -4429,6 +4429,12 @@ static GrayType *map_value_type(TypeChecker *checker, GrayType *type) {
         ? typechecker_type_from_name(checker, type->value_type) : &TYPE_UNKNOWN;
 }
 
+static GrayType *stdlib_element_result(TypeChecker *checker, GrayType *array) {
+    if (array && array->kind == TYPE_KIND_UNKNOWN && array->name && array->name[0] == '?')
+        return type_from_name(arena_format(checker->arena, "?element:%s", array->name));
+    return array_element_type(checker, array);
+}
+
 /* The return type a registry entry gives the call `node`, deriving it from
  * the arguments where the entry says to (see StdlibFunctionMetadata.return_type). */
 static GrayType *resolve_return_type(TypeChecker *checker, const StdlibFunctionMetadata *metadata, AstNode *node) {
@@ -4437,10 +4443,7 @@ static GrayType *resolve_return_type(TypeChecker *checker, const StdlibFunctionM
     if (strcmp(return_type_name, "void") == 0) return &TYPE_VOID;
     if (strcmp(return_type_name, "$0") == 0) return stdlib_result_array_type(checker, metadata, node);
     if (strcmp(return_type_name, "$elem0") == 0) {
-        GrayType *first = stdlib_result_array_type(checker, metadata, node);
-        if (first && first->kind == TYPE_KIND_UNKNOWN && first->name && first->name[0] == '?')
-            return type_from_name(arena_format(checker->arena, "?element:%s", first->name));
-        return array_element_type(checker, first);
+        return stdlib_element_result(checker, stdlib_result_array_type(checker, metadata, node));
     }
     if (strcmp(return_type_name, "[$0]") == 0) {
         GrayType *first = stdlib_result_array_type(checker, metadata, node);
@@ -5289,12 +5292,9 @@ static bool apply_stdlib_call_returns(TypeChecker *checker, const char *temporar
     /* arrays.find(arr [T], pred) -> (T, bool): the first slot is the array's
      * element type, derived from the call's first argument. */
     if (strcmp(module_name, "arrays") == 0 && strcmp(function_name, "find") == 0) {
-        GrayType *element_type = &TYPE_I64;
-        if (call && call->kind == NODE_CALL_EXPRESSION && call->data.call.argument_count > 0) {
-            GrayType *array_type = resolve_expression(checker, call->data.call.arguments[0]);
-            if (array_type && array_type->element_type)
-                element_type = type_from_name(array_type->element_type);
-        }
+        GrayType *element_type = &TYPE_UNKNOWN;
+        if (call && call->kind == NODE_CALL_EXPRESSION && call->data.call.argument_count > 0)
+            element_type = stdlib_element_result(checker, resolve_expression(checker, call->data.call.arguments[0]));
         GrayType **return_types = xmalloc(sizeof(GrayType *) * 2);
         return_types[0] = element_type;
         return_types[1] = &TYPE_BOOL;
