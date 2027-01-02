@@ -1351,7 +1351,6 @@ static unsigned long long return_expression_parameter_bits(TypeChecker *checker,
         unsigned long long result = return_expression_parameter_bits(checker, function_signature, initializer);
         node->data.label.following_initializer = false;
         return result;
-        return 0;
     }
     case NODE_MEMBER_EXPRESSION: {
         AstNode *operand = node->data.member.object;
