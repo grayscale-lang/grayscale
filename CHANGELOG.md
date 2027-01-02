@@ -1,5 +1,46 @@
 # Changelog
 
+## experimental-20270102-build15 (2027-01-02)
+
+### Bug Fixes
+
+* fix(math): preserve small distances between large integer coordinates (#3743)
+* fix(typechecker): reject standalone expressions with unused values (#3727)
+* fix(generics): derive arrays.counts map keys from whole-array parameters (#3714)
+* fix(typechecker): check generic array comparability at specialization (#3737)
+* fix(generics): resolve the common numeric width of min, max and clamp at specialization (#3742)
+* fix(typechecker): preserve array nesting for generic split_every and pair results (#3736)
+* fix(typechecker): preserve the generic array element type in arrays.find results (#3739)
+* fix(codegen): read random.choice using the specialized array element type (#3738)
+* fix(codegen): resolve generic fmt values before selecting integer widths (#3740, #3741)
+* fix(codegen): qualify standard library headers for Zig cross builds (#3702)
+* fix(codegen): preserve aliased return values across arena cleanup (#3706)
+* fix(codegen): evaluate array and map targets before later arguments (#3707)
+* fix(arrays): preserve integer cancellation and avoid overflow in average (#3708)
+* fix(math): scale remap differences to avoid intermediate overflow and underflow (#3710)
+* fix(math): preserve lerp endpoints and avoid overflowing opposite-sign differences (#3709)
+* fix(math): preserve fractions and unsigned values when computing sign (#3711)
+* fix(typechecker): check generic array elements against stdlib signatures at specialization (#3715)
+* fix(typechecker): validate numeric array elements at specialization (#3713)
+* fix(typechecker): validate array callbacks against bound element types (#3716)
+* fix(codegen): preserve mutable worker parameters through bare spawn_arg callbacks (#3703)
+* fix(parser): reject mutable generic type parameters (#3704)
+* fix(generics): preserve dispatched struct function result types (#3733)
+* fix(generics): resolve array element types for map key and value extraction (#3722)
+* fix(codegen): resolve generic string targets before emitting += (#3726)
+* fix(codegen): widen generic when case literals before comparison (#3730)
+* fix(codegen): resolve generic when subjects before selecting string equality (#3729)
+* fix(typechecker): resolve element returns from generic array arguments (#3720)
+* fix(generics): specialize indexed collection access and result types (#3719)
+* fix(typechecker): preserve generic operand types in literal-left arithmetic (#3731)
+* fix(generics): specialize for_each collections and loop variable types (#3717)
+* fix(generics): preserve specialized numeric types in math calls (#3712)
+* fix(typechecker): infer map lookup results from the value type (#3721, #3734, #3735)
+* fix(typechecker): preserve the map return type of generic arrays.counts (#3714)
+* fix(generics): resolve map key and value types for search and removal (#3723)
+* fix(codegen): use the specialized array element type for fill (#3724)
+* fix(codegen): resolve generic arrays before extracting membership element types (#3718)
+
 ## experimental-20261228-build14 (2026-12-28)
 
 ### Features
