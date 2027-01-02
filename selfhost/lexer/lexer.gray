@@ -974,17 +974,3 @@ fn next_token(lexer ^Lexer) -> token.Token {
     current_token.preceded_by_ws = had_leading_gap
     return current_token
 }
-
-// Tokenize an entire input string into an array of tokens
-fn tokenize(source string, file string) -> [token.Token] {
-    lexer = lexer_create(source, file)
-    tokens [token.Token] = {}
-    loop {
-        current_token token.Token = next_token(lexer)
-        arrays.append(tokens, current_token)
-        if current_token.kind == token.TokenKind.EOF {
-            break
-        }
-    }
-    return tokens
-}

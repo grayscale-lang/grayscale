@@ -9,67 +9,7 @@
  * Licensed under the MIT License. See LICENSE for details.
  */
 
-import @io, @os, @strings, @arrays, @fmt
-
-// The result of running a program.
-const Run struct {
-    exit_code i64
-    stdout string
-    stderr string
-    launched bool
-}
-
-// Runs `program` with `arguments` and captures its output.
-fn run(program string, arguments [string]) -> Run {
-    result, launch_error = os.exec(program, arguments)
-    if launch_error != nil { return Run{exit_code: -1, stderr: launch_error.message, launched: false} }
-    return Run{exit_code: result.exit_code, stdout: result.stdout, stderr: result.stderr, launched: true}
-}
-
-// Runs `program` with its standard input closed, so a program that reads input
-// ends instead of waiting.
-fn run_closed_input(program string, arguments [string]) -> Run {
-    mut command_line [string] = {"-c", "exec \"$0\" \"$@\" </dev/null"}
-    arrays.append(command_line, program)
-    for_each argument in arguments { arrays.append(command_line, argument) }
-    return run("sh", command_line)
-}
-
-// The lines of a text file, without a trailing empty line.
-fn read_lines(file_path string) -> [string] {
-    text, read_error = io.read_file(file_path)
-    if read_error != nil { return {} }
-    mut lines [string] = strings.split(text, "\n")
-    if len(lines) > 0 && lines[len(lines) - 1] == "" {
-        mut trimmed [string] = {}
-        for index in range(0, len(lines) - 1) { arrays.append(trimmed, lines[index]) }
-        return trimmed
-    }
-    return lines
-}
-
-// Every `.gray` file under `directory`, sorted, as paths from the working directory.
-fn source_files(directory string) -> [string] {
-    paths, walk_error = io.walk(directory)
-    mut found [string] = {}
-    if walk_error != nil { return found }
-    for_each walked in paths {
-        if strings.ends_with(walked, ".gray") {
-            // walk lists paths relative to the directory walked
-            mut prefix string = directory
-            if !strings.ends_with(prefix, "/") { prefix = "${prefix}/" }
-            arrays.append(found, "${prefix}${walked}")
-        }
-    }
-    arrays.sort_asc(found)
-    return found
-}
-
-// Builds a Grayscale program with the real compiler; false when it did not build.
-fn build_with_real_compiler(source string, output string) -> bool {
-    built = run("./gray", {"build", source, "-o", output})
-    return built.exit_code == 0
-}
+import @io
 
 fn write_text(file_path string, text string) {
     _, write_error = io.write_file(file_path, text)

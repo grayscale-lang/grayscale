@@ -7849,19 +7849,6 @@ fn gen_arrays_staged_call(generator ^CodeGen, node ^ast.AstNode, function_name s
     return ""
 }
 
-fn growth_arena(generator ^CodeGen, array_argument ^ast.AstNode) -> string {
-    if array_argument_in_heap(generator, array_argument) { return "gray_heap_arena" }
-    if generator^.loop_scope_depth > 0 && !generator^.is_module_store { return "_gray_outer_arena" }
-    return "gray_default_arena"
-}
-
-// A value staged in the temporary `temporary_name` for a container reached through a pointer is
-// copied into the heap arena: a string by a plain copy, an array, map or struct by a deep copy.
-fn staged_value_escape(generator ^CodeGen, element_type string, temporary_name string, arena string, array_argument ^ast.AstNode) -> string {
-    if arena == "gray_default_arena" { return "" }
-    return staged_value_copy(generator, element_type, temporary_name, arena)
-}
-
 // The statements that copy a staged value into `arena`.
 fn staged_value_copy(generator ^CodeGen, element_type string, temporary_name string, arena string) -> string {
     if eff(generator, element_type) == "string" {
