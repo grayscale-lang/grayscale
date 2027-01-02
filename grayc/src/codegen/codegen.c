@@ -668,6 +668,19 @@ static const char *multi_return_base_name(const char *function_name);
 static const char *multi_return_name(AstNode *function_node);
 static const char *codegen_effective_type_string(CodeGen *codegen, const char *type_name) {
     if (!type_name || !codegen || codegen->generics.count == 0) return type_name;
+    if (strncmp(type_name, "?common:", 8) == 0) {
+        const char *operand = type_name + 8;
+        GrayType *common = NULL;
+        while (operand) {
+            const char *end = strchr(operand, '|');
+            const char *name = end ? arena_intern_string(codegen->modules->arena, operand, end - operand) : operand;
+            GrayType *type = type_from_name(codegen_effective_type_string(codegen, name));
+            common = common ? type_binary_result(TOKEN_PLUS, common, type) : type;
+            if (!common) return type_name;
+            operand = end ? end + 1 : NULL;
+        }
+        return common->name;
+    }
     if (strncmp(type_name, "?element:", 9) == 0) {
         GrayType *container = type_from_name(codegen_effective_type_string(codegen, type_name + 9));
         if (container && container->kind == TYPE_KIND_ARRAY) return container->element_type;

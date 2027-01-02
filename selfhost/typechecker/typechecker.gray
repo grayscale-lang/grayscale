@@ -5558,6 +5558,16 @@ fn report_argument_type(checker ^TypeChecker, argument ^ast.AstNode, argument_nu
     add_diagnostic(checker, "E5026", error_registry.registry_message_formatted("E5026", {"${argument_number}", callee, expected, got}), argument^.tok.file, argument^.tok.line, argument^.tok.col)
 }
 
+// Preserve the operands until their common width is known at specialization.
+fn deferred_common_type(checker ^TypeChecker, left ^types.GrayType, right ^types.GrayType) -> ^types.GrayType {
+    if left == nil || left^.name == right^.name { return right }
+    mut a = left^.name
+    mut b = right^.name
+    if strings.starts_with(a, "?common:") { a = strings.slice(a, 8, len(a)) }
+    if strings.starts_with(b, "?common:") { b = strings.slice(b, 8, len(b)) }
+    return types.type_from_name(checker^.pool, "?common:${a}|${b}")
+}
+
 // The stdlib call's arguments, each resolved exactly once: the count against the
 // registry's range, then every argument the registry types checked as its
 // expected kind. Returns the type of each argument.
@@ -5623,7 +5633,9 @@ fn check_stdlib_arguments(checker ^TypeChecker, node ^ast.AstNode, signature ^st
             any_decimal = any_decimal || operand_type^.is_decimal
             continue
         }
-        if operand_type^.kind == types.TypeKind.UNKNOWN && strings.starts_with(operand_type^.name, "?") { generic_operand = operand_type }
+        if operand_type^.kind == types.TypeKind.UNKNOWN && strings.starts_with(operand_type^.name, "?") {
+            generic_operand = deferred_common_type(checker, generic_operand, operand_type)
+        }
         if !types.type_kind_is_number(operand_type^.kind) { continue }
         if common_type == nil {
             common_type = operand_type
@@ -5636,9 +5648,10 @@ fn check_stdlib_arguments(checker ^TypeChecker, node ^ast.AstNode, signature ^st
         }
         common_type = combined
     }
-    if has_common_arguments && !is_common_conflict && common_type == nil {
-        if generic_operand != nil { common_type = generic_operand }
-        or any_decimal { common_type = checker^.pool^.type_f64 }
+    if generic_operand != nil && !is_common_conflict {
+        common_type = deferred_common_type(checker, common_type, generic_operand)
+    } or has_common_arguments && !is_common_conflict && common_type == nil {
+        if any_decimal { common_type = checker^.pool^.type_f64 }
         otherwise { common_type = checker^.pool^.type_i64 }
     }
     checker^.last_common_number_type = nil

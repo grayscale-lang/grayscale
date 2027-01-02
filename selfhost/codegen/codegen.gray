@@ -12,6 +12,7 @@
 import @strings, @arrays, @fmt, @maps, @io, @strconv, @path
 import "../ast/ast"
 import "../lexer/token"
+import "../typechecker/types"
 import "./stdlib_c"
 import "./runtime_macros"
 
@@ -390,6 +391,14 @@ fn eff(generator ^CodeGen, type_text string) -> string {
 // spelling an instantiation is named by: a `distinct alias` is its own type.
 fn substitute_generics(generator ^CodeGen, type_text string) -> string {
     if len(generator^.generics.names) == 0 { return type_text }
+    if strings.starts_with(type_text, "?common:") {
+        mut widest = ""
+        for_each operand in strings.split(strings.slice(type_text, 8, len(type_text)), "|") {
+            resolved = eff(generator, operand)
+            if types.number_width(resolved) > types.number_width(widest) { widest = resolved }
+        }
+        return widest
+    }
     if strings.starts_with(type_text, "?iter_") {
         separator = strings.index_of(type_text, ":")
         if separator >= 0 {
@@ -6541,7 +6550,7 @@ fn gen_type_definitions(generator ^CodeGen, program ^ast.AstNode) {
 
 // The types a struct's fields, or a tagged enum's payloads, hold by value.
 fn type_definition_dependencies(generator ^CodeGen, name string, is_struct bool) -> [string] {
-    mut types [string] = {}
+    mut dependencies [string] = {}
     mut held [string] = {}
     if is_struct {
         for_each field in generator^.structs[name]^.struct_decl^.struct_fields { arrays.append(held, field.type_name) }
@@ -6552,9 +6561,9 @@ fn type_definition_dependencies(generator ^CodeGen, name string, is_struct bool)
     }
     for_each held_type in held {
         if held_type == "" || strings.starts_with(held_type, "^") || strings.starts_with(held_type, "[") || strings.starts_with(held_type, "map[") { continue }
-        arrays.append(types, eff(generator, held_type))
+        arrays.append(dependencies, eff(generator, held_type))
     }
-    return types
+    return dependencies
 }
 
 // The C translation unit for a type-checked program.

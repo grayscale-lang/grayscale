@@ -4358,6 +4358,16 @@ bool stdlib_has_function(const char *module_name, const char *function_name) {
 
 static bool is_literal_expression(AstNode *node);
 
+/* Keep all operands whose common width depends on the instantiation. */
+static GrayType *deferred_common_type(TypeChecker *checker, GrayType *left, GrayType *right) {
+    if (!left || strcmp(left->name, right->name) == 0) return right;
+    const char *a = left->name;
+    const char *b = right->name;
+    if (strncmp(a, "?common:", 8) == 0) a += 8;
+    if (strncmp(b, "?common:", 8) == 0) b += 8;
+    return type_from_name(arena_format(checker->arena, "?common:%s|%s", a, b));
+}
+
 /* The common number type of the EXPECTED_ARGUMENT_COMMON_NUMBER arguments of `node`: the
  * arguments' types combined as a binary operator combines its operands, or
  * a literal's default when every one is a literal. NULL when two of them
@@ -4372,7 +4382,8 @@ static GrayType *stdlib_common_number_type(TypeChecker *checker, const StdlibFun
         if (metadata->argument_types[i].kind != EXPECTED_ARGUMENT_COMMON_NUMBER || argument_index >= node->data.call.argument_count) continue;
         GrayType *type = resolve_untyped(checker, node->data.call.arguments[argument_index]);
         if (type->kind == TYPE_KIND_LITERAL) { any_decimal = any_decimal || type->is_decimal; continue; }
-        if (type->kind == TYPE_KIND_UNKNOWN && type->name && type->name[0] == '?') parameter = type;
+        if (type->kind == TYPE_KIND_UNKNOWN && type->name && type->name[0] == '?')
+            parameter = deferred_common_type(checker, parameter, type);
         if (!type_kind_is_number(type->kind)) continue;
         if (!is_literal_expression(node->data.call.arguments[argument_index])) has_typed_operand = true;
         if (!common) { common = type; continue; }
@@ -4380,7 +4391,7 @@ static GrayType *stdlib_common_number_type(TypeChecker *checker, const StdlibFun
         if (!common) return NULL;
     }
     /* A cached literal default must not override a generic operand. */
-    if (parameter && !has_typed_operand) return parameter;
+    if (parameter) return has_typed_operand ? deferred_common_type(checker, parameter, common) : parameter;
     if (!common) common = any_decimal ? &TYPE_F64 : &TYPE_I64;
     return common;
 }

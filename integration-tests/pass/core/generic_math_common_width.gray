@@ -1,0 +1,28 @@
+import @math
+
+fn widths(A generic, B generic, x A, y B, expected string) -> bool {
+    mut largest = math.max(x, y)
+    return type_of(largest) == expected && type_of(math.max(y, x)) == expected &&
+        type_of(math.min(x, y)) == expected && type_of(math.min(y, x)) == expected &&
+        type_of(math.clamp(x, y, y)) == expected && type_of(math.clamp(y, y, x)) == expected &&
+        type_of(math.max(math.min(x, y), y)) == expected
+}
+
+fn added(A generic, B generic, x A, y B) -> i64 {
+    mut m = math.max(x, y)
+    return m + 50
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut x i64 = 100
+    mut y i8 = 1
+    mut a f64 = 2.75
+    mut b f32 = 1.25
+    if widths(i64, i8, x, y, "i64") { passed += 1 } otherwise { failed += 1 }
+    if widths(f64, f32, a, b, "f64") { passed += 1 } otherwise { failed += 1 }
+    if added(i64, i8, x, y) == 150 { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}
