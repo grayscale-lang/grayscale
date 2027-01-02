@@ -36,13 +36,12 @@ fn finish(&task Task) {
 fn main() {
     mut tasks [Task] = {
         Task{title: "Fix parser bug", done: false},
-        Task{title: "Write docs", done: false},
-        Task{title: "Ship release", done: false}
+        Task{title: "Update docs", done: false},
+        Task{title: "Plan next release", done: false}
     }
 
-    finish(tasks[0])
-
     for_each task in tasks {
+        finish(tasks)
         println(task.describe())
     }
 }
