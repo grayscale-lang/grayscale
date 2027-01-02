@@ -3778,6 +3778,7 @@ fn gen_math_call(generator ^CodeGen, node ^ast.AstNode, function_name string) ->
         }
         return "gray_math_${function_name}_${math_suffix(result_type)}(${gen_args(generator, arguments)})"
     }
+    if function_name == "sign" { return "gray_math_sign(${gen_expr(generator, arguments[0])})" }
     // a wide integer argument converts to the float the function takes
     mut math_pieces [string] = {}
     for_each math_arg in arguments {

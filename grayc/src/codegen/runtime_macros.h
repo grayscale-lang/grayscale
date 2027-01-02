@@ -812,6 +812,13 @@
     X(gray_math_remap) \
     X(gray_math_round) \
     X(gray_math_sign) \
+    X(gray_math_sign_f64) \
+    X(gray_math_sign_i128) \
+    X(gray_math_sign_i256) \
+    X(gray_math_sign_i64) \
+    X(gray_math_sign_u128) \
+    X(gray_math_sign_u256) \
+    X(gray_math_sign_u64) \
     X(gray_math_sin) \
     X(gray_math_sinh) \
     X(gray_math_sqrt) \

@@ -13,6 +13,7 @@
 #define GRAY_MATH_H
 
 #include "../runtime/runtime.h"
+#include "../runtime/bigint.h"
 
 /* This header's basename collides with the system <math.h>, and its inline
  * wrappers below need libc's declarations. In a grayc-generated program this
@@ -76,7 +77,7 @@ static inline double   gray_math_abs_f64(double value) { return fabs(value); }
 /*@man sign
  *@module math
  *@group Arithmetic
- *@sig sign(n i64) -> i64
+ *@sig sign(n T) -> i64
  *@desc Returns -1 if n is negative, 0 if zero, or 1 if positive.
  *@example
  *   import @math
@@ -85,7 +86,25 @@ static inline double   gray_math_abs_f64(double value) { return fabs(value); }
  *   println(math.sign(3))
  *@end
  */
-static inline int64_t gray_math_sign(int64_t value) { return value > 0 ? 1 : (value < 0 ? -1 : 0); }
+static inline int64_t gray_math_sign_i64(int64_t value) { return (value > 0) - (value < 0); }
+static inline int64_t gray_math_sign_u64(uint64_t value) { return value != 0; }
+static inline int64_t gray_math_sign_f64(double value) { return (value > 0) - (value < 0); }
+static inline int64_t gray_math_sign_i128(gray_i128 value) {
+    return gray_i128_gt(value, GRAY_I128_ZERO) - gray_i128_lt(value, GRAY_I128_ZERO);
+}
+static inline int64_t gray_math_sign_i256(gray_i256 value) {
+    return gray_i256_gt(value, GRAY_I256_ZERO) - gray_i256_lt(value, GRAY_I256_ZERO);
+}
+static inline int64_t gray_math_sign_u128(gray_u128 value) { return !gray_u128_eq(value, GRAY_U128_ZERO); }
+static inline int64_t gray_math_sign_u256(gray_u256 value) { return !gray_u256_eq(value, GRAY_U256_ZERO); }
+
+/* Select before conversion. The controlling expression is never evaluated. */
+#define gray_math_sign(value) _Generic((value), \
+    float: gray_math_sign_f64, double: gray_math_sign_f64, \
+    unsigned long: gray_math_sign_u64, unsigned long long: gray_math_sign_u64, \
+    gray_i128: gray_math_sign_i128, gray_u128: gray_math_sign_u128, \
+    gray_i256: gray_math_sign_i256, gray_u256: gray_math_sign_u256, \
+    default: gray_math_sign_i64)(value)
 
 /*@man min
  *@module math
