@@ -137,9 +137,17 @@ function Test-ShouldFail {
     }
 }
 
+function Get-TestFiles {
+    param([string]$Directory, [switch]$Recurse)
+    Get-ChildItem -LiteralPath $Directory -File -Recurse:$Recurse |
+        Where-Object { $_.Extension -in '.gray', '.grayscale' }
+}
+
 function Get-MainFile {
     param([string]$Directory)
-    Get-ChildItem -Path $Directory -Recurse -Filter 'main.gray' -File |
+    Get-TestFiles -Directory $Directory -Recurse |
+        Where-Object { $_.BaseName -eq 'main' } |
+        Sort-Object FullName |
         Select-Object -First 1 -ExpandProperty FullName
 }
 
@@ -200,7 +208,7 @@ foreach ($category in @('core', 'stdlib')) {
     if (-not (Should-Run $category)) { continue }
     $dir = Join-Path $TestDir "pass\$category"
     if (-not (Test-Path $dir)) { continue }
-    foreach ($f in Get-ChildItem -Path $dir -Filter *.gray -File) {
+    foreach ($f in Get-TestFiles -Directory $dir) {
         Test-ShouldPass "$category/$($f.BaseName)" @($f.FullName)
     }
 }
@@ -220,7 +228,7 @@ if (Should-Run 'new') {
     if (Test-Path $dir) {
         Write-Host ''
         Write-Host 'NEW template tests:'
-        foreach ($f in Get-ChildItem -Path $dir -Filter *.gray -File) {
+        foreach ($f in Get-TestFiles -Directory $dir) {
             Test-ShouldPass "new/$($f.BaseName)" @($f.FullName)
         }
         foreach ($d in Get-ChildItem -Path $dir -Directory) {
@@ -236,7 +244,7 @@ if (Should-Run 'stress') {
         $dir = Join-Path $TestDir "pass\stress\$sub"
         if (-not (Test-Path $dir)) { continue }
         if (-not $printed) { Write-Host ''; Write-Host 'STRESS tests:'; $printed = $true }
-        foreach ($f in Get-ChildItem -Path $dir -Filter *.gray -File) {
+        foreach ($f in Get-TestFiles -Directory $dir) {
             Test-ShouldPass "stress/$sub/$($f.BaseName)" @($f.FullName)
         }
     }
@@ -247,7 +255,7 @@ if (Should-Run 'warnings') {
     if (Test-Path $dir) {
         Write-Host ''
         Write-Host 'WARNING tests:'
-        foreach ($f in Get-ChildItem -Path $dir -Filter *.gray -File) {
+        foreach ($f in Get-TestFiles -Directory $dir) {
             $label = "warnings/$($f.BaseName)"
             if ($f.BaseName -notmatch '^(W\d+)') {
                 Write-Fail $label '(filename does not name a W-code)'
@@ -272,7 +280,7 @@ Write-Host 'FAIL tests (expecting errors):'
 if (Should-Run 'errors') {
     $dir = Join-Path $TestDir 'fail\errors'
     if (Test-Path $dir) {
-        foreach ($f in Get-ChildItem -Path $dir -Filter *.gray -File) {
+        foreach ($f in Get-TestFiles -Directory $dir) {
             Test-ShouldFail "errors/$($f.BaseName)" @($f.FullName)
         }
     }
@@ -285,7 +293,7 @@ Get-ChildItem -Path $GrayRepoRoot -Filter *.graydb -File -ErrorAction SilentlyCo
 if (Should-Run 'multi-file') {
     $dir = Join-Path $TestDir 'fail\multi-file'
     if (Test-Path $dir) {
-        foreach ($f in Get-ChildItem -Path $dir -Filter *.gray -File) {
+        foreach ($f in Get-TestFiles -Directory $dir) {
             Test-ShouldFail "multi-file/$($f.BaseName)" @($f.FullName)
         }
         foreach ($d in Get-ChildItem -Path $dir -Directory) {
