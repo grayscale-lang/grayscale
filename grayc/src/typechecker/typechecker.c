@@ -7575,6 +7575,17 @@ static void reject_payload_variant_without_payload(TypeChecker *checker, AstNode
     }
 }
 
+static void check_enum_member(TypeChecker *checker, AstNode *node, int enum_index,
+                              const char *enum_name, const char *member) {
+    for (int i = 0; i < checker->enum_value_counts[enum_index]; i++) {
+        if (strcmp(checker->enum_values[enum_index][i], member) == 0) {
+            reject_payload_variant_without_payload(checker, node, enum_index, member);
+            return;
+        }
+    }
+    NODE_ERROR_FORMATTED(checker, node, "E3047", named_type_display_name(checker, enum_name), member);
+}
+
 /* Resolve .VARIANT implicit enum selector using expected type context.
  * Sets node->data.implicit_enum.resolved_enum on success. */
 static GrayType *resolve_implicit_enum(TypeChecker *checker, AstNode *node) {
@@ -12834,25 +12845,9 @@ static GrayType *resolve_member_expression(TypeChecker *checker, AstNode *node) 
         if (aliased_type != prefixed_type && is_enum_name(checker, aliased_type))
             snprintf(prefixed_type, sizeof(prefixed_type), "%s", checker_resolve_enum_key(checker, aliased_type));
         /* Check if it's a module-qualified enum access */
-        if (is_enum_name(checker, prefixed_type)) {
-            /* Validate variant exists */
-            bool member_found = false;
-            for (int enum_index = find_enum_index(checker, prefixed_type);
-                 enum_index >= 0; enum_index = -1) {
-                {
-                    for (int variant_index = 0; variant_index < checker->enum_value_counts[enum_index]; variant_index++) {
-                        if (strcmp(checker->enum_values[enum_index][variant_index], member) == 0) {
-                            member_found = true;
-                            break;
-                        }
-                    }
-                    break;
-                }
-            }
-            if (!member_found) {
-                NODE_ERROR_FORMATTED(checker, node, "E3047", named_type_display_name(checker, prefixed_type), member);
-            }
-            else reject_payload_variant_without_payload(checker, node, find_enum_index(checker, prefixed_type), member);
+        int enum_index = find_enum_index(checker, prefixed_type);
+        if (enum_index >= 0) {
+            check_enum_member(checker, node, enum_index, prefixed_type, member);
             /* Mark module as used */
             mark_import_used(checker, module_name);
             result = type_enum(prefixed_type);
@@ -12906,30 +12901,14 @@ static GrayType *resolve_member_expression(TypeChecker *checker, AstNode *node) 
 
         /* Check if it's an enum access: Color.RED (also via type alias) */
         const char *resolved_object = resolve_type_alias(checker, object_name);
-        if (is_enum_name(checker, resolved_object)) {
+        int enum_index = find_enum_index(checker, resolved_object);
+        if (enum_index >= 0) {
             if (strcmp(object_name, resolved_object) == 0)
                 checker_cache_resolution(checker, object, object_name);
             /* Rewrite the label to the resolved enum name for codegen */
             object->data.label.value = resolved_object;
-            warn_if_enum_deprecated(checker, node, find_enum_index(checker, resolved_object));
-            /* Validate member exists */
-            bool member_found = false;
-            for (int enum_index = find_enum_index(checker, resolved_object);
-                 enum_index >= 0; enum_index = -1) {
-                {
-                    for (int variant_index = 0; variant_index < checker->enum_value_counts[enum_index]; variant_index++) {
-                        if (strcmp(checker->enum_values[enum_index][variant_index], member) == 0) {
-                            member_found = true;
-                            break;
-                        }
-                    }
-                    break;
-                }
-            }
-            if (!member_found) {
-                NODE_ERROR_FORMATTED(checker, node, "E3047", named_type_display_name(checker, resolved_object), member);
-            }
-            else reject_payload_variant_without_payload(checker, node, find_enum_index(checker, resolved_object), member);
+            warn_if_enum_deprecated(checker, node, enum_index);
+            check_enum_member(checker, node, enum_index, resolved_object, member);
             result = type_enum(checker_resolve_enum_key(checker, resolved_object));
             return result;
         }
@@ -19830,14 +19809,7 @@ static void check_when_statement(TypeChecker *checker, AstNode *node) {
         }
         if (enum_name) {
             /* Find the enum's variants */
-            int matched_enum_index = -1;
-            for (int enum_index = find_enum_index(checker, enum_name);
-                 enum_index >= 0; enum_index = -1) {
-                {
-                    matched_enum_index = enum_index;
-                    break;
-                }
-            }
+            int matched_enum_index = find_enum_index(checker, enum_name);
             if (matched_enum_index >= 0) {
                 int variant_count = checker->enum_value_counts[matched_enum_index];
                 const char **variants = checker->enum_values[matched_enum_index];
