@@ -75,7 +75,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build gray (self-hosted compiler embedded)
-        run: make selfhost build VERSION="$RELEASE_TAG"
+        run: |
+          make selfhost build VERSION="$RELEASE_TAG"
+          test ! -e grayc/grayc
+          cmp selfhost/build/selfhost_grayc.bin cli/runtime/grayc
 
       # A wrong-architecture compiler still packages cleanly; the failure only
       # shows up as an exec-format error on a user's machine.

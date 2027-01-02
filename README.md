@@ -103,9 +103,24 @@ make selfhost build
 make selfhost install
 ```
 
-The compiler is written in Grayscale. `make selfhost build` builds `grayc` from source first and uses it to build the compiler, so no installed `gray` is needed.
+On macOS and Linux, `make selfhost build` verifies the [pinned C snapshot](bootstrap/README.md)
+and compiles it with the system C toolchain. That compiler builds the current
+Grayscale compiler, which then rebuilds itself. No installed Grayscale compiler
+or network access is needed. Install gzip and either sha256sum or shasum.
+Windows retains the handwritten C bootstrap.
 
-`make install`, `gray update`, and `gray install` also install tab completion
+For verification or recovery, use these commands from the repository root.
+
+| Command | Purpose |
+|---|---|
+| `make verify-seed` | Check the snapshot’s SHA-256 checksum without building anything. |
+| `make verify-bootstrap` | Build from the snapshot on macOS or Linux and compare the stage 2 and stage 3 compilers byte for byte. This skips the integration suite. |
+| `make selfhost build SEED=/path/to/seed.bin` | Start from a compatible standalone compiler saved from a previous build (`selfhost/build/selfhost_grayc.bin`). |
+| `make selfhost build BOOTSTRAP=grayc` | Rebuild using the handwritten C compiler for recovery. |
+
+An invalid seed stops the build. Omit `SEED` when using `BOOTSTRAP=grayc`.
+
+`make selfhost install`, `gray update`, and `gray install` also install tab completion
 for your shell (bash, zsh, or fish) when its completion directory
 is writable, and never edit an rc file. See `gray completion` in `STANDARD.md`
 for where each shell's script goes.
