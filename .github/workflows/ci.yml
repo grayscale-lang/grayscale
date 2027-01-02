@@ -9,6 +9,39 @@ on:
       - main
 
 jobs:
+  bootstrap:
+    name: Snapshot bootstrap (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Reject a modified seed
+        run: |
+          mkdir -p "$RUNNER_TEMP/tampered/bootstrap"
+          cd "$RUNNER_TEMP/tampered"
+          cp "$GITHUB_WORKSPACE"/bootstrap/seed.* bootstrap/
+          printf x >> bootstrap/seed.c.gz
+          if make -f "$GITHUB_WORKSPACE/Makefile" verify-seed > check.log 2>&1; then
+            exit 1
+          fi
+          grep -F 'bootstrap/seed.c.gz: FAILED' check.log
+
+      - name: Bootstrap offline and compare stages 2 and 3
+        run: |
+          make verify-bootstrap
+          test ! -e grayc/grayc
+          cmp selfhost/build/selfhost_grayc.bin cli/runtime/grayc
+
+      - name: Run integration tests with the verified stage 2 compiler
+        run: |
+          export GRAY_COMPILER_PATH="$PWD/selfhost/build/selfhost_grayc.bin"
+          "$GRAY_COMPILER_PATH" build scripts/run_tests.gray -o selfhost/build/run_tests.bin -q all
+          selfhost/build/run_tests.bin
+
   test:
     name: Build and Test (self-hosted)
     runs-on: ${{ matrix.os }}

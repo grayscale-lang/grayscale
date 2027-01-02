@@ -4,7 +4,7 @@
 #   make grayc <target>      the C compiler (grayc/)
 #   make selfhost <target>   the compiler written in Grayscale (selfhost/)
 .DEFAULT_GOAL := help
-.PHONY: grayc selfhost compiler-grayc compiler-selfhost \
+.PHONY: verify-seed bootstrap verify-bootstrap grayc selfhost compiler-grayc compiler-selfhost \
        build hooks embed-tag stubs install uninstall clean help leaks benchmark \
        generate-errors generate-sized-type-tests check-error-codes check-stray-binaries \
        test test-unit test-e2e test-integration \
@@ -17,7 +17,7 @@ COMPILER_TARGETS := build install test test-unit test-e2e test-integration test-
 GRAYC_ONLY_TARGETS := test-unit test-e2e test-ubsan test-asan leaks
 
 # Reject unknown or malformed targets before running anything.
-KNOWN_TARGETS := hooks embed-tag stubs uninstall clean help $(COMPILER_TARGETS)
+KNOWN_TARGETS := verify-seed bootstrap verify-bootstrap hooks embed-tag stubs uninstall clean help $(COMPILER_TARGETS)
 PICKED := $(filter $(COMPILER_NAMES),$(MAKECMDGOALS))
 ACTION := $(filter-out $(COMPILER_NAMES),$(MAKECMDGOALS))
 UNKNOWN_TARGETS := $(filter-out $(KNOWN_TARGETS),$(ACTION))
@@ -106,6 +106,18 @@ make build - Build the gray binary (compiler embedded)
     VERSION=<tag>   Version string baked into the binary (default: git describe)
 
   Example: CC=clang VERSION=v0.12.0 make selfhost build
+endef
+
+define HELP_verify-seed
+make verify-seed - Check the compressed bootstrap snapshot checksum.
+endef
+
+define HELP_bootstrap
+make bootstrap - Build the CLI offline from the pinned C snapshot (macOS and Linux).
+endef
+
+define HELP_verify-bootstrap
+make verify-bootstrap - Build from the snapshot and compare stages 2 and 3.
 endef
 
 define HELP_hooks
@@ -363,6 +375,9 @@ else
 	@echo "  leaks       - Check the compiler for memory leaks (macOS: leaks, Linux: valgrind)"
 	@echo ""
 	@echo "Targets with no compiler (make <target>):"
+	@echo "  verify-seed       - Check the pinned snapshot checksum"
+	@echo "  bootstrap         - Build the CLI from the pinned C snapshot"
+	@echo "  verify-bootstrap  - Compare compiler generations from the snapshot"
 	@echo "  hooks      - Enable the repo git hooks (gray fmt check on commit)"
 	@echo "  stubs      - Create empty embed stubs"
 	@echo "  embed-tag  - Print the content hash that names the extracted runtime directory"
@@ -561,6 +576,36 @@ check-error-codes: $(COMPILER_PREREQ)
 
 check-stray-binaries: $(COMPILER_PREREQ)
 	@$(COMPILER) build scripts/check_stray_binaries.gray -o check_stray_binaries && { ./check_stray_binaries; status=$$?; rm -f check_stray_binaries$(EXE); exit $$status; }
+
+# Keep the snapshot path opt-in until it passes native CI.
+verify-seed:
+	@if command -v sha256sum >/dev/null 2>&1; then sha256sum -c bootstrap/seed.sha256; \
+	else shasum -a 256 -c bootstrap/seed.sha256; fi
+
+bootstrap: verify-seed
+	@"$(MAKE)" -C grayc libgrayrt.a
+	@echo "Building Stage 0 from $$(cat bootstrap/VERSION)"
+	@mkdir -p $(SELFHOST_BUILD)
+	@gzip -dc bootstrap/seed.c.gz > $(SELFHOST_BUILD)/seed.c
+	@case "$$($(CC) --version)" in *clang*) set -- -fbracket-depth=4096 ;; *) set -- ;; esac; \
+	case "$$(uname -s)" in \
+	  Darwin) set -- "$$@" -Wl,-dead_strip ;; \
+	  Linux) set -- "$$@" -Wl,--gc-sections -ldl -pthread ;; \
+	  *) echo "Snapshot bootstrap currently supports macOS and Linux" >&2; exit 1 ;; \
+	esac; \
+	$(CC) -std=c11 -O0 -D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 \
+	  -D_DARWIN_C_SOURCE -DGRAY_GENERATED_C=1 -ffp-contract=off \
+	  -ffunction-sections -fdata-sections -isystem grayc/src/runtime \
+	  -isystem grayc/src/stdlib -isystem grayc/src $(SELFHOST_BUILD)/seed.c \
+	  grayc/libgrayrt.a "$$@" -lm -o $(SELFHOST_BUILD)/seed.bin
+	@"$(MAKE)" selfhost build SEED=$(SELFHOST_BUILD)/seed.bin
+
+# Use the same executable basename for both stages (Mach-O code signatures).
+verify-bootstrap: bootstrap
+	@mkdir -p $(SELFHOST_BUILD)/stage3
+	@$(SELFHOST_DRIVER) build selfhost/driver/main.gray -o $(SELFHOST_BUILD)/stage3/selfhost_grayc.bin -q all
+	@cmp $(SELFHOST_DRIVER) $(SELFHOST_BUILD)/stage3/selfhost_grayc.bin
+	@echo "Stages 2 and 3 are byte-identical"
 
 # ===== Self-hosted compiler targets =====
 # make selfhost test-integration (and make selfhost test) runs scripts/run_tests.gray against the self-hosted compiler.
