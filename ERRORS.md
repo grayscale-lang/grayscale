@@ -3,7 +3,7 @@
 > Auto-generated from `grayc/src/util/error_codes.h`. Do not edit manually.
 > Run `make grayc generate-errors` to regenerate.
 
-**Total: 600 codes** (416 errors, 18 warnings, 166 panics)
+**Total: 601 codes** (417 errors, 18 warnings, 166 panics)
 
 ---
 
@@ -297,6 +297,7 @@
 | `E3217` | types | '%s' nests types more than %d levels deep |
 | `E3218` | types | variable '%s' needs a type or a value |
 | `E3219` | types | member '%s' of '%s' is read-only |
+| `E3220` | types | expression has no effect |
 | `E4001` | names | undefined variable '%s' |
 | `E4002` | names | undefined function '%s' |
 | `E4003` | names | variable '%s' already declared in this scope (line %d) |
@@ -651,4 +652,4 @@ Runtime panics are fatal errors that terminate the program immediately. They are
 
 ---
 
-*Generated on 2027-01-02 01:15:58 UTC*
+*Generated on 2027-01-02 06:06:51 UTC*

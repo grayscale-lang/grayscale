@@ -312,7 +312,8 @@
     GRAY_ERROR("E3216", "safety", "cannot pass a string to '%s'; the C function keeps the pointer past the string's scope. Pass to_c_string(...) instead") \
     GRAY_ERROR("E3217", "types", "'%s' nests types more than %d levels deep") \
     GRAY_ERROR("E3218", "types", "variable '%s' needs a type or a value") \
-    GRAY_ERROR("E3219", "types", "member '%s' of '%s' is read-only")
+    GRAY_ERROR("E3219", "types", "member '%s' of '%s' is read-only") \
+    GRAY_ERROR("E3220", "types", "expression has no effect")
 
 /* --- E4xxx: Name Problems (References) --- */
 #define GRAY_REFERENCE_ERRORS \

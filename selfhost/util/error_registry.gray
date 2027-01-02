@@ -300,6 +300,7 @@ fn error_registry() -> map[string:string] {
         "E3217": "'%s' nests types more than %d levels deep",
         "E3218": "variable '%s' needs a type or a value",
         "E3219": "member '%s' of '%s' is read-only",
+        "E3220": "expression has no effect",
         "E4001": "undefined variable '%s'",
         "E4002": "undefined function '%s'",
         "E4003": "variable '%s' already declared in this scope (line %d)",

@@ -18423,6 +18423,7 @@ static void check_expression_statement(TypeChecker *checker, AstNode *node) {
         (written->data.postfix.operator == TOKEN_INCREMENT || written->data.postfix.operator == TOKEN_DECREMENT);
     const char *step_name = is_step ? whole_variable_write_name(written->data.postfix.left) : NULL;
     bool step_was_used = symbol_was_used_before_write(checker, step_name);
+    int errors_before = diagnostic_error_count(checker->diagnostics);
     checker->statement_expression = written;
     GrayType *expression_type = resolve_expression(checker, node->data.expression_statement.expression);
     checker->statement_expression = NULL;
@@ -18433,7 +18434,12 @@ static void check_expression_statement(TypeChecker *checker, AstNode *node) {
         const char *name = expression->data.label.value;
         if (typechecker_is_builtin(name) || find_function(checker, name)) {
             NODE_ERROR_FORMATTED(checker, expression, "E3081", name, name);
+            return;
         }
+    }
+    if (expression && expression->kind != NODE_CALL_EXPRESSION && !is_step &&
+        diagnostic_error_count(checker->diagnostics) == errors_before) {
+        NODE_ERROR_HELP(checker, expression, "E3220", "use println() to print the value or assign it to a variable");
     }
     check_discarded_call_result(checker, node, expression, expression_type);
     /* Pointer checker: a bare @mem lifecycle call as a statement —

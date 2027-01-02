@@ -1,0 +1,12 @@
+// expect-error: E3220
+
+fn main() {
+    if false {
+        println("hello")
+    } otherwise {
+        "random string"
+    }
+    42
+    true
+    1 + 2
+}

@@ -8635,10 +8635,12 @@ fn is_side_effect_call(name string) -> bool {
 fn check_expression_statement(checker ^TypeChecker, node ^ast.AstNode) {
     expr = node^.expr_stmt^.expr
     mut step_name = ""
-    if expr != nil && expr^.kind == ast.NodeKind.POSTFIX_EXPR && (expr^.postfix^.op == token.TokenKind.INCREMENT || expr^.postfix^.op == token.TokenKind.DECREMENT) {
+    is_step = expr != nil && expr^.kind == ast.NodeKind.POSTFIX_EXPR && (expr^.postfix^.op == token.TokenKind.INCREMENT || expr^.postfix^.op == token.TokenKind.DECREMENT)
+    if is_step {
         step_name = whole_variable_write_name(expr^.postfix^.left)
     }
     step_was_used = symbol_was_used_before_write(checker, step_name)
+    errors_before = diagnostic_error_count(checker)
     checker^.statement_expression = expr
     expr_type = resolve_expression(checker, expr)
     checker^.statement_expression = nil
@@ -8653,8 +8655,11 @@ fn check_expression_statement(checker ^TypeChecker, node ^ast.AstNode) {
         if reserved.is_reserved_builtin_func_name(name) || find_func(checker, name) != nil {
             message = fmt.sprintf("function '%s' used as a statement without being called; did you mean '%s()'?", {name, name})
             add_diagnostic(checker, "E3081", message, expr^.tok.file, expr^.tok.line, expr^.tok.col)
+            return
         }
-        return
+    }
+    if expr^.kind != ast.NodeKind.CALL_EXPR && !is_step && diagnostic_error_count(checker) == errors_before {
+        add_diagnostic_help(checker, "E3220", error_registry.registry_message("E3220"), "use println() to print the value or assign it to a variable", expr^.tok.file, expr^.tok.line, expr^.tok.col)
     }
 
     check_discarded_call_result(checker, node, expr, expr_type)

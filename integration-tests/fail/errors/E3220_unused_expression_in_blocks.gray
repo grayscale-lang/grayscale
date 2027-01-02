@@ -1,0 +1,16 @@
+// expect-error: E3220
+
+const Point struct {
+    x i64
+}
+
+fn main() {
+    mut point = Point{x: 5}
+    for i in range(0, 2) {
+        i == 1
+    }
+    when point.x {
+        is 5 { point.x }
+        default { point }
+    }
+}
