@@ -2553,6 +2553,9 @@ fn parse_func_declaration(parser ^Parser) -> ^ast.AstNode {
                 params[index].default_value = params[index + 1].default_value
             }
         }
+        if params[index].is_type_param && params[index].is_mutable {
+            report_at(parser, "E2106", node^.tok.line, node^.tok.col)
+        }
         if params[index].type_name == "" && params[index].default_value == nil {
             add_error(parser, "E2002", fmt.sprintf("parameter '%s' is missing a type; every parameter must have a type (e.g., %s i64)", {params[index].name, params[index].name}), node^.tok.line, node^.tok.col)
         }

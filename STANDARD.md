@@ -2988,6 +2988,7 @@ A name declared by a `generic` parameter is valid anywhere a type is: in later p
 
 - **Declared before use.** A `generic` parameter must be declared before any parameter type that uses its name Return types follow the parameter list, so they can use every one.
 - **No default value.** A `generic` parameter's argument is the type the caller passes.
+- A type parameter cannot be marked mutable (`&T generic`). The `&` marker applies to runtime values, including parameters such as `&v T` and callback parameters in `func(&T)`.
 - **The argument is a type name.** A struct, enum, primitive, alias of any of those, or module-qualified type name. A name that names no type, or anything else, is an error:
 
 ```gray

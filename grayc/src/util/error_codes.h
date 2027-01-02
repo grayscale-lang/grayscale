@@ -109,7 +109,8 @@
     GRAY_ERROR("E2102", "syntax", "'or_default' needs a binding to substitute into; write 'mut value = call() or_default fallback'") \
     GRAY_ERROR("E2103", "syntax", "a label can only be placed before a loop; '%s' is followed by something that is not 'for', 'for_each', 'as_long_as' or 'loop'") \
     GRAY_ERROR("E2104", "syntax", "statements on the same line must be separated by ';'; add ';' between them or start the next statement on a new line") \
-    GRAY_ERROR("E2105", "syntax", "expected a type; write it on the same line, after the name, and separate names that share a type with ','")
+    GRAY_ERROR("E2105", "syntax", "expected a type; write it on the same line, after the name, and separate names that share a type with ','") \
+    GRAY_ERROR("E2106", "syntax", "a 'generic' parameter cannot be mutable; remove '&' from the type parameter")
 
 /* --- E3xxx: Type Problems (Typechecker) --- */
 #define GRAY_TYPE_ERRORS \

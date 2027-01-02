@@ -3,7 +3,7 @@
 > Auto-generated from `grayc/src/util/error_codes.h`. Do not edit manually.
 > Run `make grayc generate-errors` to regenerate.
 
-**Total: 599 codes** (415 errors, 18 warnings, 166 panics)
+**Total: 600 codes** (416 errors, 18 warnings, 166 panics)
 
 ---
 
@@ -97,6 +97,7 @@
 | `E2103` | syntax | a label can only be placed before a loop; '%s' is followed by something that is not 'for', 'for_each', 'as_long_as' or 'loop' |
 | `E2104` | syntax | statements on the same line must be separated by ';'; add ';' between them or start the next statement on a new line |
 | `E2105` | syntax | expected a type; write it on the same line, after the name, and separate names that share a type with ',' |
+| `E2106` | syntax | a 'generic' parameter cannot be mutable; remove '&' from the type parameter |
 | `E3001` | types | type mismatch: cannot assign %s to %s |
 | `E3002` | types | invalid operands: cannot use '%s' with %s and %s |
 | `E3003` | types | %s index must be an integer, got %s |
@@ -412,7 +413,7 @@
 | `E6015` | imports | C header '%s' could not be found for the current target |
 | `E6016` | imports | C header '%s' conflicts with C header '%s': both declare '%s' with incompatible types |
 | `E6017` | imports | import '%s' matches both a .gray and a .grayscale file; import one by its full file name |
-| `E7014` | stdlib | cannot convert %lld to char; value must be a valid Unicode scalar value (0 to 1114111, excluding the surrogates 55296 to 57343) |
+| `E7014` | stdlib | cannot convert %s to char; value must be a valid Unicode scalar value (0 to 1114111, excluding the surrogates 55296 to 57343) |
 | `E7015` | stdlib | 'len()' is not supported for type '%s' |
 | `E9002` | stdlib | 'arrays.%s()' requires a numeric array, got array of '%s' |
 | `E9003` | stdlib | 'arrays.%s()' requires a function reference; use '()func_name' to pass a function |
@@ -650,4 +651,4 @@ Runtime panics are fatal errors that terminate the program immediately. They are
 
 ---
 
-*Generated on 2026-12-13 17:33:52 UTC*
+*Generated on 2027-01-02 01:15:58 UTC*
