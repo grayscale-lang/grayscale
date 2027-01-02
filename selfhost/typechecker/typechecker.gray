@@ -6460,8 +6460,14 @@ fn resolve_stdlib_call(checker ^TypeChecker, node ^ast.AstNode, signature ^stdli
     }
     // map[$elem0:i64]: arrays.counts keys the tally by the array's element type
     if ret == `map[$elem0:i64]` {
-        if len(arg_types) == 0 || arg_types[0]^.kind != types.TypeKind.ARRAY || arg_types[0]^.element_type == "" { return checker^.pool^.type_unknown }
-        return types.type_map(checker^.pool, arg_types[0]^.element_type, "i64")
+        if len(arg_types) == 0 { return checker^.pool^.type_unknown }
+        first = arg_types[0]
+        // Keep the map separator distinct from the deferred element lookup.
+        if first^.kind == types.TypeKind.UNKNOWN && strings.starts_with(first^.name, "?") {
+            return types.type_map(checker^.pool, "?element=${first^.name}", "i64")
+        }
+        if first^.kind != types.TypeKind.ARRAY || first^.element_type == "" { return checker^.pool^.type_unknown }
+        return types.type_map(checker^.pool, first^.element_type, "i64")
     }
     return checker_type_from_name(checker, ret)
 }

@@ -10,6 +10,19 @@ fn frequencies(T generic, a [T], expected string) -> bool {
         arrays.counts(a)[a[0]] == 2 && inferred[a[2]] == 1
 }
 
+alias Numbers = [i64]
+alias Values = [f64]
+alias Names = [string]
+
+fn whole_counts(T generic, a T, expected string) -> bool {
+    mut inferred = arrays.counts(a)
+    println(arrays.counts(a))
+    println(inferred)
+    return type_of(arrays.counts(a)) == expected && type_of(inferred) == expected &&
+        len(arrays.counts(a)) == 2 && len(inferred) == 2 &&
+        arrays.counts(a)[a[0]] == 2 && inferred[a[2]] == 1
+}
+
 fn main() {
     mut passed i64 = 0
     mut failed i64 = 0
@@ -32,6 +45,10 @@ fn main() {
     } otherwise {
         failed += 1
     }
+
+    if whole_counts(Numbers, numbers, "map[i64:i64]") { passed += 1 } otherwise { failed += 1 }
+    if whole_counts(Values, values, "map[f64:i64]") { passed += 1 } otherwise { failed += 1 }
+    if whole_counts(Names, names, "map[string:i64]") { passed += 1 } otherwise { failed += 1 }
 
     println("Passed: ${passed}, Failed: ${failed}")
     if failed > 0 {

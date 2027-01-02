@@ -399,6 +399,13 @@ fn substitute_generics(generator ^CodeGen, type_text string) -> string {
         }
         return widest
     }
+    if strings.starts_with(type_text, "map[?element=") {
+        key = eff(generator, map_key_type(type_text))
+        return "map[${key}:${map_value_type(type_text)}]"
+    }
+    if strings.starts_with(type_text, "?element=") {
+        return array_element_type(eff(generator, strings.slice(type_text, 9, len(type_text))))
+    }
     if strings.starts_with(type_text, "?iter_") {
         separator = strings.index_of(type_text, ":")
         if separator >= 0 {

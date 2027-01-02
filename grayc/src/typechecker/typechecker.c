@@ -4462,7 +4462,12 @@ static GrayType *resolve_return_type(TypeChecker *checker, const StdlibFunctionM
         return type_array(type_name(first));
     }
     if (strcmp(return_type_name, "map[$elem0:i64]") == 0) {
-        GrayType *element = array_element_type(checker, stdlib_result_array_type(checker, metadata, node));
+        GrayType *array = stdlib_result_array_type(checker, metadata, node);
+        /* Keep the map shape while the whole array is a type parameter.
+         * Use '=' here because ':' separates the map key and value. */
+        if (array->kind == TYPE_KIND_UNKNOWN && array->name && array->name[0] == '?')
+            return type_from_name(typechecker_format(checker, "map[?element=%s:i64]", array->name));
+        GrayType *element = array_element_type(checker, array);
         /* A named generic key still determines the map shape. */
         if (element == &TYPE_UNKNOWN) return element;
         return type_from_name(typechecker_format(checker, "map[%s:i64]", type_name(element)));

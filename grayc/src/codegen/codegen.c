@@ -681,7 +681,12 @@ static const char *codegen_effective_type_string(CodeGen *codegen, const char *t
         }
         return common->name;
     }
-    if (strncmp(type_name, "?element:", 9) == 0) {
+    if (strncmp(type_name, "map[?element=", 13) == 0) {
+        GrayType *map = type_from_name(type_name);
+        const char *key = codegen_effective_type_string(codegen, map->key_type);
+        return arena_format(codegen->modules->arena, "map[%s:%s]", key, map->value_type);
+    }
+    if (strncmp(type_name, "?element:", 9) == 0 || strncmp(type_name, "?element=", 9) == 0) {
         GrayType *container = type_from_name(codegen_effective_type_string(codegen, type_name + 9));
         if (container && container->kind == TYPE_KIND_ARRAY) return container->element_type;
         if (container && container->kind == TYPE_KIND_MAP) return container->value_type;
