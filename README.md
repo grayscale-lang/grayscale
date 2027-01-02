@@ -171,8 +171,8 @@ gray install build8      # a specific experimental build
 
 ## Showcase
 
-- [GrayUtils](https://github.com/SchoolyB/GrayUtils) — a collection of useful utils written in Grayscale
-- [gray-lang](https://github.com/prjctimg/gray-lang) — a work-in-progress port of algorithms and data structures from TheAlgorithms/Rust to Grayscale by [prjctimg](https://github.com/prjctimg).
+- [GrayUtils](https://github.com/SchoolyB/GrayUtils) — a collection of useful utils written in Grayscale by [SchoolyB](https://github.com/schoolyb)
+- [TheAlgorithms](https://github.com/prjctimg/gray-lang) — a work-in-progress port of algorithms and data structures from TheAlgorithms/Rust written in Grayscale by [prjctimg](https://github.com/prjctimg).
 
 ---
 
