@@ -3703,7 +3703,7 @@ static bool emit_wrapping_call(CodeGen *codegen, AstNode *node, const char *func
 }
 
 static void emit_arrays_value_call(CodeGen *codegen, const char *function_name, AstNode *array_argument,
-                                   AstNode *value_argument);
+                                   AstNode *value_argument, bool array_first);
 
 static void emit_infix_expression(CodeGen *codegen, AstNode *node) {
     TokenType operator = node->data.infix.operator;
@@ -3971,7 +3971,7 @@ static void emit_infix_expression(CodeGen *codegen, AstNode *node) {
         if (negated) emit(codegen, "!");
         codegen->needs_arrays_header = true;
         emit_arrays_value_call(codegen, "gray_arrays_contains", node->data.infix.right,
-            node->data.infix.left);
+            node->data.infix.left, false);
         return;
     }
 
@@ -7629,6 +7629,14 @@ static void emit_mutable_call_argument(CodeGen *codegen, AstNode *argument, bool
 
 /* --- @maps module --- */
 
+/* Resolve the collection's location before staging later arguments.
+ * A later argument can change the index selecting the destination. */
+static void emit_collection_target(CodeGen *codegen, AstNode *collection, const char *name) {
+    emit_formatted(codegen, "__auto_type %s = ", name);
+    emit_address_of(codegen, collection);
+    emit(codegen, "; ");
+}
+
 static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function_name) {
     GrayType *map_type = node->data.call.argument_count > 0
         ? codegen_effective_type(codegen, codegen_type_of(codegen, node->data.call.arguments[0])) : NULL;
@@ -7667,11 +7675,12 @@ static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function
         const char *c_key_type = "int64_t";
         if (map_type && map_type->kind == TYPE_KIND_MAP && map_type->key_type)
             c_key_type = gray_map_element_c_type(codegen, map_type->key_type);
-        emit_formatted(codegen, "({ %s _k = ", c_key_type);
+        emit(codegen, "({ ");
+        emit_collection_target(codegen, node->data.call.arguments[0], "_map");
+        emit_formatted(codegen, "%s _k = ", c_key_type);
         emit_map_slot_value(codegen, (map_type && map_type->kind == TYPE_KIND_MAP) ? map_type->key_type : NULL,
             node->data.call.arguments[1]);
-        emit_formatted(codegen, "; %s(", is_remove ? "gray_map_remove" : "gray_maps_contains_key");
-        emit_address_of(codegen, node->data.call.arguments[0]);
+        emit_formatted(codegen, "; %s(_map", is_remove ? "gray_map_remove" : "gray_maps_contains_key");
         if (is_remove) emit_formatted(codegen, ", &_k, \"%s\", %d); })", codegen_file_literal(codegen), node->token.line);
         else emit(codegen, ", &_k); })");
         return true;
@@ -7728,10 +7737,11 @@ static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function
             c_value_type = gray_map_element_c_type(codegen, map_type->value_type);
             if (is_wide_integer_type_name(map_type->value_type)) wide_integer_value = map_type->value_type;
         }
-        emit_formatted(codegen, "({ %s _cv = ", c_value_type);
+        emit(codegen, "({ ");
+        emit_collection_target(codegen, node->data.call.arguments[0], "_map");
+        emit_formatted(codegen, "%s _cv = ", c_value_type);
         emit_map_slot_value(codegen, wide_integer_value, node->data.call.arguments[1]);
-        emit(codegen, "; gray_maps_contains_value(");
-        emit_address_of(codegen, node->data.call.arguments[0]);
+        emit(codegen, "; gray_maps_contains_value(_map");
         emit(codegen, ", &_cv); })");
         return true;
     }
@@ -7756,12 +7766,12 @@ static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function
         bool copy_stored = in_loop ? type_needs_deep_copy(codegen, keyed_value_type)
                                    : type_shares_storage(codegen, keyed_value_type);
         bool copy_returned = type_shares_storage(codegen, keyed_value_type);
-        emit_formatted(codegen, "({ %s _ik = ", keyed_c_key);
+        emit(codegen, "({ ");
+        emit_collection_target(codegen, node->data.call.arguments[0], "_im");
+        emit_formatted(codegen, "%s _ik = ", keyed_c_key);
         emit_map_slot_value(codegen, keyed_key_type, node->data.call.arguments[1]);
         emit_formatted(codegen, "; %s _id = ", keyed_c_value);
         emit_map_slot_value(codegen, keyed_value_type, node->data.call.arguments[2]);
-        emit(codegen, "; GrayMap *_im = ");
-        emit_address_of(codegen, node->data.call.arguments[0]);
         emit(codegen, "; void *_ip = gray_map_get(_im, &_ik); if (!_ip) { ");
         if (copy_stored) {
             emit_formatted(codegen, "GrayArena *_esc = gray_default_arena; gray_default_arena = %s; "
@@ -7783,32 +7793,35 @@ static bool emit_maps_call(CodeGen *codegen, AstNode *node, const char *function
         return true;
     }
     if (strcmp(function_name, "get_and_remove") == 0 && node->data.call.argument_count == 2) {
-        emit_formatted(codegen, "({ %s _rk = ", keyed_c_key);
+        emit(codegen, "({ ");
+        emit_collection_target(codegen, node->data.call.arguments[0], "_rm");
+        emit_formatted(codegen, "%s _rk = ", keyed_c_key);
         emit_map_slot_value(codegen, keyed_key_type, node->data.call.arguments[1]);
-        emit_formatted(codegen, "; %s _rv = (%s){0}; GrayMap *_rm = ", keyed_c_value, keyed_c_value);
-        emit_address_of(codegen, node->data.call.arguments[0]);
+        emit_formatted(codegen, "; %s _rv = (%s){0}", keyed_c_value, keyed_c_value);
         emit(codegen, "; void *_rp = gray_map_get(_rm, &_rk); bool _ro = _rp != NULL; if (_ro) { _rv = *(__typeof__(_rv) *)_rp; gray_map_remove(_rm");
         emit_formatted(codegen, ", &_rk, \"%s\", %d); } (struct { %s v0; bool v1; }){ _rv, _ro }; })",
             codegen_file_literal(codegen), node->token.line, keyed_c_value);
         return true;
     }
     if (strcmp(function_name, "find_key") == 0 && node->data.call.argument_count == 2) {
-        emit_formatted(codegen, "({ %s _fv = ", keyed_c_value);
+        emit(codegen, "({ ");
+        emit_collection_target(codegen, node->data.call.arguments[0], "_map");
+        emit_formatted(codegen, "%s _fv = ", keyed_c_value);
         emit_map_slot_value(codegen, keyed_value_type, node->data.call.arguments[1]);
-        emit_formatted(codegen, "; %s _fk = (%s){0}; bool _fo = gray_maps_find_key(", keyed_c_key, keyed_c_key);
-        emit_address_of(codegen, node->data.call.arguments[0]);
+        emit_formatted(codegen, "; %s _fk = (%s){0}; bool _fo = gray_maps_find_key(_map", keyed_c_key, keyed_c_key);
         emit_formatted(codegen, ", &_fv, &_fk); (struct { %s v0; bool v1; }){ _fk, _fo }; })", keyed_c_key);
         return true;
     }
     if (strcmp(function_name, "get_or_default") == 0 && node->data.call.argument_count == 3) {
         /* Evaluate the default even on a hit. A literal's C type may be
          * narrower than the map slot used for the lookup or result. */
-        emit_formatted(codegen, "({ %s _gk = ", keyed_c_key);
+        emit(codegen, "({ ");
+        emit_collection_target(codegen, node->data.call.arguments[0], "_map");
+        emit_formatted(codegen, "%s _gk = ", keyed_c_key);
         emit_map_slot_value(codegen, keyed_key_type, node->data.call.arguments[1]);
         emit_formatted(codegen, "; %s _gd = ", keyed_c_value);
         emit_map_slot_value(codegen, keyed_value_type, node->data.call.arguments[2]);
-        emit(codegen, "; void *_gv = gray_map_get(");
-        emit_address_of(codegen, node->data.call.arguments[0]);
+        emit(codegen, "; void *_gv = gray_map_get(_map");
         emit(codegen, ", &_gk); ");
         if (type_shares_storage(codegen, keyed_value_type)) {
             /* The value is a composite: copy it out of the map's slot (or the default). */
@@ -8797,19 +8810,23 @@ static const char *struct_equality_helper(CodeGen *codegen, const char *type_nam
 /* Emit `fn(&array, &value)`, the value staged as the array's element C type
  * so the runtime reads it as the array's elem_kind says. */
 static void emit_arrays_value_call(CodeGen *codegen, const char *function_name, AstNode *array_argument,
-                                   AstNode *value_argument) {
+                                   AstNode *value_argument, bool array_first) {
     const char *element_type_name = codegen_array_element_type(codegen, array_argument);
     char c_element_type[MESSAGE_BUFFER_SIZE];
     snprintf(c_element_type, sizeof(c_element_type), "%s", gray_type_to_c_codegen(codegen, element_type_name ? element_type_name : "i64"));
     int unique_id = codegen_next_id(codegen);
-    emit_formatted(codegen, "({ %s _av%d = ", c_element_type, unique_id);
+    emit(codegen, "({ ");
+    /* Infix membership writes the value first: value in array. */
+    if (array_first) emit_collection_target(codegen, array_argument, "_array");
+    emit_formatted(codegen, "%s _av%d = ", c_element_type, unique_id);
     if (!emit_wide_integer_coerced(codegen, element_type_name, value_argument))
         emit_expression(codegen, value_argument);
     bool remove = strcmp(function_name, "gray_arrays_remove") == 0;
     const char *equal = (remove || strcmp(function_name, "gray_arrays_contains") == 0)
         ? struct_equality_helper(codegen, element_type_name) : NULL;
     emit_formatted(codegen, "; %s(", equal ? "gray_arrays_match" : function_name);
-    emit_array_argument_address(codegen, array_argument);
+    if (array_first) emit(codegen, "_array");
+    else emit_array_argument_address(codegen, array_argument);
     emit_formatted(codegen, ", &_av%d", unique_id);
     if (equal) emit_formatted(codegen, ", %s, %s", equal, remove ? "true" : "false");
     emit(codegen, "); })");
@@ -8861,20 +8878,20 @@ static bool emit_arrays_call(CodeGen *codegen, AstNode *node, const char *functi
         bool target_in_heap = array_argument_in_heap(codegen, node->data.call.arguments[0]);
         const char *allocation_arena = target_in_heap ? "gray_heap_arena"
             : codegen->loop_scope_depth > 0 ? "_gray_outer_arena" : "gray_default_arena";
-        emit_formatted(codegen, "{ %s _av = ", c_element_type);
+        emit(codegen, "{ ");
+        emit_collection_target(codegen, node->data.call.arguments[0], "_tgt");
+        emit_formatted(codegen, "%s _av = ", c_element_type);
         emit_expression(codegen, node->data.call.arguments[1]);
         emit(codegen, "; ");
         emit_escape_staged_value(codegen, node->data.call.arguments[1], element_type_name, is_element_string, "_av", allocation_arena, target_in_heap);
         /* Ensure elem_size and elem_kind are set on the target array before
          * appending; struct fields may be zero-initialized with neither. */
-        emit(codegen, "{ GrayArray *_tgt = ");
-        emit_array_argument_address(codegen, node->data.call.arguments[0]);
         if (strcmp(c_element_type, "__auto_type") == 0)
-            emit(codegen, "; if (_tgt->elem_size == 0) _tgt->elem_size = sizeof(_av); ");
+            emit(codegen, "if (_tgt->elem_size == 0) _tgt->elem_size = sizeof(_av); ");
         else
-            emit_formatted(codegen, "; if (_tgt->elem_size == 0) { _tgt->elem_size = sizeof(%s); "
+            emit_formatted(codegen, "if (_tgt->elem_size == 0) { _tgt->elem_size = sizeof(%s); "
                 "_tgt->elem_kind = GRAY_ELEM_KIND_OF(%s); } ", c_element_type, c_element_type);
-        emit_formatted(codegen, "gray_arrays_append(%s, _tgt, &_av); } }", allocation_arena);
+        emit_formatted(codegen, "gray_arrays_append(%s, _tgt, &_av); }", allocation_arena);
         return true;
     }
     if (strcmp(function_name, "insert_at") == 0 && node->data.call.argument_count == 3) {
@@ -8886,7 +8903,9 @@ static bool emit_arrays_call(CodeGen *codegen, AstNode *node, const char *functi
         bool insert_in_heap = array_argument_in_heap(codegen, node->data.call.arguments[0]);
         const char *insert_arena = insert_in_heap ? "gray_heap_arena"
             : codegen->loop_scope_depth > 0 ? "_gray_outer_arena" : "gray_default_arena";
-        emit(codegen, "{ __auto_type _ii = ");
+        emit(codegen, "{ ");
+        emit_collection_target(codegen, node->data.call.arguments[0], "_tgt");
+        emit(codegen, "__auto_type _ii = ");
         emit_expression(codegen, node->data.call.arguments[1]);
         emit_formatted(codegen, "; %s _iv = ", c_element_type);
         emit_expression(codegen, node->data.call.arguments[2]);
@@ -8894,13 +8913,12 @@ static bool emit_arrays_call(CodeGen *codegen, AstNode *node, const char *functi
         bool is_insert_string = (value_type && value_type->kind == TYPE_KIND_STRING) ||
             (insert_element_type_name && strcmp(insert_element_type_name, "string") == 0);
         emit_escape_staged_value(codegen, node->data.call.arguments[2], insert_element_type_name, is_insert_string, "_iv", insert_arena, insert_in_heap);
-        emit_formatted(codegen, "gray_arrays_insert_at(%s, ", insert_arena);
-        emit_array_argument_address(codegen, node->data.call.arguments[0]);
+        emit_formatted(codegen, "gray_arrays_insert_at(%s, _tgt", insert_arena);
         emit(codegen, ", _ii, &_iv); }");
         return true;
     }
     if (strcmp(function_name, "remove") == 0 && node->data.call.argument_count == 2) {
-        emit_arrays_value_call(codegen, "gray_arrays_remove", node->data.call.arguments[0], node->data.call.arguments[1]);
+        emit_arrays_value_call(codegen, "gray_arrays_remove", node->data.call.arguments[0], node->data.call.arguments[1], true);
         return true;
     }
     if ((strcmp(function_name, "sort_asc") == 0 || strcmp(function_name, "sort_desc") == 0) &&
@@ -8944,7 +8962,7 @@ static bool emit_arrays_call(CodeGen *codegen, AstNode *node, const char *functi
          strcmp(function_name, "count") == 0) && node->data.call.argument_count == 2) {
         char function_name_buffer[MESSAGE_BUFFER_SIZE];
         snprintf(function_name_buffer, sizeof(function_name_buffer), "gray_arrays_%s", function_name);
-        emit_arrays_value_call(codegen, function_name_buffer, node->data.call.arguments[0], node->data.call.arguments[1]);
+        emit_arrays_value_call(codegen, function_name_buffer, node->data.call.arguments[0], node->data.call.arguments[1], true);
         return true;
     }
     if (strcmp(function_name, "is_equal") == 0 && node->data.call.argument_count == 2) {
@@ -8980,12 +8998,13 @@ static bool emit_arrays_call(CodeGen *codegen, AstNode *node, const char *functi
             /* [f32] elements are stored packed as 4-byte float. */
             if (strcmp(prepend_element_type_name, "f32") == 0) prepend_c_element_type = "float";
         }
-        emit_formatted(codegen, "{ %s _pv = ", prepend_c_element_type);
+        emit(codegen, "{ ");
+        emit_collection_target(codegen, node->data.call.arguments[0], "_tgt");
+        emit_formatted(codegen, "%s _pv = ", prepend_c_element_type);
         emit_expression(codegen, node->data.call.arguments[1]);
         emit(codegen, "; ");
         emit_escape_staged_value(codegen, node->data.call.arguments[1], prepend_element_type_name, is_prepend_string, "_pv", prepend_arena, prepend_in_heap);
-        emit_formatted(codegen, "gray_arrays_prepend(%s, ", prepend_arena);
-        emit_array_argument_address(codegen, node->data.call.arguments[0]);
+        emit_formatted(codegen, "gray_arrays_prepend(%s, _tgt", prepend_arena);
         emit(codegen, ", &_pv); }");
         return true;
     }
@@ -8998,15 +9017,15 @@ static bool emit_arrays_call(CodeGen *codegen, AstNode *node, const char *functi
         const char *fill_arena = fill_target_in_heap ? "gray_heap_arena"
             : codegen->loop_scope_depth > 0 ? "_gray_outer_arena" : "gray_default_arena";
         bool is_fill_string = fill_element_type_name && strcmp(fill_element_type_name, "string") == 0;
-        emit_formatted(codegen, "{ %s _fv = ", fill_c_element_type);
+        emit(codegen, "{ ");
+        emit_collection_target(codegen, node->data.call.arguments[0], "_fa");
+        emit_formatted(codegen, "%s _fv = ", fill_c_element_type);
         if (!emit_wide_integer_coerced(codegen, fill_element_type_name, node->data.call.arguments[1]))
             emit_expression(codegen, node->data.call.arguments[1]);
         emit(codegen, "; ");
         emit_escape_staged_value(codegen, node->data.call.arguments[1], fill_element_type_name, is_fill_string,
             "_fv", fill_arena, fill_target_in_heap);
-        emit(codegen, "GrayArray *_fa = ");
-        emit_array_argument_address(codegen, node->data.call.arguments[0]);
-        emit_formatted(codegen, "; gray_arrays_fill(%s, _fa, &_fv, ", fill_arena);
+        emit_formatted(codegen, "gray_arrays_fill(%s, _fa, &_fv, ", fill_arena);
         emit_expression(codegen, node->data.call.arguments[2]);
         emit(codegen, ")");
         if (fill_element_type_name && type_shares_storage(codegen, fill_element_type_name)) {
@@ -9159,7 +9178,7 @@ static bool emit_arrays_call(CodeGen *codegen, AstNode *node, const char *functi
     }
     if (strcmp(function_name, "binary_search") == 0 && node->data.call.argument_count == 2) {
         emit_arrays_value_call(codegen, "gray_arrays_binary_search", node->data.call.arguments[0],
-            node->data.call.arguments[1]);
+            node->data.call.arguments[1], true);
         return true;
     }
 

@@ -3873,7 +3873,7 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
         target_address = address_of_arg(generator, arguments[0])
         mut size_text = "if (_tgt->elem_size == 0) { _tgt->elem_size = sizeof(${staged_c}); _tgt->elem_kind = GRAY_ELEM_KIND_OF(${staged_c}); } "
         if staged_c == "__auto_type" { size_text = "if (_tgt->elem_size == 0) _tgt->elem_size = sizeof(_av); " }
-        return "{ ${staged_c} _av = ${staged_text}; ${append_escape}{ GrayArray *_tgt = ${target_address}; ${size_text}gray_arrays_append(${append_arena}, _tgt, &_av); } }"
+        return "{ GrayArray *_tgt = ${target_address}; ${staged_c} _av = ${staged_text}; ${append_escape}${size_text}gray_arrays_append(${append_arena}, _tgt, &_av); }"
     }
     if module_name == "arrays" && len(arguments) == 2 && (function_name == "map" || function_name == "filter" || function_name == "any" || function_name == "all" || function_name == "find_index" || function_name == "find" || function_name == "sort_by") {
         return gen_array_closure_call(generator, node, function_name)
@@ -3927,21 +3927,21 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
         }
         mut store_statement = "gray_map_set(${store_arena}, _im, &_ik, &_id, ${location_args(generator, node)});"
         if store_value == "_is" { store_statement = "GrayArena *_esc = gray_default_arena; gray_default_arena = ${store_arena}; ${value_c} _is = ${value_deep_copy(generator, value_type_name, "_id")}; gray_default_arena = _esc; gray_map_set(${store_arena}, _im, &_ik, &_is, ${location_args(generator, node)});" }
-        return "({ ${key_c} _ik = ${gen_expr(generator, arguments[1])}; ${value_c} _id = ${gen_expr(generator, arguments[2])}; GrayMap *_im = ${address_of_arg(generator, arguments[0])}; void *_ip = gray_map_get(_im, &_ik); if (!_ip) { ${store_statement} } __typeof__(_id) _ir = _ip ? *(__typeof__(_id) *)_ip : _id; ${returned_copy}${returned_value}; })"
+        return "({ GrayMap *_im = ${address_of_arg(generator, arguments[0])}; ${key_c} _ik = ${gen_expr(generator, arguments[1])}; ${value_c} _id = ${gen_expr(generator, arguments[2])}; void *_ip = gray_map_get(_im, &_ik); if (!_ip) { ${store_statement} } __typeof__(_id) _ir = _ip ? *(__typeof__(_id) *)_ip : _id; ${returned_copy}${returned_value}; })"
     }
     if module_name == "maps" && function_name == "contains_value" && len(arguments) == 2 {
         value_c = map_slot_c(generator, map_value_type(expr_type(generator, arguments[0])))
-        return "({ ${value_c} _cv = ${gen_expr(generator, arguments[1])}; gray_maps_contains_value(${address_of_arg(generator, arguments[0])}, &_cv); })"
+        return "({ __auto_type _map = ${address_of_arg(generator, arguments[0])}; ${value_c} _cv = ${gen_expr(generator, arguments[1])}; gray_maps_contains_value(_map, &_cv); })"
     }
     if module_name == "maps" && function_name == "contains_key" {
         key_c = map_slot_c(generator, map_key_type(expr_type(generator, arguments[0])))
         key_text = gen_coerced(generator, map_key_type(expr_type(generator, arguments[0])), arguments[1])
-        return "({ ${key_c} _k = ${key_text}; gray_maps_contains_key(${address_of_arg(generator, arguments[0])}, &_k); })"
+        return "({ __auto_type _map = ${address_of_arg(generator, arguments[0])}; ${key_c} _k = ${key_text}; gray_maps_contains_key(_map, &_k); })"
     }
     if module_name == "maps" && function_name == "remove_key" {
         key_c = map_slot_c(generator, map_key_type(expr_type(generator, arguments[0])))
         key_text = gen_coerced(generator, map_key_type(expr_type(generator, arguments[0])), arguments[1])
-        return "({ ${key_c} _k = ${key_text}; gray_map_remove(${address_of_arg(generator, arguments[0])}, &_k, ${location_args(generator, node)}); })"
+        return "({ __auto_type _map = ${address_of_arg(generator, arguments[0])}; ${key_c} _k = ${key_text}; gray_map_remove(_map, &_k, ${location_args(generator, node)}); })"
     }
     if module_name == "maps" && function_name == "get_or_default" {
         map_type = expr_type(generator, arguments[0])
@@ -3951,7 +3951,7 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
         value_c = map_slot_c(generator, value_type)
         key_text = gen_coerced(generator, key_type, arguments[1])
         default_text = gen_coerced(generator, value_type, arguments[2])
-        lookup = "${key_c} _gk = ${key_text}; ${value_c} _gd = ${default_text}; void *_gv = gray_map_get(${address_of_arg(generator, arguments[0])}, &_gk);"
+        lookup = "__auto_type _map = ${address_of_arg(generator, arguments[0])}; ${key_c} _gk = ${key_text}; ${value_c} _gd = ${default_text}; void *_gv = gray_map_get(_map, &_gk);"
         result = "_gv ? *(__typeof__(_gd) *)_gv : _gd"
         if type_shares_storage(generator, value_type) {
             return "({ ${lookup} __auto_type _gr = ${result}; ${value_deep_copy(generator, value_type, "_gr")}; })"
@@ -3962,7 +3962,7 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
         // every filled slot needs its own copy of the value, or the slots and the source would share one backing store
         fill_element = array_element_type(expr_type(generator, arguments[0]))
         fill_c = ctype(generator, fill_element)
-        return "({ ${fill_c} _fv = ${gen_expr(generator, arguments[1])}; GrayArray *_fa = ${address_of_arg(generator, arguments[0])}; gray_arrays_fill(gray_default_arena, _fa, &_fv, ${gen_expr(generator, arguments[2])}); for (int32_t _fi = 0; _fi < _fa->len; _fi++) { ((${fill_c} *)_fa->data)[_fi] = ${value_deep_copy(generator, fill_element, "_fv")}; } (void)0; })"
+        return "({ GrayArray *_fa = ${address_of_arg(generator, arguments[0])}; ${fill_c} _fv = ${gen_expr(generator, arguments[1])}; gray_arrays_fill(gray_default_arena, _fa, &_fv, ${gen_expr(generator, arguments[2])}); for (int32_t _fi = 0; _fi < _fa->len; _fi++) { ((${fill_c} *)_fa->data)[_fi] = ${value_deep_copy(generator, fill_element, "_fv")}; } (void)0; })"
     }
     if module_name == "arrays" && (function_name == "sort_asc" || function_name == "sort_desc") {
         descending = "false"
@@ -3988,7 +3988,7 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
     if module_name == "maps" && function_name == "get_and_remove" && len(arguments) == 2 {
         key_c = map_slot_c(generator, map_key_type(expr_type(generator, arguments[0])))
         value_c = map_slot_c(generator, map_value_type(expr_type(generator, arguments[0])))
-        return "({ ${key_c} _rk = ${gen_coerced(generator, map_key_type(expr_type(generator, arguments[0])), arguments[1])}; ${value_c} _rv = (${value_c}){0}; GrayMap *_rm = ${address_of_arg(generator, arguments[0])}; void *_rp = gray_map_get(_rm, &_rk); bool _ro = _rp != NULL; if (_ro) { _rv = *(__typeof__(_rv) *)_rp; gray_map_remove(_rm, &_rk, ${location_args(generator, node)}); } (struct { ${value_c} v0; bool v1; }){ _rv, _ro }; })"
+        return "({ GrayMap *_rm = ${address_of_arg(generator, arguments[0])}; ${key_c} _rk = ${gen_coerced(generator, map_key_type(expr_type(generator, arguments[0])), arguments[1])}; ${value_c} _rv = (${value_c}){0}; void *_rp = gray_map_get(_rm, &_rk); bool _ro = _rp != NULL; if (_ro) { _rv = *(__typeof__(_rv) *)_rp; gray_map_remove(_rm, &_rk, ${location_args(generator, node)}); } (struct { ${value_c} v0; bool v1; }){ _rv, _ro }; })"
     }
     if module_name == "maps" && function_name == "is_equal" && len(arguments) == 2 {
         equal_type = expr_type(generator, arguments[0])
@@ -4001,7 +4001,7 @@ fn gen_module_call(generator ^CodeGen, node ^ast.AstNode, module_name string, fu
     if module_name == "maps" && function_name == "find_key" && len(arguments) == 2 {
         key_c = map_slot_c(generator, map_key_type(expr_type(generator, arguments[0])))
         value_c = map_slot_c(generator, map_value_type(expr_type(generator, arguments[0])))
-        return "({ ${value_c} _fv = ${gen_coerced(generator, map_value_type(expr_type(generator, arguments[0])), arguments[1])}; ${key_c} _fk = (${key_c}){0}; bool _fo = gray_maps_find_key(${address_of_arg(generator, arguments[0])}, &_fv, &_fk); (struct { ${key_c} v0; bool v1; }){ _fk, _fo }; })"
+        return "({ __auto_type _map = ${address_of_arg(generator, arguments[0])}; ${value_c} _fv = ${gen_coerced(generator, map_value_type(expr_type(generator, arguments[0])), arguments[1])}; ${key_c} _fk = (${key_c}){0}; bool _fo = gray_maps_find_key(_map, &_fv, &_fk); (struct { ${key_c} v0; bool v1; }){ _fk, _fo }; })"
     }
     if module_name == "arrays" && function_name == "average" && len(arguments) == 1 {
         return "gray_arrays_average(${address_of_arg(generator, arguments[0])}, ${location_args(generator, node)})"
@@ -7808,10 +7808,10 @@ fn gen_arrays_staged_call(generator ^CodeGen, node ^ast.AstNode, function_name s
             if equal != "NULL" {
                 mut remove_first = "false"
                 if function_name == "remove" { remove_first = "true" }
-                return "({ ${staged_c} _av${id} = ${value_text}; gray_arrays_match(${address_of_arg(generator, arguments[0])}, &_av${id}, ${equal}, ${remove_first}); })"
+                return "({ __auto_type _array = ${address_of_arg(generator, arguments[0])}; ${staged_c} _av${id} = ${value_text}; gray_arrays_match(_array, &_av${id}, ${equal}, ${remove_first}); })"
             }
         }
-        return "({ ${staged_c} _av${id} = ${value_text}; gray_arrays_${function_name}(${address_of_arg(generator, arguments[0])}, &_av${id}); })"
+        return "({ __auto_type _array = ${address_of_arg(generator, arguments[0])}; ${staged_c} _av${id} = ${value_text}; gray_arrays_${function_name}(_array, &_av${id}); })"
     }
     in_heap = array_argument_in_heap(generator, arguments[0])
     arena = array_call_arena(generator, arguments[0])
@@ -7822,7 +7822,7 @@ fn gen_arrays_staged_call(generator ^CodeGen, node ^ast.AstNode, function_name s
         index_text = gen_expr(generator, arguments[1])
         value_text = gen_expr(generator, arguments[2])
         escape = staged_escape(generator, arguments[2], element, "_iv", arena, in_heap)
-        return "{ __auto_type _ii = ${index_text}; ${staged_c} _iv = ${value_text}; ${escape}gray_arrays_insert_at(${arena}, ${address_of_arg(generator, arguments[0])}, _ii, &_iv); }"
+        return "{ __auto_type _array = ${address_of_arg(generator, arguments[0])}; __auto_type _ii = ${index_text}; ${staged_c} _iv = ${value_text}; ${escape}gray_arrays_insert_at(${arena}, _array, _ii, &_iv); }"
     }
     if function_name == "prepend" && len(arguments) == 2 {
         mut staged_c = "int64_t"
@@ -7830,7 +7830,7 @@ fn gen_arrays_staged_call(generator ^CodeGen, node ^ast.AstNode, function_name s
         if element == "f32" { staged_c = "float" }
         value_text = gen_expr(generator, arguments[1])
         escape = staged_escape(generator, arguments[1], element, "_pv", arena, in_heap)
-        return "{ ${staged_c} _pv = ${value_text}; ${escape}gray_arrays_prepend(${arena}, ${address_of_arg(generator, arguments[0])}, &_pv); }"
+        return "{ __auto_type _array = ${address_of_arg(generator, arguments[0])}; ${staged_c} _pv = ${value_text}; ${escape}gray_arrays_prepend(${arena}, _array, &_pv); }"
     }
     if function_name == "fill" && len(arguments) == 3 {
         mut staged_c = "int64_t"
@@ -7845,7 +7845,7 @@ fn gen_arrays_staged_call(generator ^CodeGen, node ^ast.AstNode, function_name s
             loop_text = "for (int32_t _fi = 0; _fi < _fa->len; _fi++) { ((${staged_c} *)_fa->data)[_fi] = ${value_deep_copy(generator, element, "_fv")}; }"
             copies = "; ${in_array_arena(arena, loop_text)}"
         }
-        return "{ ${staged_c} _fv = ${value_text}; ${escape}GrayArray *_fa = ${target_address}; gray_arrays_fill(${arena}, _fa, &_fv, ${count_text})${copies}; }"
+        return "{ GrayArray *_fa = ${target_address}; ${staged_c} _fv = ${value_text}; ${escape}gray_arrays_fill(${arena}, _fa, &_fv, ${count_text})${copies}; }"
     }
     return ""
 }

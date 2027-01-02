@@ -1,0 +1,84 @@
+import @arrays, @maps
+
+mut trace string = ""
+mut selected i64 = 0
+mut passed i64 = 0
+mut failed i64 = 0
+
+fn mark(s string) -> i64 {
+    trace = trace + s
+    return 0
+}
+
+fn key() -> i64 {
+    selected = 1
+    return 7
+}
+
+fn check(expected string, correct bool) {
+    if trace == expected && correct {
+        passed += 1
+    } otherwise {
+        failed += 1
+        println("Expected ${expected}, got ${trace}")
+    }
+    trace = ""
+}
+
+const Row struct { items [i64] }
+
+fn main() {
+    mut rows [[i64]] = {{0, 1}, {2}}
+    mut tables [map[i64:i64]] = {{0: 1}, {0: 2}}
+    arrays.append(rows[mark("a")], mark("b"))
+    check("ab", len(rows[0]) == 3)
+    arrays.remove(rows[mark("a")], mark("b"))
+    check("ab", len(rows[0]) == 2)
+    arrays.prepend(rows[mark("a")], mark("b"))
+    check("ab", len(rows[0]) == 3)
+    arrays.insert_at(rows[mark("a")], mark("b"), mark("c"))
+    check("abc", len(rows[0]) == 4)
+    check("ab", arrays.contains(rows[mark("a")], mark("b")))
+    check("ab", arrays.index_of(rows[mark("a")], mark("b")) == 0)
+    check("ab", arrays.count(rows[mark("a")], mark("b")) == 3)
+    check("ab", mark("a") in rows[mark("b")])
+    arrays.fill(rows[mark("a")], mark("b"), mark("c"))
+    check("abc", len(rows[0]) == 0)
+    arrays.append(rows[0], 0)
+    check("ab", arrays.binary_search(rows[mark("a")], mark("b")) == 0)
+
+    check("ab", !maps.contains_value(tables[mark("a")], mark("b")))
+    check("ab", maps.contains_key(tables[mark("a")], mark("b")))
+    check("abc", maps.get_or_default(tables[mark("a")], mark("b"), mark("c")) == 1)
+    check("abc", maps.get_or_insert(tables[mark("a")], mark("b"), mark("c")) == 1)
+    mut k, found = maps.find_key(tables[mark("a")], mark("b"))
+    check("ab", !found && k == 0)
+    mut v, removed = maps.get_and_remove(tables[mark("a")], mark("b"))
+    check("ab", removed && v == 1)
+    maps.remove_key(tables[mark("a")], mark("b"))
+    check("ab", len(tables[0]) == 0)
+
+    mut records [Row] = {Row{}}
+    arrays.append(records[mark("a")].items, mark("b"))
+    check("ab", len(records[0].items) == 1)
+    arrays.remove(records[mark("a")].items, mark("b"))
+    check("ab", len(records[0].items) == 0)
+
+    arrays.append(rows[selected], key())
+    check("", rows[0][1] == 7 && len(rows[1]) == 1)
+    selected = 0
+    check("", arrays.contains(rows[selected], key()))
+    mut lookup [map[i64:i64]] = {{7: 10}, {7: 20}}
+    selected = 0
+    check("", maps.get_or_default(lookup[selected], key(), 0) == 10)
+    selected = 0
+    maps.remove_key(lookup[selected], key())
+    check("", len(lookup[0]) == 0 && lookup[1][7] == 20)
+
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}
