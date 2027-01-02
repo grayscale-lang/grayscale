@@ -5429,6 +5429,17 @@ fn kind_is_slot_of_first(kind string) -> bool {
     return kind == "ELEMENT_OF_FIRST" || kind == "SAME_AS_FIRST" || kind == "KEY_OF_FIRST" || kind == "VALUE_OF_FIRST"
 }
 
+// A parameter can stand for one element or a whole inner array. Check
+// known dimensions now and the full spelling again at instantiation.
+fn stdlib_array_element_matches(actual string, expected string) -> bool {
+    if actual == expected { return true }
+    mut depth i64 = 0
+    for depth < len(actual) && depth < len(expected) && actual[depth] == '[' && expected[depth] == '[' {
+        depth += 1
+    }
+    return depth < len(actual) && actual[depth] == '?'
+}
+
 // True when an argument of type `actual` is accepted where the registry expects
 // `kind`.
 fn argument_kind_matches(kind string, actual ^types.GrayType) -> bool {
@@ -5462,10 +5473,10 @@ fn argument_kind_matches(kind string, actual ^types.GrayType) -> bool {
         is "POINTER" { return actual^.kind == types.TypeKind.POINTER }
         is "U8_ARRAY" { return actual^.kind == types.TypeKind.ARRAY && actual^.element_type == "u8" }
         is "HTTP_HEADERS" { return actual^.kind == types.TypeKind.MAP && actual^.key_type == "string" && actual^.value_type == "[string]" }
-        is "STRING_ARRAY" { return actual^.kind == types.TypeKind.ARRAY && actual^.element_type == "string" }
-        is "CHAR_ARRAY" { return actual^.kind == types.TypeKind.ARRAY && actual^.element_type == "char" }
-        is "STRING_GRID" { return actual^.kind == types.TypeKind.ARRAY && actual^.element_type == "[string]" }
-        is "STRING_MAP_ARRAY" { return actual^.kind == types.TypeKind.ARRAY && actual^.element_type == "map[string:string]" }
+        is "STRING_ARRAY" { return actual^.kind == types.TypeKind.ARRAY && stdlib_array_element_matches(actual^.element_type, "string") }
+        is "CHAR_ARRAY" { return actual^.kind == types.TypeKind.ARRAY && stdlib_array_element_matches(actual^.element_type, "char") }
+        is "STRING_GRID" { return actual^.kind == types.TypeKind.ARRAY && stdlib_array_element_matches(actual^.element_type, "[string]") }
+        is "STRING_MAP_ARRAY" { return actual^.kind == types.TypeKind.ARRAY && stdlib_array_element_matches(actual^.element_type, "map[string:string]") }
         // The atomic operations read and write exactly 8 bytes as an int64.
         is "I64_POINTER" { return actual^.kind == types.TypeKind.POINTER && actual^.element_type == "i64" }
         default { return true }

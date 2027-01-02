@@ -3619,6 +3619,17 @@ static const char *fixed_array_element_spelling(ExpectedArgumentKind expected) {
     }
 }
 
+/* A parameter can stand for one element or a whole inner array. Check
+ * known dimensions now and the full spelling again at instantiation. */
+static bool stdlib_array_element_matches(const char *actual, const char *expected) {
+    if (strcmp(actual, expected) == 0) return true;
+    while (*actual == '[' && *expected == '[') {
+        actual++;
+        expected++;
+    }
+    return *actual == '?';
+}
+
 static bool argument_kind_matches(ExpectedArgumentKind expected, GrayType *actual) {
     if (!actual || actual->kind == TYPE_KIND_UNKNOWN) return true; /* can't validate */
     /* A distinct type is not its target: a primitive parameter takes only the plain type.
@@ -3665,7 +3676,7 @@ static bool argument_kind_matches(ExpectedArgumentKind expected, GrayType *actua
     case EXPECTED_ARGUMENT_STRING_GRID:
     case EXPECTED_ARGUMENT_STRING_MAP_ARRAY:
         return actual->kind == TYPE_KIND_ARRAY && actual->element_type &&
-               strcmp(actual->element_type, fixed_array_element_spelling(expected)) == 0;
+               stdlib_array_element_matches(actual->element_type, fixed_array_element_spelling(expected));
     case EXPECTED_ARGUMENT_U8_ARRAY: return actual->kind == TYPE_KIND_ARRAY && actual->element_type &&
                              strcmp(actual->element_type, "u8") == 0;
     /* The atomic operations read and write exactly 8 bytes as an int64. */
