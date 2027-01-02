@@ -612,7 +612,21 @@ bool gray_math_is_prime(int64_t number);
  *   println(math.lerp(0.0, 10.0, 0.5))
  *@end
  */
-static inline double gray_math_lerp(double start, double end, double fraction) { return start + (end - start) * fraction; }
+static inline double gray_math_lerp(double start, double end, double fraction) {
+    if (fraction == 0.0) return start;
+    if (fraction == 1.0) return end;
+
+    /* Opposite signs can overflow the difference. At the midpoint, add
+     * before halving so even opposite subnormal values cancel exactly. */
+    if ((start < 0 && end > 0) || (start > 0 && end < 0)) {
+        if (fraction == 0.5) return (start + end) * 0.5;
+        return (1.0 - fraction) * start + fraction * end;
+    }
+    /* Interpolate from the nearer endpoint to limit cancellation. */
+    if (fraction > 0.5 && fraction < 1.0)
+        return end + (start - end) * (1.0 - fraction);
+    return start + (end - start) * fraction;
+}
 
 /*@man remap
  *@module math
