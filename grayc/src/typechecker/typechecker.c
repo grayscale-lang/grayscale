@@ -12263,6 +12263,7 @@ static GrayType *resolve_call_expression(TypeChecker *checker, AstNode *node) {
     } else {
         free(key);
     }
+    dispatched.result_type = result;
     node->data.call.instantiation_forms[slot] = dispatched;
     ast_call_form_apply(node, &written);
     return result;

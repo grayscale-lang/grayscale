@@ -735,7 +735,26 @@ static GrayType *indexed_container_type(CodeGen *codegen, AstNode *index) {
     return codegen_effective_type(codegen, codegen_type_of(codegen, index->data.index_expression.left));
 }
 
+/* The main pass can give a receiver call the receiver's placeholder type.
+ * Select its checked result with the same bindings as its dispatch. */
+static CallForm *instantiated_call_form(CodeGen *codegen, AstNode *node) {
+    if (!node || node->kind != NODE_CALL_EXPRESSION || !codegen->generics.count ||
+        !node->data.call.instantiation_form_count) return NULL;
+    char *key = generic_bindings_join(&codegen->generics);
+    CallForm *form = NULL;
+    for (int slot = 0; slot < node->data.call.instantiation_form_count; slot++) {
+        if (strcmp(node->data.call.instantiation_keys[slot], key) == 0) {
+            form = &node->data.call.instantiation_forms[slot];
+            break;
+        }
+    }
+    free(key);
+    return form;
+}
+
 static GrayType *codegen_type_of(CodeGen *codegen, AstNode *node) {
+    CallForm *form = instantiated_call_form(codegen, node);
+    if (form && form->result_type) return form->result_type;
     GrayType *recorded = type_table_get(codegen->type_table, node);
     /* A local declared with a type parameter's name is recorded by the type
      * checker as its initializer's type; the registry holds the wide type it
@@ -11232,22 +11251,17 @@ static bool emit_written_order_call(CodeGen *codegen, AstNode *node, AstNode *ca
 }
 
 static void emit_call_expression(CodeGen *codegen, AstNode *node) {
-    if (codegen->generics.count > 0 && node->data.call.instantiation_form_count > 0) {
-        char *key = generic_bindings_join(&codegen->generics);
-        for (int slot = 0; slot < node->data.call.instantiation_form_count; slot++) {
-            if (strcmp(node->data.call.instantiation_keys[slot], key) != 0) continue;
-            CallForm written;
-            ast_call_form_capture(node, &written);
-            int form_count = node->data.call.instantiation_form_count;
-            node->data.call.instantiation_form_count = 0;
-            ast_call_form_apply(node, &node->data.call.instantiation_forms[slot]);
-            emit_call_expression(codegen, node);
-            ast_call_form_apply(node, &written);
-            node->data.call.instantiation_form_count = form_count;
-            free(key);
-            return;
-        }
-        free(key);
+    CallForm *form = instantiated_call_form(codegen, node);
+    if (form) {
+        CallForm written;
+        ast_call_form_capture(node, &written);
+        int form_count = node->data.call.instantiation_form_count;
+        node->data.call.instantiation_form_count = 0;
+        ast_call_form_apply(node, form);
+        emit_call_expression(codegen, node);
+        ast_call_form_apply(node, &written);
+        node->data.call.instantiation_form_count = form_count;
+        return;
     }
     AstNode *ignored_receiver = node->data.call.ignored_receiver;
     if (ignored_receiver) {

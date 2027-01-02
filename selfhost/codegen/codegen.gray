@@ -489,8 +489,27 @@ fn table_type(generator ^CodeGen, node ^ast.AstNode) -> string {
     return node^.resolved_type
 }
 
+fn instantiated_call_slot(generator ^CodeGen, node ^ast.AstNode) -> i64 {
+    if len(generator^.generics.names) == 0 || len(node^.call^.instantiation_keys) == 0 { return -1 }
+    key = ast.generic_bindings_join(generator^.generics)
+    for slot in range(0, len(node^.call^.instantiation_keys)) {
+        if node^.call^.instantiation_keys[slot] == key { return slot }
+    }
+    return -1
+}
+
+// Preserve distinct names for type_of while selecting the dispatched result.
+fn checked_type(generator ^CodeGen, node ^ast.AstNode) -> string {
+    if node^.kind == ast.NodeKind.CALL_EXPR {
+        slot = instantiated_call_slot(generator, node)
+        if slot >= 0 { return node^.call^.instantiation_forms[slot].result_type }
+    }
+    return node^.resolved_type
+}
+
 fn expr_type(generator ^CodeGen, node ^ast.AstNode) -> string {
-    if node^.resolved_type == "" {
+    resolved = checked_type(generator, node)
+    if resolved == "" {
         // code the checker never reached (after a return) still has a literal's own type
         when node^.kind {
             is ast.NodeKind.STRING_VALUE, ast.NodeKind.INTERPOLATED_STRING { return "string" }
@@ -500,14 +519,14 @@ fn expr_type(generator ^CodeGen, node ^ast.AstNode) -> string {
             is ast.NodeKind.CHAR_VALUE { return "char" }
             // These kinds are not plain literals, so they have no literal type
             // If a new NodeKind needs handling here, add a branch for it above
-            default { return eff(generator, node^.resolved_type) }
+            default { return eff(generator, resolved) }
         }
     }
-    if len(generator^.generics.names) > 0 && (node^.resolved_type == "unknown" || strings.starts_with(node^.resolved_type, "?")) {
+    if len(generator^.generics.names) > 0 && (resolved == "unknown" || strings.starts_with(resolved, "?")) {
         derived = derived_generic_type(generator, node)
         if derived != "" { return derived }
     }
-    return eff(generator, node^.resolved_type)
+    return eff(generator, resolved)
 }
 
 // In a generic body the single main-pass check types a field read or an
@@ -2817,7 +2836,7 @@ fn type_builtin_value(generator ^CodeGen, arg ^ast.AstNode, value string) -> str
 
 fn gen_type_of(generator ^CodeGen, arg ^ast.AstNode) -> string {
     // a `distinct alias` value reports its own type's name
-    return type_builtin_value(generator, arg, gen_string_literal(type_spelling(generator, substitute_generics(generator, arg^.resolved_type))))
+    return type_builtin_value(generator, arg, gen_string_literal(type_spelling(generator, substitute_generics(generator, checked_type(generator, arg)))))
 }
 
 fn gen_fields(generator ^CodeGen, arg ^ast.AstNode) -> string {
@@ -3086,19 +3105,16 @@ fn gen_declared_call(generator ^CodeGen, node ^ast.AstNode, name string, argumen
 fn gen_call(generator ^CodeGen, node ^ast.AstNode) -> string {
     // A call in a generic body is dispatched once per instantiation: emit the shape
     // this instantiation's bindings gave it
-    if len(generator^.generics.names) > 0 && len(node^.call^.instantiation_keys) > 0 {
-        key = ast.generic_bindings_join(generator^.generics)
-        for slot in range(0, len(node^.call^.instantiation_keys)) {
-            if node^.call^.instantiation_keys[slot] != key { continue }
-            written = ast.ast_call_form_capture(node)
-            saved_keys = node^.call^.instantiation_keys
-            node^.call^.instantiation_keys = {}
-            ast.ast_call_form_apply(node, node^.call^.instantiation_forms[slot])
-            emitted = gen_call(generator, node)
-            ast.ast_call_form_apply(node, written)
-            node^.call^.instantiation_keys = saved_keys
-            return emitted
-        }
+    slot = instantiated_call_slot(generator, node)
+    if slot >= 0 {
+        written = ast.ast_call_form_capture(node)
+        saved_keys = node^.call^.instantiation_keys
+        node^.call^.instantiation_keys = {}
+        ast.ast_call_form_apply(node, node^.call^.instantiation_forms[slot])
+        emitted = gen_call(generator, node)
+        ast.ast_call_form_apply(node, written)
+        node^.call^.instantiation_keys = saved_keys
+        return emitted
     }
     callee = node^.call^.function
     arguments = node^.call^.args

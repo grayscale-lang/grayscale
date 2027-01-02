@@ -6964,7 +6964,7 @@ fn resolve_call_expr(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayType
     if len(checker^.generics.names) == 0 { return resolve_call_expr_once(checker, node) }
     written = ast.ast_call_form_capture(node)
     result = resolve_call_expr_once(checker, node)
-    dispatched = ast.ast_call_form_capture(node)
+    mut dispatched = ast.ast_call_form_capture(node)
     if call_forms_match(dispatched, written) { return result }
     if checker^.generics.types[0] == "" {
         ast.ast_call_form_apply(node, written)
@@ -6972,6 +6972,7 @@ fn resolve_call_expr(checker ^TypeChecker, node ^ast.AstNode) -> ^types.GrayType
     }
     key = ast.generic_bindings_join(checker^.generics)
     mut slot i64 = 0
+    dispatched.result_type = types.type_display_name(result)
     keys = node^.call^.instantiation_keys
     for slot < len(keys) && keys[slot] != key { slot += 1 }
     if slot == len(keys) {

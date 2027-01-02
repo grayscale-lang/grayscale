@@ -216,6 +216,7 @@ const PostfixData struct {
 // function's body is checked once per instantiation, and each may rewrite the
 // call differently.
 const CallForm struct {
+    result_type string
     function ^AstNode
     object ^AstNode
     object_label string

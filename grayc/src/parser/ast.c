@@ -36,6 +36,7 @@ const char *ast_member_qualifier(const AstNode *node) {
 }
 
 void ast_call_form_capture(const AstNode *call, CallForm *form) {
+    form->result_type = NULL;
     form->function = call->data.call.function;
     form->object = form->function && form->function->kind == NODE_MEMBER_EXPRESSION ? form->function->data.member.object : NULL;
     form->object_label = form->object && form->object->kind == NODE_LABEL ? form->object->data.label.value : NULL;

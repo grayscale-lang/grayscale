@@ -1,0 +1,40 @@
+const Item struct {
+    price f64
+
+    fn total(self Item) -> f64 {
+        return self.price * 2.0
+    }
+}
+
+const Receipt struct {
+    label string
+    fn total(self Receipt) -> string { return self.label }
+}
+
+fn check(T generic, item T, expected string) -> bool {
+    println(item.total())
+    return type_of(item.total()) == expected
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    item = Item{price: 1.5}
+    if check(Item, item, "f64") {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    receipt = Receipt{label: "paid"}
+    if check(Receipt, receipt, "string") {
+        passed += 1
+    } otherwise {
+        failed += 1
+    }
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}

@@ -95,6 +95,7 @@ typedef struct CallForm {
     AstNode **arguments;
     int argument_count;
     AstNode *ignored_receiver;
+    struct GrayType *result_type;
 } CallForm;
 
 /* Parameter for function declarations */
