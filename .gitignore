@@ -136,6 +136,7 @@ context/
 *.stub
 *.md
 !/SECURITY.md
+!/bootstrap/README.md
 .claude/
 
 
