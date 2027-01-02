@@ -65,7 +65,7 @@ do main() {
         println("  [PASS] random_hex length")
         passed += 1
     } otherwise {
-        println("  [FAIL] random_hex length: expected 32, got ${len(rh)}")
+        println("  [FAIL] random_hex length: expected 16, got ${len(rh)}")
         failed += 1
     }
 
