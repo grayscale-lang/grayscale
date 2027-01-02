@@ -109,20 +109,18 @@ Grayscale compiler, which then rebuilds itself. No installed Grayscale compiler
 or network access is needed. Install gzip and either sha256sum or shasum.
 Windows retains the handwritten C bootstrap.
 
-To bootstrap from a compatible selfhost compiler saved from a previous build,
-pass its executable path as `SEED`. Use a copy of
-`selfhost/build/selfhost_grayc.bin`, the standalone compiler, instead of the
-`gray` CLI.
+For verification or recovery, use these commands from the repository root.
 
-```bash
-make selfhost build SEED=/path/to/seed.bin
-```
+| Command | Purpose |
+|---|---|
+| `make verify-seed` | Check the snapshot’s SHA-256 checksum without building anything. |
+| `make verify-bootstrap` | Build from the snapshot on macOS or Linux and compare the stage 2 and stage 3 compilers byte for byte. This skips the integration suite. |
+| `make selfhost build SEED=/path/to/seed.bin` | Start from a compatible standalone compiler saved from a previous build (`selfhost/build/selfhost_grayc.bin`). |
+| `make selfhost build BOOTSTRAP=grayc` | Rebuild using the handwritten C compiler for recovery. |
 
-This builds the shared C runtime from the checkout, uses the seed to compile
-stage 1, then uses stage 1 to build the compiler embedded in the CLI. An
-invalid seed stops the build. For recovery, run `make selfhost build BOOTSTRAP=grayc` without `SEED`.
+An invalid seed stops the build. Omit `SEED` when using `BOOTSTRAP=grayc`.
 
-`make install`, `gray update`, and `gray install` also install tab completion
+`make selfhost install`, `gray update`, and `gray install` also install tab completion
 for your shell (bash, zsh, or fish) when its completion directory
 is writable, and never edit an rc file. See `gray completion` in `STANDARD.md`
 for where each shell's script goes.
