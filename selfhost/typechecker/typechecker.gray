@@ -6562,8 +6562,10 @@ fn check_arrays_call_extras(checker ^TypeChecker, node ^ast.AstNode, name string
         element_type = checker_type_from_name(checker, element_name)
     }
     if element_name != "" {
-        if name == "sum" || name == "min" || name == "max" || name == "get_sum" || name == "get_min" || name == "get_max" || name == "min_index" || name == "max_index" {
-            is_integer_enum = element_type^.kind == types.TypeKind.ENUM && !enum_is_string(checker, element_type^.name)
+        // Check a type parameter at each instantiation. Average excludes integer-backed enums.
+        is_average = name == "average"
+        if !strings.starts_with(element_name, "?") && (is_average || name == "sum" || name == "min" || name == "max" || name == "get_sum" || name == "get_min" || name == "get_max" || name == "min_index" || name == "max_index") {
+            is_integer_enum = !is_average && element_type^.kind == types.TypeKind.ENUM && !enum_is_string(checker, element_type^.name)
             if !types.type_is_numeric(element_type) && !is_integer_enum {
                 add_diagnostic(checker, "E9002", error_registry.registry_message_formatted("E9002", {name, element_name}), first_argument^.tok.file, first_argument^.tok.line, first_argument^.tok.col)
             }
@@ -6582,9 +6584,6 @@ fn check_arrays_call_extras(checker ^TypeChecker, node ^ast.AstNode, name string
             if is_struct || resolved_element^.kind == types.TypeKind.ARRAY || resolved_element^.kind == types.TypeKind.MAP || resolved_element^.kind == types.TypeKind.POINTER || enum_is_tagged(checker, resolved_name) {
                 add_diagnostic(checker, "E3057", error_registry.registry_message_formatted("E3057", {resolved_name}), first_argument^.tok.file, first_argument^.tok.line, first_argument^.tok.col)
             }
-        }
-        if name == "average" && !types.type_is_numeric(element_type) {
-            add_diagnostic(checker, "E9002", error_registry.registry_message_formatted("E9002", {name, element_name}), first_argument^.tok.file, first_argument^.tok.line, first_argument^.tok.col)
         }
         if (name == "is_equal" && len(arguments) >= 2) || ((name == "contains" || name == "index_of" || name == "count") && len(arguments) >= 1) {
             // index_of and count compare elements by their bytes, as contains does

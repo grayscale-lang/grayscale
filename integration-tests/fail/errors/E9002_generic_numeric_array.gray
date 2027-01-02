@@ -1,0 +1,14 @@
+// expect-error: E9002
+// expect-error: E3058
+import @arrays
+
+fn total(T generic, values [T]) -> T {
+    return arrays.get_sum(values)
+}
+
+fn main() {
+    mut ints [i64] = {1, 2}
+    mut words [string] = {"a", "b"}
+    println(total(i64, ints))
+    println(total(string, words))
+}

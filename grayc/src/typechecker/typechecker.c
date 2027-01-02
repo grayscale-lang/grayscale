@@ -7973,28 +7973,20 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
             }
         }
     }
-    /* E9002: arrays.sum/min/max require numeric array. Same stricter
-     * !type_is_numeric() check as average below — a struct element is
-     * just as non-numeric as a string/bool one, and the codegen for
-     * these (a value cast to int64_t) leaks a raw C error on a struct
-     * array exactly like it used to for string/bool before this
-     * matched average's check. An integer-backed enum element is exempted:
-     * it's read through gray_type_to_c_codegen at its own real C enum
-     * type, and a C enum-to-int64_t cast is always legal, so this was
-     * already correct for integer-backed enum arrays before this check
-     * existed at all. A string-backed enum is a GrayString at the C
-     * level, not integer-castable, so it stays rejected like any other
-     * non-numeric element. */
-    if ((strcmp(member_function_name, "sum") == 0 || strcmp(member_function_name, "min") == 0 ||
+    /* Check a type parameter at each instantiation. Integer-backed enums
+     * are supported by the extrema and sum operations, but not average. */
+    bool is_average = strcmp(member_function_name, "average") == 0;
+    if ((is_average || strcmp(member_function_name, "sum") == 0 || strcmp(member_function_name, "min") == 0 ||
          strcmp(member_function_name, "max") == 0 || strcmp(member_function_name, "get_sum") == 0 ||
          strcmp(member_function_name, "get_min") == 0 || strcmp(member_function_name, "get_max") == 0 ||
          strcmp(member_function_name, "min_index") == 0 || strcmp(member_function_name, "max_index") == 0) &&
         node->data.call.argument_count > 0) {
         AstNode *first_argument = node->data.call.arguments[0];
         GrayType *array_type = resolve_expression(checker, first_argument);
-        if (array_type && array_type->kind == TYPE_KIND_ARRAY && array_type->element_type) {
+        if (array_type && array_type->kind == TYPE_KIND_ARRAY && array_type->element_type &&
+            array_type->element_type[0] != '?') {
             GrayType *element_type = type_from_name(array_type->element_type);
-            bool is_integer_enum = element_type->kind == TYPE_KIND_ENUM && element_type->name &&
+            bool is_integer_enum = !is_average && element_type->kind == TYPE_KIND_ENUM && element_type->name &&
                 !typechecker_enum_is_string(checker, element_type->name);
             if (!type_is_numeric(element_type) && !is_integer_enum) {
                 NODE_ERROR_FORMATTED(checker, first_argument, "E9002", member_function_name, named_type_display_name(checker, array_type->element_type));
@@ -8038,19 +8030,6 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
             if (is_struct || element_type->kind == TYPE_KIND_ARRAY || element_type->kind == TYPE_KIND_MAP ||
                 element_type->kind == TYPE_KIND_POINTER || typechecker_enum_is_tagged(checker, element_name)) {
                 NODE_ERROR_FORMATTED(checker, first_argument, "E3057", named_type_display_name(checker, element_name));
-            }
-        }
-    }
-    /* E9002: arrays.average requires a numeric array. Stricter than the
-     * sum/min/max check above (bad codegen on a struct array leaks a C
-     * error), so it rejects every non-numeric element type. */
-    if (strcmp(member_function_name, "average") == 0 && node->data.call.argument_count > 0) {
-        AstNode *first_argument = node->data.call.arguments[0];
-        GrayType *array_type = resolve_expression(checker, first_argument);
-        if (array_type && array_type->kind == TYPE_KIND_ARRAY && array_type->element_type) {
-            GrayType *element_type = type_from_name(array_type->element_type);
-            if (!type_is_numeric(element_type)) {
-                NODE_ERROR_FORMATTED(checker, first_argument, "E9002", member_function_name, named_type_display_name(checker, array_type->element_type));
             }
         }
     }
