@@ -1,0 +1,15 @@
+// expect-contains: P0164
+import @threads
+
+fn worker(&value f64) { value += 1.0 }
+
+fn spawn(T generic, value T, callback func) {
+    unsafe {
+        mut t = threads.spawn_arg(callback, value)
+        threads.join(t)
+    }
+}
+
+fn main() {
+    spawn(i64, 42, ()worker)
+}

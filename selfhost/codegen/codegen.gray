@@ -99,7 +99,13 @@ const LabeledLoop struct {
     has_iteration_arena bool
 }
 
+const ErasedSpawn struct {
+    id i64
+    target string
+}
+
 const CodeGen struct {
+    erased_spawns [ErasedSpawn]
     out [string]
     // The initializer statements of the module-level variables, run at the start of main
     // The enums a stdlib module contributes (io.OpenFlag, os.Platform): their variants carry their position
@@ -2346,6 +2352,30 @@ fn value_deep_copy(generator ^CodeGen, written_type string, source string) -> st
     return struct_deep_copy(generator, type_name, source)
 }
 
+// References can follow the spawn site. Once all are known, adapt only
+// matching mutable workers and keep the by-value signature check otherwise.
+fn emit_spawn_selectors(generator ^CodeGen) {
+    for_each site in generator^.erased_spawns {
+        id = site.id
+        mut selector = "static void (*gray_spawn_select${id}(void *entry, const char *file, int line))(void *, void *) { "
+        for i in range(0, len(generator^.function_signature_symbols)) {
+            actual = generator^.function_signature_types[i]
+            if !strings.contains(actual, "&") || strings.replace(actual, "&", "") != site.target { continue }
+            symbol = generator^.function_signature_symbols[i]
+            params = split_top_level(strings.slice(actual, FUNC_PARAMS_START, len(actual) - 1))
+            mut values [string] = {}
+            for j in range(0, len(params)) {
+                mut prefix = ""
+                if strings.starts_with(params[j], "&") { prefix = "&" }
+                arrays.append(values, "${prefix}args->a${j + 1}")
+            }
+            arrays.append(generator^.body_helpers, "static void gray_spawn_mut${id}_${i}(void *entry, void *argument) { (void)entry; gray_spawn_args${id} *args = argument; ${symbol}(${strings.join(values, ", ")}); }\n")
+            selector = "${selector}if (entry == (void *)${symbol}) return gray_spawn_mut${id}_${i}; "
+        }
+        arrays.append(generator^.body_helpers, "${selector}gray_func_check(entry, \"${site.target}\", file, line); return gray_spawn_call${id}; }\n")
+    }
+}
+
 // The runtime copies one block. Mutable parameters take the address of their own field.
 fn gen_spawn_arg(generator ^CodeGen, arguments [^ast.AstNode]) -> string {
     id = next_id(generator)
@@ -2359,16 +2389,19 @@ fn gen_spawn_arg(generator ^CodeGen, arguments [^ast.AstNode]) -> string {
     mut values [string] = {}
     mut assignments [string] = {}
     mut copies [string] = {}
-    // An erased callback must match the by-value call we generate.
-    mut target = callback
+    mut call = "gray_spawn_call${id}"
+    mut selection = ""
     if callback == "func" {
         mut names [string] = {}
         for i in range(1, len(arguments)) {
             arrays.append(names, expr_type(generator, arguments[i]))
         }
         target = "func(${strings.join(names, ",")})"
+        arrays.append(generator^.erased_spawns, ErasedSpawn{id: id, target: strings.replace(target, " ", "")})
+        call = "_sc${id}"
+        selection = "void (*${call})(void *, void *) = gray_spawn_select${id}(_sf${id}, \"${generator^.file_literal}\", ${arguments[0]^.tok.line}); "
     }
-    entry = gen_coerced(generator, target, arguments[0])
+    entry = gen_expr(generator, arguments[0])
     for i in range(1, len(arguments)) {
         name = expr_type(generator, arguments[i])
         argument_c_type = ctype(generator, name)
@@ -2393,7 +2426,7 @@ fn gen_spawn_arg(generator ^CodeGen, arguments [^ast.AstNode]) -> string {
     if len(copies) > 0 {
         copy_text = "GrayArena *_sn${id} = gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE); GrayArena *_so${id} = gray_default_arena; gray_default_arena = _sn${id}; ${strings.join(copies, " ")} gray_default_arena = _so${id};"
     }
-    return "({ void *_sf${id} = (void *)${entry}; gray_spawn_args${id} _sa${id}; ${strings.join(assignments, " ")} ${copy_text} gray_threads_spawn_arg(gray_spawn_call${id}, _sf${id}, &_sa${id}, sizeof(_sa${id}), _sn${id}); })"
+    return "({ void *_sf${id} = (void *)${entry}; ${selection}gray_spawn_args${id} _sa${id}; ${strings.join(assignments, " ")} ${copy_text} gray_threads_spawn_arg(${call}, _sf${id}, &_sa${id}, sizeof(_sa${id}), _sn${id}); })"
 }
 
 fn array_deep_copy(generator ^CodeGen, type_name string, source string) -> string {
@@ -6676,6 +6709,7 @@ fn generate_program(program ^ast.AstNode, file string, builtin_fields map[string
     }
     generator^.out[collection_include_index] = "${generator^.out[collection_include_index]}${collection_includes}"
     generator^.out[undefine_index] = "${generator^.out[undefine_index]}${undefines}"
+    emit_spawn_selectors(generator)
     // Generated helpers need the argument types and come before the bodies that call them
     generator^.out[bodies_index] = "${strings.join(generator^.body_helpers, "")}${generator^.out[bodies_index]}"
     return strings.join(generator^.out, "")

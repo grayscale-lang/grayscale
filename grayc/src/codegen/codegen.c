@@ -9616,6 +9616,53 @@ static bool emit_format_call(CodeGen *codegen, AstNode *node, const char *functi
     return false;
 }
 
+/* References may appear after the spawn site. Once all are known, generate
+ * adapters only for matching mutable workers. The ordinary by-value path
+ * still checks the complete signature before starting the thread. */
+typedef struct ErasedSpawn {
+    int id;
+    const char *target;
+    struct ErasedSpawn *next;
+} ErasedSpawn;
+
+static void emit_spawn_selectors(CodeGen *codegen) {
+    StringBuffer *helpers = &codegen->body_helpers;
+    for (ErasedSpawn *site = codegen->erased_spawns; site; site = site->next) {
+        int id = site->id;
+        StringBuffer selector = buffer_create(128);
+        append_format_to_buffer(&selector,
+            "static void (*gray_spawn_select%d(void *entry, const char *file, int line))(void *, void *) { ", id);
+        for (int i = 0; i < codegen->function_signature_count; i++) {
+            const char *actual = codegen->function_signature_types[i];
+            if (!strchr(actual, '&')) continue;
+            GrayFunctionSignature *worker = type_from_name(actual)->function_signature;
+            if (!worker || worker->return_count) continue;
+            StringBuffer target = buffer_create(64);
+            append_string_to_buffer(&target, "func(");
+            for (int j = 0; j < worker->parameter_count; j++)
+                append_format_to_buffer(&target, "%s%s", j ? "," : "", worker->parameter_types[j]);
+            append_char_to_buffer(&target, ')');
+            bool matches = strcmp(site->target, target.data) == 0;
+            buffer_destroy(&target);
+            if (!matches) continue;
+
+            const char *symbol = codegen->function_signature_symbols[i];
+            append_format_to_buffer(helpers,
+                "static void gray_spawn_mut%d_%d(void *entry, void *argument) { (void)entry; "
+                "gray_spawn_args%d *args = argument; %s(", id, i, id, symbol);
+            for (int j = 0; j < worker->parameter_count; j++)
+                append_format_to_buffer(helpers, "%s%sargs->a%d", j ? ", " : "",
+                    worker->is_parameter_mutable[j] ? "&" : "", j + 1);
+            append_string_to_buffer(helpers, "); }\n");
+            append_format_to_buffer(&selector, "if (entry == (void *)%s) return gray_spawn_mut%d_%d; ", symbol, id, i);
+        }
+        append_format_to_buffer(&selector, "gray_func_check(entry, \"%s\", file, line); return gray_spawn_call%d; }\n",
+            site->target, id);
+        append_string_to_buffer(helpers, selector.data);
+        buffer_destroy(&selector);
+    }
+}
+
 /* The runtime copies one block. Give it a typed field for each argument
  * and pass mutable parameters the address of their thread-owned field. */
 static void emit_spawn_arg(CodeGen *codegen, AstNode *node) {
@@ -9629,7 +9676,7 @@ static void emit_spawn_arg(CodeGen *codegen, AstNode *node) {
     append_string_to_buffer(helpers, "typedef struct { ");
     bool needs_arena = false;
     for (int i = 1; i < node->data.call.argument_count; i++) {
-        const char *name = type_name(codegen_type_of(codegen, arguments[i]));
+        const char *name = type_name(codegen_effective_type(codegen, codegen_type_of(codegen, arguments[i])));
         bool by_reference = signature && i <= signature->parameter_count && signature->is_parameter_mutable[i - 1];
         if (type_needs_deep_copy(codegen, name)) needs_arena = true;
         const char *c_type = gray_type_to_c_codegen(codegen, name);
@@ -9645,21 +9692,26 @@ static void emit_spawn_arg(CodeGen *codegen, AstNode *node) {
 
     /* Evaluate once in source order before switching to the worker's arena. */
     emit_formatted(codegen, "({ void *_sf%d = (void *)", id);
-    if (callback && callback->name && strcmp(callback->name, "func") == 0) {
-        /* An erased callback must match the by-value call we generate. */
+    emit_expression(codegen, arguments[0]);
+    emit_formatted(codegen, "; gray_spawn_args%d _sa%d; ", id, id);
+    bool erased = callback && callback->name && strcmp(callback->name, "func") == 0;
+    if (erased) {
         StringBuffer target = buffer_create(64);
         append_string_to_buffer(&target, "func(");
         for (int i = 1; i < node->data.call.argument_count; i++) {
             if (i > 1) append_char_to_buffer(&target, ',');
-            append_string_to_buffer(&target, type_name(codegen_type_of(codegen, arguments[i])));
+            append_string_to_buffer(&target, type_name(codegen_effective_type(codegen, codegen_type_of(codegen, arguments[i]))));
         }
         append_char_to_buffer(&target, ')');
-        emit_declared_value(codegen, target.data, arguments[0]);
+        ErasedSpawn *site = arena_allocate(codegen->modules->arena, sizeof(*site));
+        site->id = id;
+        site->target = arena_copy_string(codegen->modules->arena, target.data);
+        site->next = codegen->erased_spawns;
+        codegen->erased_spawns = site;
         buffer_destroy(&target);
-    } else {
-        emit_expression(codegen, arguments[0]);
+        emit_formatted(codegen, "void (*_sc%d)(void *, void *) = gray_spawn_select%d(_sf%d, \"%s\", %d); ",
+            id, id, id, codegen_file_literal(codegen), arguments[0]->token.line);
     }
-    emit_formatted(codegen, "; gray_spawn_args%d _sa%d; ", id, id);
     for (int i = 1; i < node->data.call.argument_count; i++) {
         emit_formatted(codegen, "_sa%d.a%d = ", id, i);
         emit_expression(codegen, arguments[i]);
@@ -9670,7 +9722,7 @@ static void emit_spawn_arg(CodeGen *codegen, AstNode *node) {
         emit_formatted(codegen, "_sn%d = gray_capped_arena_create(GRAY_DEFAULT_ARENA_SIZE); "
             "GrayArena *_so%d = gray_default_arena; gray_default_arena = _sn%d; ", id, id, id);
         for (int i = 1; i < node->data.call.argument_count; i++) {
-            const char *name = type_name(codegen_type_of(codegen, arguments[i]));
+            const char *name = type_name(codegen_effective_type(codegen, codegen_type_of(codegen, arguments[i])));
             if (!type_needs_deep_copy(codegen, name)) continue;
             const char *field = arena_format(codegen->modules->arena, "_sa%d.a%d", id, i);
             emit_formatted(codegen, "%s = ", field);
@@ -9679,8 +9731,8 @@ static void emit_spawn_arg(CodeGen *codegen, AstNode *node) {
         }
         emit_formatted(codegen, "gray_default_arena = _so%d; ", id);
     }
-    emit_formatted(codegen, "gray_threads_spawn_arg(gray_spawn_call%d, _sf%d, &_sa%d, sizeof(_sa%d), _sn%d); })",
-        id, id, id, id, id);
+    emit_formatted(codegen, "gray_threads_spawn_arg(%s%d, _sf%d, &_sa%d, sizeof(_sa%d), _sn%d); })",
+        erased ? "_sc" : "gray_spawn_call", id, id, id, id, id);
 }
 
 static bool emit_threads_call(CodeGen *codegen, AstNode *node, const char *function_name) {
@@ -16832,6 +16884,7 @@ void codegen_generate(CodeGen *codegen, AstNode *program) {
     size_t helper_anchor = codegen->output.length;
     codegen_emit_bodies(codegen, &top_level);
     codegen_emit_main(codegen, &top_level);
+    emit_spawn_selectors(codegen);
     /* Splice generated helpers in after the forward declarations: they
      * need the argument types, and the bodies that call them come after. */
     if (codegen->body_helpers.length > 0) {
