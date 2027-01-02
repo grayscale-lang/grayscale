@@ -8015,7 +8015,7 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
             }
         }
     }
-    /* E9002: arrays.binary_search/sort_asc/sort_desc/is_sorted require
+    /* E9007: arrays.binary_search/sort_asc/sort_desc/is_sorted require
      * an orderable element type. Unlike sum/min/max above, these four
      * do support string and bool (dedicated string codegen paths; bool
      * casts cleanly to int64_t) and enum (a plain C enum, comparable as
@@ -8029,7 +8029,8 @@ static GrayType *resolve_arrays_call(TypeChecker *checker, AstNode *node, const 
         node->data.call.argument_count > 0) {
         AstNode *first_argument = node->data.call.arguments[0];
         GrayType *array_type = resolve_expression(checker, first_argument);
-        if (array_type && array_type->kind == TYPE_KIND_ARRAY && array_type->element_type) {
+        if (array_type && array_type->kind == TYPE_KIND_ARRAY && array_type->element_type &&
+            array_type->element_type[0] != '?') {
             GrayType *element_type = type_from_name(array_type->element_type);
             bool orderable = type_is_numeric(element_type) || element_type->kind == TYPE_KIND_STRING ||
                               element_type->kind == TYPE_KIND_BOOL || element_type->kind == TYPE_KIND_ENUM;

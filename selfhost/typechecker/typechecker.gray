@@ -6598,7 +6598,7 @@ fn check_arrays_call_extras(checker ^TypeChecker, node ^ast.AstNode, name string
                 add_diagnostic(checker, "E9002", error_registry.registry_message_formatted("E9002", {name, element_name}), first_argument^.tok.file, first_argument^.tok.line, first_argument^.tok.col)
             }
         }
-        if name == "binary_search" || name == "sort_asc" || name == "sort_desc" || name == "is_sorted" {
+        if !strings.starts_with(element_name, "?") && (name == "binary_search" || name == "sort_asc" || name == "sort_desc" || name == "is_sorted") {
             orderable = types.type_is_numeric(element_type) || element_type^.kind == types.TypeKind.STRING || element_type^.kind == types.TypeKind.BOOL || element_type^.kind == types.TypeKind.ENUM
             if enum_is_tagged(checker, resolve_type_alias(checker, element_name)) { orderable = false }
             if !orderable {

@@ -1,0 +1,22 @@
+import @arrays
+
+fn check(T generic, &a [T], smallest T) -> bool {
+    arrays.sort_asc(a)
+    mut sorted = arrays.is_sorted(a)
+    mut index = arrays.binary_search(a, smallest)
+    arrays.sort_desc(a)
+    return sorted && index == 0 && !arrays.is_sorted(a)
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut numbers [f64] = {2.5, 1.25}
+    mut words [string] = {"beta", "alpha"}
+    mut flags [bool] = {true, false}
+    if check(f64, numbers, 1.25) && numbers[0] == 2.5 { passed += 1 } otherwise { failed += 1 }
+    if check(string, words, "alpha") && words[0] == "beta" { passed += 1 } otherwise { failed += 1 }
+    if check(bool, flags, false) && flags[0] { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}
