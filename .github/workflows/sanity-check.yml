@@ -71,6 +71,13 @@ jobs:
             if [ -f "$file" ]; then
               MIME=$(file --mime-type -b "$file")
 
+              # The pinned Stage 0 snapshot is the only permitted gzip archive.
+              if [[ "$file" == "bootstrap/seed.c.gz" && "$MIME" == "application/gzip" ]]; then
+                sha256sum -c bootstrap/seed.sha256
+                gzip -t "$file"
+                continue
+              fi
+
               # Allow common image formats
               if [[ "$MIME" =~ ^image/(jpeg|png|gif|svg\+xml|webp)$ ]]; then
                 echo "Allowed image file: $file ($MIME)"

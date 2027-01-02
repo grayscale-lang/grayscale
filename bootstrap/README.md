@@ -1,9 +1,10 @@
 # Offline bootstrap
 
-From the repository root on macOS or Linux, run `make bootstrap` to build
+From the repository root on macOS or Linux, run `make selfhost build` to build
 the CLI using the checked-in C snapshot. You need Make, a C toolchain,
-gzip and either sha256sum or shasum. The default `make selfhost build`
-still starts with grayc.
+gzip and either sha256sum or shasum. `make bootstrap` explicitly selects the snapshot.
+Use `make selfhost build BOOTSTRAP=grayc` for recovery. The build never
+falls back automatically after a checksum failure.
 
 `make verify-bootstrap` also rebuilds the compiler with stage 2 and compares
 the stage 2 and stage 3 executables byte for byte. It runs no integration
@@ -37,9 +38,7 @@ using the new seed as the basis for further compiler changes.
 
 ## Stage 0 snapshot evaluation (#3755)
 
-Use one compressed C snapshot as the candidate for native CI verification.
-Keep the default bootstrap unchanged until the supported hosts can build and
-run it. A snapshot needs one artifact per seed revision and uses the C
+A snapshot needs one artifact per seed revision and uses the C
 toolchain already required by the runtime. Prebuilt compilers save the local
 C compilation step but require separate binaries for each host and ABI.
 

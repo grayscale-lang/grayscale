@@ -97,11 +97,12 @@ endif
 define HELP_build
 make build - Build the gray binary (compiler embedded)
 
-  With grayc: builds the C compiler and the runtime. With selfhost: builds the compiler twice, starting with grayc or a local seed. Embeds the compiler and runtime into the gray CLI and writes
+  With grayc: builds the C compiler and the runtime. With selfhost: builds the compiler twice, starting with the pinned snapshot on macOS and Linux. Embeds the compiler and runtime into the gray CLI and writes
   ./gray (./gray.exe on Windows).
 
   Variables:
     CC=<compiler>   C compiler for the runtime library (for grayc too, with make grayc)
+    BOOTSTRAP=grayc Use the C compiler for recovery (default on Windows)
     SEED=<path>     Local selfhost compiler for stage 1 (selfhost only)
     VERSION=<tag>   Version string baked into the binary (default: git describe)
 
@@ -499,14 +500,36 @@ compiler-grayc:
 	@echo "Building compiler..."
 	@"$(MAKE)" -C grayc build
 
+ifneq ($(origin SEED),undefined)
+BOOTSTRAP ?= local
+else ifdef WINDOWS
+BOOTSTRAP ?= grayc
+else
+BOOTSTRAP ?= snapshot
+endif
+
+ifeq ($(PICKED),selfhost)
+ifneq ($(origin SEED),undefined)
+ifneq ($(BOOTSTRAP),local)
+$(error Choose either BOOTSTRAP or SEED)
+endif
+endif
+endif
+
+ifeq ($(BOOTSTRAP),snapshot)
+compiler-selfhost: snapshot-seed
+endif
+
 compiler-selfhost:
-ifeq ($(origin SEED),undefined)
+ifeq ($(BOOTSTRAP),snapshot)
+	@$(SELFHOST_BUILD)/seed.bin build selfhost/driver/main.gray -o $(SELFHOST_STAGE1) -q all
+else ifeq ($(BOOTSTRAP),grayc)
 	@echo "Building grayc..."
 	@"$(MAKE)" -C grayc build
 	@mkdir -p $(SELFHOST_BUILD)
 	@echo "Building compiler with grayc..."
 	@./grayc/grayc build selfhost/driver/main.gray -o $(SELFHOST_STAGE1) --quiet
-else
+else ifeq ($(BOOTSTRAP),local)
 	@test -f "$$SEED" && test -x "$$SEED" || { echo "SEED must name an executable selfhost compiler: $$SEED" >&2; exit 1; }
 	@"$(MAKE)" -C grayc libgrayrt.a
 	@mkdir -p $(SELFHOST_BUILD)
@@ -517,6 +540,8 @@ else
 	"$$seed" build selfhost/driver/main.gray -o "$$tmp/stage1.bin" --quiet && \
 	test -f "$$tmp/stage1.bin" && test -x "$$tmp/stage1.bin" && \
 	mv "$$tmp/stage1.bin" $(SELFHOST_STAGE1) || { echo "SEED failed to build stage 1: $$seed" >&2; exit 1; }
+else
+	@echo "Use BOOTSTRAP=snapshot, BOOTSTRAP=grayc or SEED=<path>" >&2; exit 1
 endif
 	@$(SELFHOST_STAGE1) build selfhost/driver/main.gray -o $(SELFHOST_DRIVER) -q all
 
@@ -577,12 +602,14 @@ check-error-codes: $(COMPILER_PREREQ)
 check-stray-binaries: $(COMPILER_PREREQ)
 	@$(COMPILER) build scripts/check_stray_binaries.gray -o check_stray_binaries && { ./check_stray_binaries; status=$$?; rm -f check_stray_binaries$(EXE); exit $$status; }
 
-# Keep the snapshot path opt-in until it passes native CI.
+bootstrap:
+	@"$(MAKE)" selfhost build BOOTSTRAP=snapshot
+
 verify-seed:
 	@if command -v sha256sum >/dev/null 2>&1; then sha256sum -c bootstrap/seed.sha256; \
 	else shasum -a 256 -c bootstrap/seed.sha256; fi
 
-bootstrap: verify-seed
+snapshot-seed: verify-seed
 	@"$(MAKE)" -C grayc libgrayrt.a
 	@echo "Building Stage 0 from $$(cat bootstrap/VERSION)"
 	@mkdir -p $(SELFHOST_BUILD)
@@ -598,7 +625,6 @@ bootstrap: verify-seed
 	  -ffunction-sections -fdata-sections -isystem grayc/src/runtime \
 	  -isystem grayc/src/stdlib -isystem grayc/src $(SELFHOST_BUILD)/seed.c \
 	  grayc/libgrayrt.a "$$@" -lm -o $(SELFHOST_BUILD)/seed.bin
-	@"$(MAKE)" selfhost build SEED=$(SELFHOST_BUILD)/seed.bin
 
 # Use the same executable basename for both stages (Mach-O code signatures).
 verify-bootstrap: bootstrap

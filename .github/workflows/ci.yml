@@ -54,8 +54,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Build
-        run: make selfhost build
+      - name: Build from the default snapshot
+        run: |
+          make selfhost build
+          test ! -e grayc/grayc
 
       - name: Check diagnostic error codes
         run: make selfhost check-error-codes
@@ -71,6 +73,17 @@ jobs:
 
       - name: Check for stray binaries
         run: make selfhost check-stray-binaries
+
+  recovery:
+    name: Check the grayc recovery build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bootstrap without a snapshot
+        run: |
+          mv bootstrap/seed.c.gz "$RUNNER_TEMP/seed.c.gz"
+          make selfhost build BOOTSTRAP=grayc
+          cmp selfhost/build/selfhost_grayc.bin cli/runtime/grayc
 
   tinycc:
     name: Integration tests (TinyCC, self-hosted)

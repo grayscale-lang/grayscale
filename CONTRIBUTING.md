@@ -83,6 +83,25 @@ make hooks
 > entirely, set `GRAY_COMPILER_PATH=/path/to/grayc` — the explicit override
 > always wins.
 
+#### Bootstrap and recovery
+
+On macOS and Linux, all `make selfhost` targets that build the compiler
+start from the checked-in C snapshot by default. This includes the release
+build. A missing or damaged snapshot stops the build. Restore the pinned
+files from a trusted revision or explicitly use the recovery command below.
+Windows continues to bootstrap with grayc.
+
+| Command | Purpose |
+|---|---|
+| `make verify-seed` | Check the archive without building |
+| `make verify-bootstrap` | Build from the snapshot and compare stages 2 and 3 |
+| `make selfhost build BOOTSTRAP=grayc` | Recover using the handwritten compiler |
+| `make selfhost build SEED=/path/to/seed.bin` | Start with a local standalone compiler |
+
+After a recovery build, set `GRAY_COMPILER_PATH="$PWD/selfhost/build/selfhost_grayc.bin"`
+when invoking the CLI in the checkout to test stage 2 even if a local grayc
+executable is present. See [snapshot maintenance](bootstrap/README.md).
+
 #### Makefile Commands
 
 Most targets take the compiler first: `make selfhost <target>` uses the compiler written in Grayscale, which is the one to use. A bare `make build` or `make test` stops and tells you so. `make help` lists every target, and `make help TARGET=build` explains one.
