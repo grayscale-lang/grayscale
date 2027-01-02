@@ -13,6 +13,8 @@
 
 #include "arrays.h"
 #include "../runtime/bigint.h"
+#include <float.h>
+#include <math.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -361,11 +363,90 @@ void gray_arrays_get_sum(GrayArray *array, void *output, const char *file, int l
     for (int32_t i = 0; i < array->len; i++) gray_elem_add(array->elem_kind, output, ELEMENT_AT(array, i), file, line);
 }
 
+/* Array lengths fit in 31 bits, so 128 bits suffice through u64. */
+static double integer_total(const GrayArray *array) {
+    gray_i128 total = GRAY_I128_ZERO;
+    for (int32_t i = 0; i < array->len; i++) {
+        const void *element = ELEMENT_AT(array, i);
+        gray_i128 value = array->elem_kind == GRAY_ELEM_U64
+            ? gray_i128_from_u64(*(const uint64_t *)element)
+            : gray_i128_from_i64(gray_elem_to_i64(array->elem_kind, element));
+        total = gray_i128_add(total, value);
+    }
+    return gray_i128_to_f64(total);
+}
+
+/* Keep the carry above the low 256 bits separately. A negative addend
+ * contributes -1 there by sign extension. Convert the magnitude only after
+ * cancellation, so a small negative total never rounds to zero. */
+static double wide_integer_total(const GrayArray *array) {
+    gray_u256 low = GRAY_U256_ZERO;
+    int64_t high = 0;
+    for (int32_t i = 0; i < array->len; i++) {
+        const void *element = ELEMENT_AT(array, i);
+        gray_u256 value;
+        if (array->elem_kind == GRAY_ELEM_U128) {
+            value = gray_u256_from_u128(*(const gray_u128 *)element);
+        } else if (array->elem_kind == GRAY_ELEM_U256) {
+            value = *(const gray_u256 *)element;
+        } else {
+            gray_i256 signed_value = array->elem_kind == GRAY_ELEM_I128
+                ? gray_i256_from_i128(*(const gray_i128 *)element) : *(const gray_i256 *)element;
+            if (gray_i256_is_neg(signed_value)) high--;
+            memcpy(&value, &signed_value, sizeof(value));
+        }
+        low = gray_u256_add(low, value);
+        if (gray_u256_lt(low, value)) high++;
+    }
+    bool negative = high < 0;
+    if (negative) {
+        high = -high;
+        if (!gray_u256_eq(low, GRAY_U256_ZERO)) high--;
+        low = gray_u256_sub(GRAY_U256_ZERO, low);
+    }
+    double magnitude = ldexp((double)high, 256) + gray_u256_to_f64(low);
+    return negative ? -magnitude : magnitude;
+}
+
+static double floating_average(const GrayArray *array) {
+    double largest = 0.0;
+    double nonfinite = 0.0;
+    for (int32_t i = 0; i < array->len; i++) {
+        double value = gray_elem_to_double(array->elem_kind, ELEMENT_AT(array, i));
+        if (!isfinite(value)) nonfinite += value;
+        else if (fabs(value) > largest) largest = fabs(value);
+    }
+    if (!isfinite(nonfinite)) return nonfinite;
+
+    /* Scale by a power of two only when the sum risks overflow. Neumaier
+     * compensation retains small terms when larger ones later cancel. */
+    int shift = 0;
+    if (largest >= DBL_MAX / array->len) frexp((double)array->len, &shift);
+    double total = 0.0, correction = 0.0;
+    for (int32_t i = 0; i < array->len; i++) {
+        double value = gray_elem_to_double(array->elem_kind, ELEMENT_AT(array, i));
+        if (shift) value = ldexp(value, -shift);
+        double next = total + value;
+        correction += fabs(total) >= fabs(value) ? (total - next) + value : (value - next) + total;
+        total = next;
+    }
+    /* Carry the rounding error through division. Rounding the corrected
+     * sum first can lose a bit even for five identical DBL_MAX values. */
+    double mean = total / array->len;
+    double remainder = fma(-mean, array->len, total) + correction;
+    return ldexp(mean + remainder / array->len, shift);
+}
+
 double gray_arrays_average(GrayArray *array, const char *file, int line) {
     if (array->len == 0) gray_panic_code_at(file, line, "P0121", "arrays.average called on an empty array");
-    double total = 0.0;
-    for (int32_t i = 0; i < array->len; i++) total += gray_elem_to_double(array->elem_kind, ELEMENT_AT(array, i));
-    return total / (double)array->len;
+    switch (array->elem_kind) {
+    case GRAY_ELEM_F32: case GRAY_ELEM_F64:
+        return floating_average(array);
+    case GRAY_ELEM_I128: case GRAY_ELEM_U128: case GRAY_ELEM_I256: case GRAY_ELEM_U256:
+        return wide_integer_total(array) / array->len;
+    default:
+        return integer_total(array) / array->len;
+    }
 }
 
 /* Index of the smallest (want_max false) or largest element; -1 if empty. */

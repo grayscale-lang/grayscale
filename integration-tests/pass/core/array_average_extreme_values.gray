@@ -1,0 +1,47 @@
+import @arrays
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut a [i64] = {9007199254740992, 3, -9007199254740992}
+    mut b [i64] = {9007199254740992, -9007199254740992, 3}
+    if arrays.average(a) == 1.0 && arrays.average(b) == 1.0 {
+        passed += 1
+    } otherwise { failed += 1 }
+
+    mut signed [i64] = {9223372036854775807, 5, -9223372036854775806}
+    mut unsigned [u64] = {9223372036854775808, 9223372036854775808}
+    if arrays.average(signed) == 2.0 && arrays.average(unsigned) == 9223372036854775808.0 {
+        passed += 1
+    } otherwise { failed += 1 }
+
+    mut wide [i128] = {18446744073709551616, -3, -18446744073709551616}
+    mut wider [i256] = {6277101735386680763835789423207666416102355444464034512896, 3,
+        -6277101735386680763835789423207666416102355444464034512896}
+    if arrays.average(wide) == -1.0 && arrays.average(wider) == 1.0 {
+        passed += 1
+    } otherwise { failed += 1 }
+
+    mut large [f64] = {1.0e308, 1.0e308}
+    mut cancel [f64] = {1.0e308, 1.0e308, 5.0, -1.0e308, -1.0e308}
+    if arrays.average(large) == large[0] && arrays.average(cancel) == 1.0 {
+        passed += 1
+    } otherwise { failed += 1 }
+
+    mut maximum f64 = 1.7976931348623157e308
+    mut repeated [f64] = {maximum, maximum, maximum, maximum, maximum}
+    if arrays.average(repeated) == maximum {
+        passed += 1
+    } otherwise { failed += 1 }
+
+    mut small [f32] = {-1.25, 2.75}
+    if arrays.average(small) == 0.75 && type_of(arrays.average(a)) == "f64" {
+        passed += 1
+    } otherwise { failed += 1 }
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}
