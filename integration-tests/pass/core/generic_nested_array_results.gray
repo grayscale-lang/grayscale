@@ -1,0 +1,26 @@
+import @arrays
+
+alias Values = [f64]
+alias Numbers = [i64]
+
+fn inspect(T generic, a T, expected_type string, expected_chunks string, expected_pairs string) -> bool {
+    mut chunks = arrays.split_every(a, 2)
+    mut pairs = arrays.pair(a, a)
+    return type_of(chunks) == expected_type && type_of(pairs) == expected_type &&
+        "${chunks}" == expected_chunks && "${pairs}" == expected_pairs
+}
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut a Values = {1.25, 2.5, 3.75}
+    mut b Numbers = {4, 7}
+    if inspect(Values, a, "[[f64]]", "{{1.25, 2.5}, {3.75}}", "{{1.25, 1.25}, {2.5, 2.5}, {3.75, 3.75}}") {
+        passed += 1
+    } otherwise { failed += 1 }
+    if inspect(Numbers, b, "[[i64]]", "{{4, 7}}", "{{4, 4}, {7, 7}}") {
+        passed += 1
+    } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}

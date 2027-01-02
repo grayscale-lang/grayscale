@@ -4447,7 +4447,8 @@ static GrayType *resolve_return_type(TypeChecker *checker, const StdlibFunctionM
     }
     if (strcmp(return_type_name, "[$0]") == 0) {
         GrayType *first = stdlib_result_array_type(checker, metadata, node);
-        return first->kind == TYPE_KIND_UNKNOWN ? first : type_array(type_name(first));
+        if (first->kind == TYPE_KIND_UNKNOWN && (!first->name || first->name[0] != '?')) return first;
+        return type_array(type_name(first));
     }
     if (strcmp(return_type_name, "map[$elem0:i64]") == 0) {
         GrayType *element = array_element_type(checker, stdlib_result_array_type(checker, metadata, node));

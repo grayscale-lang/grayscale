@@ -6441,7 +6441,8 @@ fn resolve_stdlib_call(checker ^TypeChecker, node ^ast.AstNode, signature ^stdli
             }
         }
         if ret == `$elem0` { return stdlib_element_result(checker, first) }
-        if first^.kind == types.TypeKind.UNKNOWN || ret == `$0` { return first }
+        if ret == `$0` { return first }
+        if first^.kind == types.TypeKind.UNKNOWN && !strings.starts_with(first^.name, "?") { return first }
         return types.type_array(checker^.pool, types.type_display_name(first))
     }
     // map[$elem0:i64]: arrays.counts keys the tally by the array's element type
