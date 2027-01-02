@@ -4671,8 +4671,8 @@ static const char *array_element_c_type(CodeGen *codegen, const char *element_ty
             c_element_type = index_pointer_buffer;
         }
     }
-    if (element_type_text && is_wide_integer_type_name(element_type_text)) {
-        c_element_type = wide_integer_prefix(element_type_text);
+    if (element_type_name && is_wide_integer_type_name(element_type_name)) {
+        c_element_type = wide_integer_prefix(element_type_name);
     }
     return c_element_type;
 }
@@ -5826,11 +5826,11 @@ static GrayType *format_value_type(CodeGen *codegen, AstNode *call_node, int ind
     AstNode *values = call_node->data.call.arguments[1];
     if (values->kind == NODE_ARRAY_VALUE) {
         return index < values->data.array_value.count
-            ? codegen_type_of(codegen, values->data.array_value.elements[index]) : NULL;
+            ? codegen_effective_type(codegen, codegen_type_of(codegen, values->data.array_value.elements[index])) : NULL;
     }
-    GrayType *values_type = codegen_type_of(codegen, values);
+    GrayType *values_type = codegen_effective_type(codegen, codegen_type_of(codegen, values));
     if (!values_type || values_type->kind != TYPE_KIND_ARRAY || !values_type->element_type) return NULL;
-    return type_from_name(codegen_effective_type_string(codegen, values_type->element_type));
+    return type_from_name(values_type->element_type);
 }
 
 /* Append one byte to a C string literal, escaped so C reads back exactly that
@@ -6138,9 +6138,9 @@ static void emit_format_arguments(CodeGen *codegen, AstNode *node, int values_id
     }
     AstNode *values = node->data.call.arguments[1];
     bool is_literal = values->kind == NODE_ARRAY_VALUE;
-    GrayType *values_type = is_literal ? NULL : codegen_type_of(codegen, values);
+    GrayType *element_type = is_literal ? NULL : format_value_type(codegen, node, 0);
     const char *c_element_type = is_literal ? NULL
-        : array_element_c_type(codegen, values_type ? values_type->element_type : NULL);
+        : array_element_c_type(codegen, element_type ? type_name(element_type) : NULL);
     int value_index = first_value_index;
     for (int i = 0; i < directive_count; i++) {
         if (!directives[i].specifier) {
@@ -6151,13 +6151,13 @@ static void emit_format_arguments(CodeGen *codegen, AstNode *node, int values_id
             if (value_index >= values->data.array_value.count) break; /* E3107 */
             AstNode *element = values->data.array_value.elements[value_index];
             emit(codegen, ", ");
-            emit_format_value(codegen, codegen_type_of(codegen, element), directives[i], element, NULL);
+            emit_format_value(codegen, format_value_type(codegen, node, value_index), directives[i], element, NULL);
         } else {
             char element_read[MESSAGE_BUFFER_SIZE];
             snprintf(element_read, sizeof(element_read), "(*(%s *)gray_array_get_ptr(&_gray_format_values%d, %d, \"%s\", %d))",
                 c_element_type, values_id, value_index, codegen_file_literal(codegen), node->token.line);
             emit(codegen, ", ");
-            emit_format_value(codegen, format_value_type(codegen, node, value_index), directives[i], NULL, element_read);
+            emit_format_value(codegen, element_type, directives[i], NULL, element_read);
         }
         value_index++;
     }
@@ -9467,8 +9467,8 @@ static void emit_format_string_value(CodeGen *codegen, AstNode *node, int values
     if (values->kind == NODE_ARRAY_VALUE) {
         emit_expression(codegen, values->data.array_value.elements[value_index]);
     } else {
-        GrayType *values_type = codegen_type_of(codegen, values);
-        const char *c_element_type = array_element_c_type(codegen, values_type ? values_type->element_type : NULL);
+        GrayType *element_type = format_value_type(codegen, node, value_index);
+        const char *c_element_type = array_element_c_type(codegen, element_type ? type_name(element_type) : NULL);
         emit_formatted(codegen, "(*(%s *)gray_array_get_ptr(&_gray_format_values%d, %d, \"%s\", %d))",
             c_element_type, values_id, value_index, codegen_file_literal(codegen), node->token.line);
     }

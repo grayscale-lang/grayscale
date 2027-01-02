@@ -1,0 +1,60 @@
+import @fmt
+
+fn scalar_i(T generic, x T) -> string {
+    return fmt.sprintf("%d", {x})
+}
+
+fn elements_i(T generic, a [T]) -> string {
+    return fmt.sprintf("%d %d", a)
+}
+
+fn whole_i(T generic, a T) -> string {
+    return fmt.sprintf("%d %d", a)
+}
+
+alias Valuesi64 = [i64]
+alias Valuesi128 = [i128]
+alias Valuesi256 = [i256]
+
+fn scalar_u(T generic, x T) -> string {
+    return fmt.sprintf("%u", {x})
+}
+
+fn elements_u(T generic, a [T]) -> string {
+    return fmt.sprintf("%u %u", a)
+}
+
+fn whole_u(T generic, a T) -> string {
+    return fmt.sprintf("%u %u", a)
+}
+
+alias Valuesu64 = [u64]
+alias Valuesu128 = [u128]
+alias Valuesu256 = [u256]
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    mut ai64 Valuesi64 = {4294967297, 3}
+    if scalar_i(i64, ai64[0]) == "4294967297" { passed += 1 } otherwise { failed += 1 }
+    if elements_i(i64, ai64) == "4294967297 3" { passed += 1 } otherwise { failed += 1 }
+    if whole_i(Valuesi64, ai64) == "4294967297 3" { passed += 1 } otherwise { failed += 1 }
+    mut ai128 Valuesi128 = {18446744073709551617, 3}
+    if elements_i(i128, ai128) == "18446744073709551617 3" { passed += 1 } otherwise { failed += 1 }
+    if whole_i(Valuesi128, ai128) == "18446744073709551617 3" { passed += 1 } otherwise { failed += 1 }
+    mut ai256 Valuesi256 = {340282366920938463463374607431768211457, 3}
+    if elements_i(i256, ai256) == "340282366920938463463374607431768211457 3" { passed += 1 } otherwise { failed += 1 }
+    if whole_i(Valuesi256, ai256) == "340282366920938463463374607431768211457 3" { passed += 1 } otherwise { failed += 1 }
+    mut au64 Valuesu64 = {4294967297, 3}
+    if scalar_u(u64, au64[0]) == "4294967297" { passed += 1 } otherwise { failed += 1 }
+    if elements_u(u64, au64) == "4294967297 3" { passed += 1 } otherwise { failed += 1 }
+    if whole_u(Valuesu64, au64) == "4294967297 3" { passed += 1 } otherwise { failed += 1 }
+    mut au128 Valuesu128 = {18446744073709551617, 3}
+    if elements_u(u128, au128) == "18446744073709551617 3" { passed += 1 } otherwise { failed += 1 }
+    if whole_u(Valuesu128, au128) == "18446744073709551617 3" { passed += 1 } otherwise { failed += 1 }
+    mut au256 Valuesu256 = {340282366920938463463374607431768211457, 3}
+    if elements_u(u256, au256) == "340282366920938463463374607431768211457 3" { passed += 1 } otherwise { failed += 1 }
+    if whole_u(Valuesu256, au256) == "340282366920938463463374607431768211457 3" { passed += 1 } otherwise { failed += 1 }
+    println("Results: ${passed} passed, ${failed} failed")
+    if failed > 0 { println("SOME TESTS FAILED") } otherwise { println("ALL TESTS PASSED") }
+}
