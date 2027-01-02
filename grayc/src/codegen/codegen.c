@@ -15957,11 +15957,11 @@ static size_t codegen_emit_preamble(CodeGen *codegen, const TopLevelStatements *
     emit(codegen, "#include \"runtime.h\"\n");
     emit(codegen, "#include \"array.h\"\n");
     emit(codegen, "#include \"map.h\"\n");
-    /* Qualified, unlike its siblings: clang's own resource directory (which
-     * zig cc searches ahead of -isystem) ships a builtins.h that would win. */
+    /* Qualify stdlib headers: zig cc can search system directories before
+     * -isystem and pick a different header with the same basename. */
     emit(codegen, "#include \"stdlib/builtins.h\"\n");
     /* os.h is always needed — generated main() calls gray_os_init(). */
-    emit(codegen, "#include \"os.h\"\n");
+    emit(codegen, "#include \"stdlib/os.h\"\n");
     /* test.h declares the test-runner entry points used by the generated
      * main() when compiling with --test. */
     if (codegen->is_test_mode)
@@ -16011,7 +16011,7 @@ static size_t codegen_emit_preamble(CodeGen *codegen, const TopLevelStatements *
     };
     for (int i = 0; i < (int)(sizeof(stdlib_headers) / sizeof(stdlib_headers[0])); i++) {
         if (has_stdlib_module(top_level->stdlib_imports, top_level->stdlib_import_count, stdlib_headers[i].module))
-            emit_formatted(codegen, "#include \"%s\"\n", stdlib_headers[i].header);
+            emit_formatted(codegen, "#include \"stdlib/%s\"\n", stdlib_headers[i].header);
     }
 
     /* Emit user C interop headers (after Grayscale internals to prevent collisions) */
@@ -16941,11 +16941,11 @@ void codegen_generate(CodeGen *codegen, AstNode *program) {
     if (codegen->needs_arrays_header || codegen->needs_maps_header || codegen->needs_strings_header) {
         StringBuffer includes = buffer_create(64);
         if (codegen->needs_arrays_header)
-            append_string_to_buffer(&includes, "#include \"arrays.h\"\n");
+            append_string_to_buffer(&includes, "#include \"stdlib/arrays.h\"\n");
         if (codegen->needs_maps_header)
-            append_string_to_buffer(&includes, "#include \"maps.h\"\n");
+            append_string_to_buffer(&includes, "#include \"stdlib/maps.h\"\n");
         if (codegen->needs_strings_header)
-            append_string_to_buffer(&includes, "#include \"strings.h\"\n");
+            append_string_to_buffer(&includes, "#include \"stdlib/strings.h\"\n");
 
         StringBuffer *output = &codegen->output;
         size_t insert_length = includes.length;

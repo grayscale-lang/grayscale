@@ -1,0 +1,23 @@
+// A local header with a system basename must coexist with the stdlib module.
+import @strings, @math, @time, @io, @threads
+extern import "./strings.h"
+
+fn main() {
+    mut passed i64 = 0
+    mut failed i64 = 0
+    unsafe {
+        mut count i64 = extern.local_string_count()
+        if strings.contains("abc", "b") && count == 2 {
+            passed += 1
+        } otherwise { failed += 1 }
+        if math.sqrt(4.0) == 2.0 && time.now() > 0 && threads.get_id() == threads.get_id() && !io.file_exists("") {
+            passed += 1
+        } otherwise { failed += 1 }
+    }
+    println("Passed: ${passed}, Failed: ${failed}")
+    if failed > 0 {
+        println("SOME TESTS FAILED")
+    } otherwise {
+        println("ALL TESTS PASSED")
+    }
+}
