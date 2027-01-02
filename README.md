@@ -103,7 +103,20 @@ make selfhost build
 make selfhost install
 ```
 
-The compiler is written in Grayscale. `make selfhost build` builds `grayc` from source first and uses it to build the compiler, so no installed `gray` is needed.
+The compiler is written in Grayscale. By default, `make selfhost build` builds `grayc` from source first and uses it to build the compiler, so no installed `gray` is needed.
+
+To bootstrap from a compatible selfhost compiler saved from a previous build,
+pass its executable path as `SEED`. Use a copy of
+`selfhost/build/selfhost_grayc.bin`, the standalone compiler, instead of the
+`gray` CLI.
+
+```bash
+make selfhost build SEED=/path/to/seed.bin
+```
+
+This builds the shared C runtime from the checkout, uses the seed to compile
+stage 1, then uses stage 1 to build the compiler embedded in the CLI. An
+invalid seed stops the build. Omit `SEED` to bootstrap with `grayc` again.
 
 `make install`, `gray update`, and `gray install` also install tab completion
 for your shell (bash, zsh, or fish) when its completion directory

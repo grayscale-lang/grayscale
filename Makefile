@@ -55,6 +55,7 @@ grayc selfhost:
 	@:
 
 SELFHOST_BUILD := selfhost/build
+SELFHOST_STAGE1 := selfhost/build/selfhost_grayc_stage1.bin
 SELFHOST_DRIVER := selfhost/build/selfhost_grayc.bin
 
 # Windows (MSYS2/Git Bash/MinGW make) needs an .exe suffix on every binary.
@@ -96,11 +97,12 @@ endif
 define HELP_build
 make build - Build the gray binary (compiler embedded)
 
-  With grayc: builds the C compiler and the runtime. With selfhost: builds grayc, then the self-hosted compiler with it. Embeds the compiler and runtime into the gray CLI and writes
+  With grayc: builds the C compiler and the runtime. With selfhost: builds the compiler twice, starting with grayc or a local seed. Embeds the compiler and runtime into the gray CLI and writes
   ./gray (./gray.exe on Windows).
 
   Variables:
     CC=<compiler>   C compiler for the runtime library (for grayc too, with make grayc)
+    SEED=<path>     Local selfhost compiler for stage 1 (selfhost only)
     VERSION=<tag>   Version string baked into the binary (default: git describe)
 
   Example: CC=clang VERSION=v0.12.0 make selfhost build
@@ -452,10 +454,7 @@ stubs:
 	  done; \
 	done
 
-# Single-binary build: compile the C compiler first, stage the artifacts into
-# cli/runtime/, then compile the gray CLI (cli/main.gray) with grayc. The
-# final `gray` binary contains `grayc` + `libgrayrt.a` as embedded assets and
-# extracts them on first use to ~/.gray/runtime/.
+# Both compilers use the same embedded filename and runtime archive.
 build: stubs $(COMPILER_PREREQ)
 	@echo "Staging embedded runtime assets..."
 	@cp $(COMPILER) $(EMBED_DIR)/grayc
@@ -480,20 +479,31 @@ build: stubs $(COMPILER_PREREQ)
 	@echo "Build complete: ./$(BINARY_NAME)"
 	@echo "Run with: ./$(BINARY_NAME) <file.gray>"
 
-# The shipped compiler is the self-hosted one. grayc, built from source here, builds stage 1,
-# stage 1 builds stage 2, and stage 2 is what gets embedded.
-
+# Stage 0 builds stage 1. Stage 1 builds the compiler embedded in the CLI.
 compiler-grayc:
 	@echo "Building compiler..."
 	@"$(MAKE)" -C grayc build
 
 compiler-selfhost:
+ifeq ($(origin SEED),undefined)
 	@echo "Building grayc..."
 	@"$(MAKE)" -C grayc build
 	@mkdir -p $(SELFHOST_BUILD)
 	@echo "Building compiler with grayc..."
-	@./grayc/grayc build selfhost/driver/main.gray -o $(SELFHOST_BUILD)/selfhost_grayc_stage1.bin --quiet
-	@$(SELFHOST_BUILD)/selfhost_grayc_stage1.bin build selfhost/driver/main.gray -o $(SELFHOST_DRIVER) -q all
+	@./grayc/grayc build selfhost/driver/main.gray -o $(SELFHOST_STAGE1) --quiet
+else
+	@test -f "$$SEED" && test -x "$$SEED" || { echo "SEED must name an executable selfhost compiler: $$SEED" >&2; exit 1; }
+	@"$(MAKE)" -C grayc libgrayrt.a
+	@mkdir -p $(SELFHOST_BUILD)
+	@echo "Building compiler with local seed: $$SEED"
+	@seed="$$SEED"; case "$$seed" in */*) ;; *) seed="./$$seed" ;; esac; \
+	tmp=$$(mktemp -d "$(SELFHOST_BUILD)/seed.XXXXXXXX") || exit 1; \
+	trap 'rm -f "$$tmp/stage1.bin"; rmdir "$$tmp"' EXIT; \
+	"$$seed" build selfhost/driver/main.gray -o "$$tmp/stage1.bin" --quiet && \
+	test -f "$$tmp/stage1.bin" && test -x "$$tmp/stage1.bin" && \
+	mv "$$tmp/stage1.bin" $(SELFHOST_STAGE1) || { echo "SEED failed to build stage 1: $$seed" >&2; exit 1; }
+endif
+	@$(SELFHOST_STAGE1) build selfhost/driver/main.gray -o $(SELFHOST_DRIVER) -q all
 
 install: build
 	@echo "Installing Grayscale to $(INSTALL_PATH)..."
