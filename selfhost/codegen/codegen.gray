@@ -398,6 +398,10 @@ fn substitute_generics(generator ^CodeGen, type_text string) -> string {
             if is_array_type(collection) { return array_element_type(collection) }
         }
     }
+    if strings.starts_with(type_text, "[?map_") {
+        element = substitute_generics(generator, array_element_type(type_text))
+        return "[${element}]"
+    }
     if strings.starts_with(type_text, "?map_key:") {
         return map_key_type(eff(generator, strings.slice(type_text, 9, len(type_text))))
     }

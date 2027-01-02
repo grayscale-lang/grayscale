@@ -674,6 +674,11 @@ static const char *codegen_effective_type_string(CodeGen *codegen, const char *t
         if (container && container->kind == TYPE_KIND_MAP) return container->value_type;
         if (container && container->kind == TYPE_KIND_STRING) return "char";
     }
+    if (strncmp(type_name, "[?map_", 6) == 0) {
+        GrayType *array = type_from_name(type_name);
+        const char *element = codegen_effective_type_string(codegen, array->element_type);
+        return arena_format(codegen->modules->arena, "[%s]", element);
+    }
     bool map_key = strncmp(type_name, "?map_key:", 9) == 0;
     if (map_key || strncmp(type_name, "?map_value:", 11) == 0) {
         GrayType *map = type_from_name(codegen_effective_type_string(codegen, type_name + (map_key ? 9 : 11)));
@@ -2645,12 +2650,8 @@ static void emit_interpolated_string(CodeGen *codegen, AstNode *node) {
             emit_expression(codegen, part);
         } else {
             /* Expression — resolve type and emit as GrayString */
-            GrayType *part_type = codegen_type_of(codegen, part);
+            GrayType *part_type = codegen_effective_type(codegen, codegen_type_of(codegen, part));
             TypeKind type_kind = part_type ? part_type->kind : TYPE_KIND_UNKNOWN;
-            if (type_kind == TYPE_KIND_UNKNOWN) {
-                GrayType *effective_type = codegen_effective_type(codegen, part_type ? part_type : &TYPE_UNKNOWN);
-                if (effective_type) { type_kind = effective_type->kind; part_type = effective_type; }
-            }
             if (type_kind == TYPE_KIND_UNKNOWN) {
                 if (part->kind == NODE_FLOATING_POINT_LITERAL) type_kind = TYPE_KIND_FLOATING_POINT;
                 else if (part->kind == NODE_BOOL_VALUE) type_kind = TYPE_KIND_BOOL;

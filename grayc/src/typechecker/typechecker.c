@@ -7815,25 +7815,18 @@ static void reject_non_json_parse_target(TypeChecker *checker, AstNode *node,
 /* maps module calls whose return type depends on the arguments. Returns
  * `result` (the table-driven type) unless the arguments refine it. */
 static GrayType *resolve_maps_call(TypeChecker *checker, AstNode *node, const char *member_function_name, GrayType *result) {
-    if (strcmp(member_function_name, "get_keys") == 0) {
-        if (node->data.call.argument_count > 0) {
-            GrayType *map_type = resolve_expression(checker, node->data.call.arguments[0]);
-            result = type_array(map_type && map_type->key_type ? map_type->key_type : "string");
-        } else result = type_array("string");
-    } else if (strcmp(member_function_name, "get_values") == 0) {
-        if (node->data.call.argument_count > 0) {
-            GrayType *map_type = resolve_expression(checker, node->data.call.arguments[0]);
-            result = type_array(map_type && map_type->value_type ? map_type->value_type : "string");
-        } else result = type_array("string");
+    bool values = strcmp(member_function_name, "get_values") == 0;
+    if (values || strcmp(member_function_name, "get_keys") == 0 || strcmp(member_function_name, "sorted_keys") == 0) {
+        GrayType *map_type = node->data.call.argument_count > 0
+            ? resolve_expression(checker, node->data.call.arguments[0]) : NULL;
+        const char *element = map_type ? (values ? map_type->value_type : map_type->key_type) : NULL;
+        if (map_type && map_type->kind == TYPE_KIND_UNKNOWN && map_type->name && map_type->name[0] == '?')
+            element = arena_format(checker->arena, "?map_%s:%s", values ? "value" : "key", map_type->name);
+        result = type_array(element ? element : "string");
     } else if (strcmp(member_function_name, "merge") == 0) {
         if (node->data.call.argument_count > 0) {
             result = resolve_expression(checker, node->data.call.arguments[0]);
         } else result = &TYPE_UNKNOWN;
-    } else if (strcmp(member_function_name, "sorted_keys") == 0) {
-        if (node->data.call.argument_count > 0) {
-            GrayType *map_type = resolve_expression(checker, node->data.call.arguments[0]);
-            result = type_array(map_type && map_type->key_type ? map_type->key_type : "string");
-        } else result = type_array("string");
     } else if (strcmp(member_function_name, "get_or_default") == 0 ||
                strcmp(member_function_name, "get_or_insert") == 0) {
         /* get_or_default(m, key, default) -> V. Take V from the map's

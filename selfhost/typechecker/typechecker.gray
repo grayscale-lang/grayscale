@@ -6336,17 +6336,18 @@ fn resolve_stdlib_call(checker ^TypeChecker, node ^ast.AstNode, signature ^stdli
     if signature^.module == "maps" && len(arg_types) > 0 {
         map_type = arg_types[0]
         when signature^.name {
-            is "get_keys" {
-                if map_type^.key_type != "" { return types.type_array(checker^.pool, map_type^.key_type) }
-                return types.type_array(checker^.pool, "string")
-            }
-            is "sorted_keys" {
-                if map_type^.key_type != "" { return types.type_array(checker^.pool, map_type^.key_type) }
-                return types.type_array(checker^.pool, "string")
-            }
-            is "get_values" {
-                if map_type^.value_type != "" { return types.type_array(checker^.pool, map_type^.value_type) }
-                return types.type_array(checker^.pool, "string")
+            is "get_keys", "sorted_keys", "get_values" {
+                mut element = map_type^.key_type
+                mut slot = "key"
+                if signature^.name == "get_values" {
+                    element = map_type^.value_type
+                    slot = "value"
+                }
+                if map_type^.kind == types.TypeKind.UNKNOWN && strings.starts_with(map_type^.name, "?") {
+                    element = "?map_${slot}:${map_type^.name}"
+                }
+                if element == "" { element = "string" }
+                return types.type_array(checker^.pool, element)
             }
             is "merge" { return map_type }
             is "get_or_default", "get_or_insert" {
