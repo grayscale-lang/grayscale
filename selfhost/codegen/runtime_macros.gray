@@ -820,6 +820,7 @@ fn runtime_macro_names() -> [string] {
         "gray_math_rad_to_deg",
         "gray_math_remap",
         "gray_math_round",
+        "gray_math_scaled_difference",
         "gray_math_sign",
         "gray_math_sign_f64",
         "gray_math_sign_i128",

@@ -12,6 +12,7 @@
 #ifndef GRAY_MATH_H
 #define GRAY_MATH_H
 
+#include <float.h>
 #include "../runtime/runtime.h"
 #include "../runtime/bigint.h"
 
@@ -628,6 +629,16 @@ static inline double gray_math_lerp(double start, double end, double fraction) {
     return start + (end - start) * fraction;
 }
 
+/* Represent a difference as a fraction times a power of two, even when
+ * the distance between finite endpoints exceeds the largest double. */
+static inline double gray_math_scaled_difference(double a, double b, int *exponent) {
+    if ((a >= 0) == (b >= 0) || (fabs(a) <= DBL_MAX * 0.5 && fabs(b) <= DBL_MAX * 0.5))
+        return frexp(a - b, exponent);
+    double fraction = frexp(a * 0.5 - b * 0.5, exponent);
+    (*exponent)++;
+    return fraction;
+}
+
 /*@man remap
  *@module math
  *@group Utility
@@ -643,7 +654,28 @@ static inline double gray_math_remap(double value, double in_lo, double in_hi,
     if (in_lo == in_hi) {
         gray_panic_code("P0122", "math.remap: input range is empty (in_lo == in_hi)");
     }
-    return out_lo + (value - in_lo) * (out_hi - out_lo) / (in_hi - in_lo);
+    if (!gray_math_is_finite(value) || !gray_math_is_finite(in_lo) || !gray_math_is_finite(in_hi) ||
+        !gray_math_is_finite(out_lo) || !gray_math_is_finite(out_hi))
+        return out_lo + (value - in_lo) * (out_hi - out_lo) / (in_hi - in_lo);
+    if (in_lo == out_lo && in_hi == out_hi) return value;
+    if (value == in_lo || out_lo == out_hi) return out_lo;
+    if (value == in_hi) return out_hi;
+
+    int offset_exp, input_exp, output_exp;
+    double offset = gray_math_scaled_difference(value, in_lo, &offset_exp);
+    double input = gray_math_scaled_difference(in_hi, in_lo, &input_exp);
+    int shift = offset_exp - input_exp;
+    /* Use lerp for ordinary fractions. For extreme ratios, combine the
+     * output scale before rounding the fraction to zero or infinity. */
+    if (shift >= DBL_MIN_EXP && shift <= 0)
+        return gray_math_lerp(out_lo, out_hi, ldexp(offset / input, shift));
+
+    double output = gray_math_scaled_difference(out_hi, out_lo, &output_exp);
+    double scaled = (offset / input) * output;
+    int exponent = shift + output_exp;
+    if (exponent >= DBL_MAX_EXP)
+        return 2.0 * (out_lo * 0.5 + ldexp(scaled, exponent - 1));
+    return out_lo + ldexp(scaled, exponent);
 }
 
 /*@man approx_equal

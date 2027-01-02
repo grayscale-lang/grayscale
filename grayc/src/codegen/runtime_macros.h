@@ -811,6 +811,7 @@
     X(gray_math_rad_to_deg) \
     X(gray_math_remap) \
     X(gray_math_round) \
+    X(gray_math_scaled_difference) \
     X(gray_math_sign) \
     X(gray_math_sign_f64) \
     X(gray_math_sign_i128) \
